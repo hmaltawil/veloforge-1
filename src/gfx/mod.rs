@@ -2521,6 +2521,26 @@ fn haze_off() -> bool {
     std::env::var("VELOFORGE_HAZE_MAP").is_ok_and(|v| v == "off")
 }
 
+/// `VELOFORGE_GROUND_PROBE`: words that change how the ground is shaded,
+/// to measure what each part costs on a real graphics card: `old` (the
+/// field patchwork and flower hashes worked out everywhere, as before),
+/// `nodetail`, `noflowers`, `nofields` (left out: the picture changes).
+fn ground_probe() -> String {
+    let words = std::env::var("VELOFORGE_GROUND_PROBE").unwrap_or_default();
+    let mut defines = String::new();
+    for (word, define) in [
+        ("old", "GP_OLD"),
+        ("nodetail", "GP_NODETAIL"),
+        ("noflowers", "GP_NOFLOWERS"),
+        ("nofields", "GP_NOFIELDS"),
+    ] {
+        if words.split([',', ' ']).any(|w| w == word) {
+            defines.push_str(&format!("#define {define}\n"));
+        }
+    }
+    defines
+}
+
 /// Width and height of the noise texture (texels): its pattern repeats
 /// every this many cells of the finest noise, 24 m of tarmac grain.
 const NOISE_SIZE: usize = 1024;
@@ -2851,11 +2871,13 @@ impl GlState {
                 &[],
             )?;
             self.compile(gl, "touch", &[SCREEN_VS], &[TOUCH_FS], &[])?;
+            let gp = ground_probe();
             self.compile(
                 gl,
                 "terrain",
                 &[hn, hl, hv, TERRAIN_VS],
                 &[
+                    &gp,
                     hf,
                     &noise_tex,
                     NOISE,
@@ -2871,6 +2893,7 @@ impl GlState {
                 "terrain_far",
                 &[TERRAIN_VS],
                 &[
+                    &gp,
                     FAR_LAND,
                     &noise_tex,
                     NOISE,

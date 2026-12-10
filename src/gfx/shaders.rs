@@ -641,9 +641,22 @@ void main() {
         : mix(0.5, coarse, 0.4);
     float n3 = detail > 0.0 ? mix(0.5, vnoise(w * 1.7), detail) : 0.5;
     float n4 = near > 0.0 ? mix(0.5, vnoise(w * 7.0), near) : 0.5;
+#ifdef GP_NODETAIL
+    n2 = mix(0.5, coarse, 0.4);
+    n3 = 0.5;
+    n4 = 0.5;
+#endif
     vec3 grass = grass_albedo(n1) * (0.76 + 0.36 * n2 + 0.1 * n3) * (0.88 + 0.24 * n4);
-    // Wild flowers scattered through the meadows.
+    // Wild flowers scattered through the meadows, in patches: where there
+    // is no patch, nothing to hash.
+#ifdef GP_OLD
     if (near > 0.0) {
+#else
+    if (near > 0.0 && (!mapped || gm.b > 0.45)) {
+#endif
+#ifdef GP_NOFLOWERS
+    } if (false) {
+#endif
         vec2 fc = floor(w * 2.4);
         float fh = hash12(fc);
         if (fh > 0.93) {
@@ -661,11 +674,22 @@ void main() {
     // How much of here is the open water of a flooded paddy.
     float paddy = 0.0;
 
+    // Farmland: a patchwork of fields with crop rows and hedges, worked
+    // out only where there is a field (not by the road, in the woods or
+    // on a slope).
+    float mask = 0.0;
     if (u_fields != 0) {
-        // Farmland: a patchwork of fields with crop rows and hedges.
         float flat_ground = smoothstep(0.93, 0.985, n.y);
         float open_land = 1.0 - smoothstep(0.12, 0.35, v_forest);
-        float mask = flat_ground * open_land * smoothstep(28.0, 50.0, v_dist);
+        mask = flat_ground * open_land * smoothstep(28.0, 50.0, v_dist);
+#ifdef GP_OLD
+        mask = max(mask, 1e-30);
+#endif
+#ifdef GP_NOFIELDS
+        mask = 0.0;
+#endif
+    }
+    if (mask > 0.0) {
         vec2 q = mat2(0.94, 0.34, -0.34, 0.94) * w / vec2(150.0, 105.0);
         vec2 cell = floor(q);
         vec2 f = fract(q);
