@@ -1648,6 +1648,54 @@ uniform vec3 u_cloud_lit;
 in vec3 v_pos;
 out vec4 frag;
 
+// The ripples' value noise: smooth between random values at the corners
+// of a grid, as `vnoise_hash`, but each corner's value comes from integer
+// arithmetic (a multiply and a shift or two, the columns' and rows' shares
+// worked out once for all four corners) rather than `hash12`'s rounds of
+// `fract`. As random, a different pattern of the same kind.
+float vnoise_rip(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    const uvec2 K = uvec2(0x9E3779B1u, 0x85EBCA77u);
+    uvec2 a = uvec2(ivec2(i)) * K;
+    uvec2 b = a + K;
+    uvec4 s = uvec4(a.x, b.x, a.x, b.x) ^ uvec4(a.y, a.y, b.y, b.y);
+    s ^= s >> 16u;
+    s *= 0xC2B2AE3Du;
+    vec4 h = uintBitsToFloat((s >> 9u) | 0x3F800000u) - 1.0;
+    return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
+}
+
+// The slope of the water's surface: broad swells of noise drifting two
+// ways, finer ripples on them, the finest fading with distance (`calm`).
+vec2 ripples(vec2 w, float calm) {
+#ifdef RIPPLES_OLD
+    vec2 g = vec2(fbm_hash(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm_hash(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
+    g += 0.55 * (vec2(vnoise_hash(w * 0.55 + u_time * 0.45), vnoise_hash(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
+    g += 0.3 * (vec2(vnoise_hash(w * 2.3 - u_time * 0.9), vnoise_hash(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
+    return g;
+#else
+    // The swells: the first three octaves of `fbm` (as `fbm_hash` sums
+    // them); its last two, a fifteenth of the whole, are left at their
+    // average, the finer noise below carrying the same scales.
+    vec2 p = w * 0.07 + vec2(u_time * 0.07, 0.0);
+    vec2 q = w * 0.07 + vec2(7.0, -u_time * 0.06);
+    vec2 s = vec2(0.046875);
+    float k = 0.5;
+    for (int o = 0; o < 3; o++) {
+        s += k * vec2(vnoise_rip(p), vnoise_rip(q));
+        p = p * 2.03 + vec2(17.1, 9.2);
+        q = q * 2.03 + vec2(17.1, 9.2);
+        k *= 0.5;
+    }
+    vec2 g = s / 0.96875 - 0.5;
+    g += 0.555 * (vec2(vnoise_rip(w * 0.55 + u_time * 0.45), vnoise_rip(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
+    g += 0.3 * (vec2(vnoise_rip(w * 2.3 - u_time * 0.9), vnoise_rip(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
+    return g;
+#endif
+}
+
 vec3 behind(vec2 uv) {
     float z = texture(u_depth, uv).r;
     vec4 p = u_inv_vp * vec4(uv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
@@ -1662,9 +1710,7 @@ void main() {
     // Ripples flatten out with distance so the far water stays calm.
     float calm = 1.0 / (1.0 + dist * 0.004);
     float swell = mix(0.7, 1.6, u_sea);
-    vec2 g = vec2(fbm_hash(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm_hash(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
-    g += 0.55 * (vec2(vnoise_hash(w * 0.55 + u_time * 0.45), vnoise_hash(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
-    g += 0.3 * (vec2(vnoise_hash(w * 2.3 - u_time * 0.9), vnoise_hash(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
+    vec2 g = ripples(w, calm);
     // Long swell rolling in from the open sea.
     g += u_sea * 0.25 * vec2(cos(dot(w, vec2(0.05, 0.03)) + u_time * 0.8), cos(dot(w, vec2(-0.03, 0.06)) + u_time * 0.6));
     vec3 n = normalize(vec3(g.x * 0.3 * swell, 1.0, g.y * 0.3 * swell));

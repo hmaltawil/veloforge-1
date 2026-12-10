@@ -2521,6 +2521,16 @@ fn haze_off() -> bool {
     std::env::var("VELOFORGE_HAZE_MAP").is_ok_and(|v| v == "off")
 }
 
+/// `VELOFORGE_RIPPLES=old`: the water's ripples worked out as before
+/// (five octaves of `hash12` noise for the swells), to compare.
+fn ripples_old() -> &'static str {
+    if std::env::var("VELOFORGE_RIPPLES").is_ok_and(|v| v == "old") {
+        "#define RIPPLES_OLD\n"
+    } else {
+        ""
+    }
+}
+
 /// Width and height of the noise texture (texels): its pattern repeats
 /// every this many cells of the finest noise, 24 m of tarmac grain.
 const NOISE_SIZE: usize = 1024;
@@ -2953,7 +2963,7 @@ impl GlState {
                 gl,
                 "water",
                 &[WATER_VS],
-                &[&noise_tex, NOISE, LIGHT, WATER_FS],
+                &[&noise_tex, ripples_old(), NOISE, LIGHT, WATER_FS],
                 &["a_pos"],
             )?;
             self.compile(
