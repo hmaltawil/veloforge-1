@@ -450,9 +450,24 @@ pub(super) fn date_picker(ui: &mut egui::Ui, date: &mut NaiveDate) -> bool {
             *date -= Duration::days(1);
             changed = true;
         }
+        // The date takes what the arrows and Today leave, so the row
+        // fits a narrow card.
+        let gap = ui.spacing().item_spacing.x;
+        let today = ui
+            .painter()
+            .layout_no_wrap(
+                "Today".into(),
+                egui::TextStyle::Button.resolve(ui.style()),
+                Color32::WHITE,
+            )
+            .size()
+            .x
+            + 2.0 * ui.spacing().button_padding.x;
+        let arrow = ui.min_rect().width();
+        let w = (ui.available_width() - arrow - today - 3.0 * gap).clamp(80.0, 118.0);
         fixed_value(
             ui,
-            118.0,
+            w,
             RichText::new(text::short_date(*date)).font(theme::medium(13.0)),
         );
         if icon_button(ui, Icon::Right, "", None)
@@ -920,6 +935,16 @@ pub(super) fn keyboard_icon(ui: &mut egui::Ui) -> egui::Response {
         egui::Stroke::new(1.4, colour),
     );
     resp
+}
+
+/// A page's title, the same on every tab that has one: History, the plan
+/// beside the calendar, and each page of Progress and Settings.
+pub(super) fn page_title(ui: &mut egui::Ui, title: &str) {
+    ui.label(
+        RichText::new(title)
+            .font(theme::semibold(20.0))
+            .color(theme::TEXT),
+    );
 }
 
 /// A small "?" in a circle: hovering it shows `text`, an explanation kept

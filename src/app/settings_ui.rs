@@ -337,25 +337,34 @@ impl App {
                 ui.add_space(4.0);
                 ui.separator();
                 let mut edited = false;
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 18.0;
-                    for (name, colour) in [
-                        ("Jersey", &mut s.jersey),
-                        ("Helmet", &mut s.helmet_colour),
-                        ("Gloves", &mut s.glove_colour),
-                        ("Socks", &mut s.sock_colour),
-                        ("Shoes", &mut s.shoe_colour),
-                    ] {
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(64.0, 52.0),
-                            egui::Layout::top_down(egui::Align::Center),
-                            |ui| {
-                                edited |= colour_button(ui, colour).changed();
-                                ui.label(RichText::new(name).color(theme::TEXT_DIM));
-                            },
-                        );
-                    }
-                });
+                // Each swatch and its name in a cell of its own, the cells
+                // placed side by side in one row so none sits lower.
+                let parts = [
+                    ("Jersey", &mut s.jersey),
+                    ("Helmet", &mut s.helmet_colour),
+                    ("Gloves", &mut s.glove_colour),
+                    ("Socks", &mut s.sock_colour),
+                    ("Shoes", &mut s.shoe_colour),
+                ];
+                let (cell, gap) = (Vec2::new(64.0, 52.0), 18.0);
+                let n = parts.len() as f32;
+                let (row, _) = ui.allocate_exact_size(
+                    Vec2::new(n * cell.x + (n - 1.0) * gap, cell.y),
+                    Sense::hover(),
+                );
+                for (k, (name, colour)) in parts.into_iter().enumerate() {
+                    let at = row.min + Vec2::new(k as f32 * (cell.x + gap), 0.0);
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(Rect::from_min_size(at, cell))
+                            .layout(egui::Layout::top_down(egui::Align::Center)),
+                        |ui| {
+                            edited |= colour_button(ui, colour).changed();
+                            ui.label(RichText::new(name).color(theme::TEXT_DIM));
+                        },
+                    );
+                }
+                ui.add_space(4.0);
                 if edited && !s.club_kit.is_empty() {
                     // A club's kit, changed: now your own.
                     s.club_kit.clear();
@@ -510,12 +519,7 @@ impl App {
                     ONE_COLUMN
                 });
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(page.title())
-                        .size(22.0)
-                        .strong()
-                        .color(Color32::from_gray(235)),
-                );
+                page_title(ui, page.title());
                 ui.add_space(10.0);
                 match (halves, page) {
                     (Some((left, right)), _) if wide => {

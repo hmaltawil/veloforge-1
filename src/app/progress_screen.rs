@@ -98,12 +98,7 @@ impl App {
                 // Clear of the scroll bar floating over the right edge.
                 ui.set_max_width(ui.available_width() - 14.0);
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(view.title())
-                        .size(22.0)
-                        .strong()
-                        .color(Color32::from_gray(235)),
-                );
+                page_title(ui, view.title());
                 ui.add_space(10.0);
                 match view {
                     ProgressView::Overview => self.progress_overview(ui),

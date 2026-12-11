@@ -19,12 +19,7 @@ impl App {
         let mut show_file = None;
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("History")
-                    .size(22.0)
-                    .strong()
-                    .color(Color32::from_gray(235)),
-            );
+            page_title(ui, "History");
             help_tip(
                 ui,
                 "Every ride you finish, newest first. Click one for its charts and zones. Each \

@@ -22,11 +22,7 @@ impl App {
                         // Clear of the panel's edge and the scroll bar.
                         ui.set_max_width(ui.available_width() - 12.0);
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("Make a plan")
-                                    .font(theme::semibold(18.0))
-                                    .color(theme::TEXT),
-                            );
+                            page_title(ui, "Make a plan");
                             help_tip(
                                 ui,
                                 "VeloForge puts a plan for your goal in the calendar: \
