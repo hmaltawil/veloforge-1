@@ -147,7 +147,7 @@ impl App {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if big_play_button(ui, "Ride", Vec2::new(124.0, 46.0))
+                                    if start_button(ui, "Ride", 124.0)
                                         .on_hover_text("Open the ride and start it")
                                         .clicked()
                                     {

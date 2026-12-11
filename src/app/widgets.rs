@@ -810,10 +810,44 @@ pub(super) fn fixed_menu<R>(
     egui::InnerResponse::new(inner.map(|i| i.inner), resp)
 }
 
-/// A big green button with a play sign: the way into a ride. Glass, like
-/// the panels over the 3D view: green you can see a little through, with a
-/// light edge.
-pub(super) fn big_play_button(ui: &mut egui::Ui, text: &str, size: Vec2) -> egui::Response {
+/// How tall the main buttons are: big for starting a ride, normal for
+/// every other main action.
+pub(super) const START_H: f32 = 46.0;
+pub(super) const MAIN_H: f32 = 34.0;
+
+/// The one main action on a screen (Next, Done, Put it in the calendar):
+/// orange with white letters, the normal height, at least `width` wide.
+/// Green stays for starting a ride ([`start_button`]).
+pub(super) fn main_button(text: &str, width: f32) -> egui::Button<'static> {
+    egui::Button::new(
+        RichText::new(text)
+            .font(theme::semibold(14.0))
+            .color(Color32::WHITE),
+    )
+    .fill(theme::ACCENT)
+    .min_size(Vec2::new(width, MAIN_H))
+}
+
+/// A button that matters but starts nothing (Finish): no fill, a light
+/// edge, so it stands out from the plain buttons beside it without looking
+/// like a way in.
+pub(super) fn outline_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        w.inactive.bg_stroke = Stroke::new(1.0, theme::TEXT_DIM);
+        w.hovered.bg_stroke = Stroke::new(1.0, theme::TEXT);
+        w.active.bg_stroke = Stroke::new(1.0, theme::TEXT);
+        ui.button(RichText::new(text).color(theme::TEXT))
+    })
+    .inner
+}
+
+/// A big green button with a play sign, `width` wide: the way into a ride,
+/// and only that. Glass, like the panels over the 3D view: green you can
+/// see a little through, with a light edge.
+pub(super) fn start_button(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
+    let size = Vec2::new(width, START_H);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
@@ -1138,4 +1172,23 @@ pub(super) fn shortcuts_card(icon: &egui::Response) {
                     );
                 });
         });
+}
+
+/// Where the tab bar's bottom edge is kept, for windows to stay below it.
+const PAGE_TOP: &str = "page-top";
+
+/// Note where the page starts, under the tab bar (each frame, once the bar
+/// is laid out).
+pub(super) fn set_page_top(ctx: &egui::Context, y: f32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(PAGE_TOP), y));
+}
+
+/// The page under the tab bar: windows open inside it, never over the tabs.
+pub(super) fn page_rect(ctx: &egui::Context) -> Rect {
+    let mut r = ctx.content_rect();
+    let top: f32 = ctx
+        .data(|d| d.get_temp(egui::Id::unique(PAGE_TOP)))
+        .unwrap_or(0.0);
+    r.min.y = (r.min.y + top).min(r.max.y - 100.0);
+    r
 }

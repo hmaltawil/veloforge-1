@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The welcome card's inside: the dots row, a gap and each step's body.
+const WELCOME_SIZE: Vec2 = Vec2::new(500.0, 452.0);
+
 impl App {
     /// The first time VeloForge opens: three short steps (hello, about
     /// you, your trainer), with dots for where you are.
@@ -11,11 +14,17 @@ impl App {
         }
         let mut action: Option<&str> = None;
         let step = self.welcome_step;
+        let wid = egui::Id::unique("welcome");
         egui::Window::new("welcome")
-            .id(egui::Id::unique("welcome"))
+            .id(wid)
+            .constrain_to(page_rect(ctx))
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
+            // One size for every step, whatever a step's first frame lays
+            // out (a new grid's first pass can come out taller), so the card
+            // never jumps.
+            .fixed_size(WELCOME_SIZE)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .frame(
                 egui::Frame::window(&ctx.global_style())
@@ -23,7 +32,18 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(32, 26)),
             )
             .show(ctx, |ui| {
-                ui.set_width(500.0);
+                // The card's inside is one fixed rectangle, each step drawn
+                // into it and its buttons placed along its bottom edge, so
+                // nothing a step lays out can move or resize the card.
+                let (all, _) = ui.allocate_exact_size(WELCOME_SIZE, Sense::hover());
+                let mut inner = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(all)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                let ui = &mut inner;
+                const FOOT: f32 = MAIN_H;
+                let foot = Rect::from_min_max(Pos2::new(all.left(), all.bottom() - FOOT), all.max);
                 // Where you are: three dots.
                 ui.horizontal(|ui| {
                     for k in 0..3u8 {
@@ -55,26 +75,15 @@ impl App {
                     });
                 });
                 ui.add_space(18.0);
-                // Every step the same size, its buttons along the bottom, so
-                // the window stays put from one step to the next.
-                const BODY: f32 = 358.0;
-                const FOOT: f32 = 50.0;
-                let to_foot = |ui: &mut egui::Ui| {
-                    ui.add_space((ui.available_height() - FOOT).max(12.0));
-                };
-                // In a row of its own: in a column the label would sit to the left.
-                let back = |ui: &mut egui::Ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Button::new("Back").min_size(Vec2::new(84.0, FOOT)))
-                            .clicked()
-                    })
-                    .inner
-                };
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), BODY),
-                    egui::Layout::top_down(egui::Align::Min),
+                // Each step's body, kept clear of the buttons.
+                let body =
+                    Rect::from_min_max(ui.cursor().min, Pos2::new(all.right(), foot.top() - 12.0));
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(body)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
                     |ui| {
-                        ui.set_min_height(BODY);
+                        ui.set_clip_rect(body.expand(4.0).intersect(ui.clip_rect()));
                         match step {
                             0 => {
                                 ui.vertical_centered(|ui| {
@@ -97,16 +106,6 @@ impl App {
                                 .size(15.0)
                                 .color(theme::TEXT_DIM),
                             );
-                                    to_foot(ui);
-                                    if big_play_button(
-                                        ui,
-                                        "Let's get you set up",
-                                        Vec2::new(260.0, FOOT),
-                                    )
-                                    .clicked()
-                                    {
-                                        action = Some("next");
-                                    }
                                 });
                             }
                             1 => {
@@ -198,31 +197,6 @@ impl App {
                                         );
                                         ui.end_row();
                                     });
-                                to_foot(ui);
-                                ui.horizontal(|ui| {
-                                    if back(ui) {
-                                        action = Some("back");
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("Next")
-                                                            .font(theme::semibold(14.0))
-                                                            .color(Color32::WHITE),
-                                                    )
-                                                    .fill(ACCENT)
-                                                    .min_size(Vec2::new(120.0, FOOT)),
-                                                )
-                                                .clicked()
-                                            {
-                                                action = Some("next");
-                                            }
-                                        },
-                                    );
-                                });
                             }
                             _ => {
                                 ui.label(
@@ -302,14 +276,33 @@ impl App {
                                 ) {
                                     action = Some("sim");
                                 }
-                                to_foot(ui);
-                                if back(ui) {
-                                    action = Some("back");
-                                }
                             }
                         }
                     },
                 );
+                // The buttons, in the same places on every step.
+                let back = Rect::from_min_size(foot.min, Vec2::new(84.0, FOOT));
+                let next =
+                    Rect::from_min_max(Pos2::new(foot.right() - 120.0, foot.top()), foot.max);
+                match step {
+                    0 => {
+                        let r = Rect::from_center_size(foot.center(), Vec2::new(220.0, FOOT));
+                        if ui
+                            .put(r, main_button("Let's get you set up", 220.0))
+                            .clicked()
+                        {
+                            action = Some("next");
+                        }
+                    }
+                    _ => {
+                        if ui.put(back, egui::Button::new("Back")).clicked() {
+                            action = Some("back");
+                        }
+                        if step == 1 && ui.put(next, main_button("Next", 120.0)).clicked() {
+                            action = Some("next");
+                        }
+                    }
+                }
             });
         match action {
             Some("next") => self.welcome_step = (step + 1).min(2),
@@ -350,14 +343,17 @@ impl App {
                     .resume_left()
                     .filter(|_| self.finished_file() == Some(s.file.as_str()));
                 saved = true;
+                let wid = egui::Id::unique("Ride saved");
                 egui::Window::new("Ride saved")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                     .show(ctx, |ui| {
                         ui.set_width(640.0);
                         // Scroll rather than run off a short screen.
-                        let room = (ui.ctx().content_rect().height() - 120.0).max(200.0);
+                        let room = (page_rect(ui.ctx()).height() - 120.0).max(200.0);
                         egui::ScrollArea::vertical()
                             .max_height(room)
                             .min_scrolled_height(room.min(760.0))
@@ -513,18 +509,7 @@ impl App {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("Done")
-                                                            .font(theme::semibold(14.0))
-                                                            .color(Color32::WHITE),
-                                                    )
-                                                    .fill(ACCENT)
-                                                    .min_size(Vec2::new(96.0, 32.0)),
-                                                )
-                                                .clicked()
-                                            {
+                                            if ui.add(main_button("Done", 96.0)).clicked() {
                                                 close = true;
                                             }
                                             if let Some(left) = resume_left {
@@ -551,7 +536,10 @@ impl App {
                     .get(i)
                     .map(|h| format!("{} on {}", h.name, text::short_date(h.start.date_naive())))
                     .unwrap_or_default();
+                let wid = egui::Id::unique("Delete ride?");
                 egui::Window::new("Delete ride?")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
@@ -592,7 +580,10 @@ impl App {
             }
             Some(Modal::ConfirmDeleteWorkout(id, name)) => {
                 let (id, name) = (id.clone(), name.clone());
+                let wid = egui::Id::unique("Delete workout?");
                 egui::Window::new("Delete workout?")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
@@ -620,7 +611,10 @@ impl App {
             }
             Some(Modal::ConfirmClearPlan(n)) => {
                 let n = *n;
+                let wid = egui::Id::unique("Clear the plan?");
                 egui::Window::new("Clear the plan?")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
@@ -646,7 +640,10 @@ impl App {
                     });
             }
             Some(Modal::ConfirmDiscard) => {
+                let wid = egui::Id::unique("Discard ride?");
                 egui::Window::new("Discard ride?")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])

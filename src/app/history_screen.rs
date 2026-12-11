@@ -252,6 +252,9 @@ impl App {
                 &h.hr_zones,
                 charts::hr_zone_color,
             );
+            // Unlabelled on the row, so say what they are under the pointer.
+            ui.interact(z.expand(3.0), resp.id.with("zones"), Sense::hover())
+                .on_hover_ui(|ui| zone_note(ui, &h.power_zones, &h.hr_zones));
             right = z.left() - 22.0;
         }
         // The figures, each a value over a faint label, right-aligned.
@@ -342,15 +345,17 @@ impl App {
             (done, self.strava_pending.contains(&s.file))
         });
         let mut upload = None;
+        let wid = egui::Id::unique("ride-details");
         egui::Window::new(RichText::new(&s.name).strong())
-            .id(egui::Id::unique("ride-details"))
+            .id(wid)
+            .constrain_to(page_rect(ctx))
             .open(&mut open)
             .collapsible(false)
             .default_size([960.0, 640.0])
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 // Never taller than the window it sits in: scroll instead.
-                let room = (ui.ctx().content_rect().height() - 110.0).max(200.0);
+                let room = (page_rect(ui.ctx()).height() - 110.0).max(200.0);
                 egui::ScrollArea::vertical()
                     .max_height(room)
                     .min_scrolled_height(room.min(820.0))
@@ -497,4 +502,25 @@ pub(super) fn ride_figures(
         v.push(("Cadence", format!("{c:.0} rpm"), m::CADENCE));
     }
     v
+}
+
+/// The note under the pointer on a ride's two zone bars: which is which,
+/// and the share of the ride in each zone that has any.
+fn zone_note(ui: &mut egui::Ui, power: &[f32], hr: &[f32]) {
+    let shares = |secs: &[f32], names: &[&str]| -> String {
+        let total: f32 = secs.iter().sum();
+        if total <= 0.0 {
+            return "none recorded".into();
+        }
+        secs.iter()
+            .zip(names)
+            .filter(|(s, _)| **s / total >= 0.01)
+            .map(|(s, n)| format!("{} {:.0}%", n, s / total * 100.0))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let zones = ["Z1", "Z2", "Z3", "Z4", "Z5", "Z6", "Z7"];
+    ui.label(RichText::new("Time in zones").strong());
+    ui.label(format!("Power, above: {}", shares(power, &zones)));
+    ui.label(format!("Heart rate, below: {}", shares(hr, &zones)));
 }

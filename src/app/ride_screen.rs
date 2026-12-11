@@ -46,7 +46,7 @@ impl App {
                     ui.label(RichText::new(format!("Rescheduling moves the hard sessions to free days ({}) and skips the easy rides.", moves.join(", "))).weak());
                 }
                 ui.horizontal(|ui| {
-                    if !moves.is_empty() && ui.add(egui::Button::new("Reschedule").fill(ACCENT)).clicked() {
+                    if !moves.is_empty() && ui.add(main_button("Reschedule", 0.0)).clicked() {
                         action = Some(true);
                     }
                     if ui.button(if moves.is_empty() { "Mark as skipped" } else { "Skip them all" }).clicked() {
@@ -108,7 +108,7 @@ impl App {
             ));
             ui.horizontal(|ui| {
                 if ui
-                    .add(egui::Button::new(format!("Ride {} instead", easy.name)).fill(ACCENT))
+                    .add(main_button(&format!("Ride {} instead", easy.name), 0.0))
                     .clicked()
                 {
                     *action = Some(true);
@@ -355,17 +355,14 @@ impl App {
                         self.ride.start();
                     }
                 }
-                let finish = ui
-                    .add(
-                        egui::Button::new(RichText::new("Finish").color(Color32::WHITE))
-                            .fill(Color32::from_rgb(44, 112, 196)),
-                    )
-                    .on_hover_text(if self.ride_simulated || self.demo {
+                let finish = outline_button(ui, "Finish").on_hover_text(
+                    if self.ride_simulated || self.demo {
                         "End the ride. Rides with the simulated trainer are practice: they \
                          are not saved."
                     } else {
                         "End and save the ride"
-                    });
+                    },
+                );
                 if finish.clicked() {
                     self.finish_ride();
                 }

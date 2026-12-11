@@ -172,7 +172,7 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .add_enabled_ui(w.duration() > 0.0, |ui| {
-                                big_play_button(ui, "Ride now", Vec2::new(150.0, 44.0))
+                                start_button(ui, "Ride now", 150.0)
                             })
                             .inner
                             .clicked()
@@ -235,9 +235,13 @@ impl App {
                             });
                             if custom.is_some()
                                 && ui
-                                    .selectable_label(
-                                        self.editing,
-                                        if self.editing { "Done" } else { "Edit" },
+                                    .add(
+                                        egui::Button::new(if self.editing {
+                                            "Done"
+                                        } else {
+                                            "Edit"
+                                        })
+                                        .selected(self.editing),
                                     )
                                     .clicked()
                             {
