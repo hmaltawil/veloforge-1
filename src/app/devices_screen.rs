@@ -158,12 +158,12 @@ impl App {
                         } else {
                             // Without Bluetooth, Scan stays (it looks again)
                             // but steps back from being the thing to press.
-                            let label =
-                                RichText::new("Scan for devices").font(theme::semibold(13.5));
                             let button = if bluetooth_missing {
-                                egui::Button::new(label.color(theme::TEXT_DIM))
+                                egui::Button::new(
+                                    RichText::new("Scan for devices").color(theme::TEXT_DIM),
+                                )
                             } else {
-                                egui::Button::new(label.color(Color32::WHITE)).fill(ACCENT)
+                                main_button("Scan for devices", 0.0)
                             };
                             if ui.add(button).on_hover_text(&adapter).clicked() {
                                 self.dev.send(Cmd::StartScan);
@@ -682,7 +682,9 @@ impl App {
             .is_some_and(|l| l.caps.contains(&Capability::LegacyWahoo));
         let units = self.store.settings.units;
         let mut action: Option<&str> = None;
-        egui::Window::new("Trainer calibration").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        let wid = egui::Id::unique("Trainer calibration");
+        shade_behind(ctx, wid, egui::Order::Middle);
+        egui::Window::new("Trainer calibration").id(wid).constrain_to(page_rect(ctx)).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(420.0);
             let big = |ui: &mut egui::Ui, text: String, color: Color32| {
                 ui.label(RichText::new(text).size(26.0).strong().color(color));
@@ -711,7 +713,7 @@ impl App {
                         ui.colored_label(Color32::from_rgb(240, 150, 80), "Finish or discard the current ride first.");
                     }
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(!ride_active && !legacy, egui::Button::new(RichText::new("Start calibration").strong())).clicked() {
+                        if ui.add_enabled(!ride_active && !legacy, main_button("Start calibration", 0.0)).clicked() {
                             action = Some("start");
                         }
                         if ui.button("Close").clicked() {

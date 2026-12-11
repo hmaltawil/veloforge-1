@@ -16,7 +16,8 @@ pub const CARD_HI: Color32 = Color32::from_rgb(34, 38, 49);
 pub const WELL: Color32 = Color32::from_rgb(10, 11, 15);
 pub const TEXT: Color32 = Color32::from_rgb(232, 234, 240);
 pub const TEXT_DIM: Color32 = Color32::from_rgb(158, 165, 178);
-pub const TEXT_FAINT: Color32 = Color32::from_rgb(108, 115, 130);
+/// Captions and hints: 4.8:1 on a card, readable at 11 px.
+pub const TEXT_FAINT: Color32 = Color32::from_rgb(130, 137, 152);
 pub const GOOD: Color32 = Color32::from_rgb(74, 201, 120);
 pub const WARN: Color32 = Color32::from_rgb(240, 182, 62);
 pub const BAD: Color32 = Color32::from_rgb(236, 88, 78);

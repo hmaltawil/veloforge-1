@@ -11,8 +11,11 @@ impl App {
         }
         let mut action: Option<&str> = None;
         let step = self.welcome_step;
+        let wid = egui::Id::unique("welcome");
+        shade_behind(ctx, wid, egui::Order::Middle);
         egui::Window::new("welcome")
-            .id(egui::Id::unique("welcome"))
+            .id(wid)
+            .constrain_to(page_rect(ctx))
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -58,7 +61,7 @@ impl App {
                 // Every step the same size, its buttons along the bottom, so
                 // the window stays put from one step to the next.
                 const BODY: f32 = 358.0;
-                const FOOT: f32 = 50.0;
+                const FOOT: f32 = MAIN_H;
                 let to_foot = |ui: &mut egui::Ui| {
                     ui.add_space((ui.available_height() - FOOT).max(12.0));
                 };
@@ -98,12 +101,7 @@ impl App {
                                 .color(theme::TEXT_DIM),
                             );
                                     to_foot(ui);
-                                    if big_play_button(
-                                        ui,
-                                        "Let's get you set up",
-                                        Vec2::new(260.0, FOOT),
-                                    )
-                                    .clicked()
+                                    if ui.add(main_button("Let's get you set up", 220.0)).clicked()
                                     {
                                         action = Some("next");
                                     }
@@ -206,18 +204,7 @@ impl App {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("Next")
-                                                            .font(theme::semibold(14.0))
-                                                            .color(Color32::WHITE),
-                                                    )
-                                                    .fill(ACCENT)
-                                                    .min_size(Vec2::new(120.0, FOOT)),
-                                                )
-                                                .clicked()
-                                            {
+                                            if ui.add(main_button("Next", 120.0)).clicked() {
                                                 action = Some("next");
                                             }
                                         },
@@ -350,14 +337,18 @@ impl App {
                     .resume_left()
                     .filter(|_| self.finished_file() == Some(s.file.as_str()));
                 saved = true;
+                let wid = egui::Id::unique("Ride saved");
+                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Ride saved")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                     .show(ctx, |ui| {
                         ui.set_width(640.0);
                         // Scroll rather than run off a short screen.
-                        let room = (ui.ctx().content_rect().height() - 120.0).max(200.0);
+                        let room = (page_rect(ui.ctx()).height() - 120.0).max(200.0);
                         egui::ScrollArea::vertical()
                             .max_height(room)
                             .min_scrolled_height(room.min(760.0))
@@ -513,18 +504,7 @@ impl App {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("Done")
-                                                            .font(theme::semibold(14.0))
-                                                            .color(Color32::WHITE),
-                                                    )
-                                                    .fill(ACCENT)
-                                                    .min_size(Vec2::new(96.0, 32.0)),
-                                                )
-                                                .clicked()
-                                            {
+                                            if ui.add(main_button("Done", 96.0)).clicked() {
                                                 close = true;
                                             }
                                             if let Some(left) = resume_left {
@@ -551,7 +531,11 @@ impl App {
                     .get(i)
                     .map(|h| format!("{} on {}", h.name, text::short_date(h.start.date_naive())))
                     .unwrap_or_default();
+                let wid = egui::Id::unique("Delete ride?");
+                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Delete ride?")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
@@ -592,7 +576,11 @@ impl App {
             }
             Some(Modal::ConfirmDeleteWorkout(id, name)) => {
                 let (id, name) = (id.clone(), name.clone());
+                let wid = egui::Id::unique("Delete workout?");
+                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Delete workout?")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
@@ -620,7 +608,11 @@ impl App {
             }
             Some(Modal::ConfirmClearPlan(n)) => {
                 let n = *n;
+                let wid = egui::Id::unique("Clear the plan?");
+                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Clear the plan?")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
@@ -646,7 +638,11 @@ impl App {
                     });
             }
             Some(Modal::ConfirmDiscard) => {
+                let wid = egui::Id::unique("Discard ride?");
+                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Discard ride?")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])

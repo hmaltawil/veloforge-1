@@ -1436,13 +1436,14 @@ impl App {
             }
         }
 
-        egui::Panel::top("tabs")
+        let bar = egui::Panel::top("tabs")
             .frame(
                 egui::Frame::new()
                     .fill(theme::BAR)
                     .inner_margin(egui::Margin::symmetric(10, 8)),
             )
             .show(ui, |ui| self.top_bar(ui));
+        set_page_top(&ctx, bar.response.rect.bottom());
         egui::CentralPanel::default_margins().show(ui, |ui| match self.tab {
             Tab::Home => self.home_tab(ui),
             Tab::Ride => self.ride_tab(ui),

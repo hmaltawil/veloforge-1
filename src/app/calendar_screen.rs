@@ -108,13 +108,7 @@ impl App {
                         if ui
                             .add_enabled(
                                 !preview.is_empty(),
-                                egui::Button::new(
-                                    RichText::new("Put it in the calendar")
-                                        .font(theme::semibold(14.0))
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(ACCENT)
-                                .min_size(Vec2::new(ui.available_width(), 36.0)),
+                                main_button("Put it in the calendar", ui.available_width()),
                             )
                             .clicked()
                         {

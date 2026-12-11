@@ -191,15 +191,7 @@ impl App {
                             }));
                             ui.add_space(10.0);
                             ui.horizontal(|ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Finish now").color(Color32::WHITE),
-                                        )
-                                        .fill(Color32::from_rgb(44, 112, 196)),
-                                    )
-                                    .clicked()
-                                {
+                                if outline_button(ui, "Finish now").clicked() {
                                     finish = true;
                                 }
                                 if ui
