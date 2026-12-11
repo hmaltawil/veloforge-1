@@ -12,7 +12,6 @@ impl App {
         let mut action: Option<&str> = None;
         let step = self.welcome_step;
         let wid = egui::Id::unique("welcome");
-        shade_behind(ctx, wid, egui::Order::Middle);
         egui::Window::new("welcome")
             .id(wid)
             .constrain_to(page_rect(ctx))
@@ -338,7 +337,6 @@ impl App {
                     .filter(|_| self.finished_file() == Some(s.file.as_str()));
                 saved = true;
                 let wid = egui::Id::unique("Ride saved");
-                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Ride saved")
                     .id(wid)
                     .constrain_to(page_rect(ctx))
@@ -532,7 +530,6 @@ impl App {
                     .map(|h| format!("{} on {}", h.name, text::short_date(h.start.date_naive())))
                     .unwrap_or_default();
                 let wid = egui::Id::unique("Delete ride?");
-                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Delete ride?")
                     .id(wid)
                     .constrain_to(page_rect(ctx))
@@ -577,7 +574,6 @@ impl App {
             Some(Modal::ConfirmDeleteWorkout(id, name)) => {
                 let (id, name) = (id.clone(), name.clone());
                 let wid = egui::Id::unique("Delete workout?");
-                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Delete workout?")
                     .id(wid)
                     .constrain_to(page_rect(ctx))
@@ -609,7 +605,6 @@ impl App {
             Some(Modal::ConfirmClearPlan(n)) => {
                 let n = *n;
                 let wid = egui::Id::unique("Clear the plan?");
-                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Clear the plan?")
                     .id(wid)
                     .constrain_to(page_rect(ctx))
@@ -639,7 +634,6 @@ impl App {
             }
             Some(Modal::ConfirmDiscard) => {
                 let wid = egui::Id::unique("Discard ride?");
-                shade_behind(ctx, wid, egui::Order::Middle);
                 egui::Window::new("Discard ride?")
                     .id(wid)
                     .constrain_to(page_rect(ctx))

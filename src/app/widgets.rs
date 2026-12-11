@@ -1087,7 +1087,6 @@ pub(super) fn shortcuts_card(icon: &egui::Response) {
     if !open {
         return;
     }
-    shade_behind(&ctx, id.with("card"), egui::Order::Foreground);
     egui::Area::new(id.with("card"))
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -1167,32 +1166,4 @@ pub(super) fn page_rect(ctx: &egui::Context) -> Rect {
         .unwrap_or(0.0);
     r.min.y = (r.min.y + top).min(r.max.y - 100.0);
     r
-}
-
-/// Shade everything behind a window (black at half strength), so the window
-/// stands out and a click beside it reaches nothing on the page. Call it
-/// before showing the window; `window` is the window's id and `order` its
-/// layer's (`Middle` for an `egui::Window`). Gives the shade's response: a
-/// click on it is a click outside the window.
-pub(super) fn shade_behind(
-    ctx: &egui::Context,
-    window: egui::Id,
-    order: egui::Order,
-) -> egui::Response {
-    let rect = ctx.content_rect();
-    let id = window.with("shade");
-    let resp = egui::Area::new(id)
-        .order(order)
-        .fixed_pos(rect.min)
-        .interactable(true)
-        .show(ctx, |ui| {
-            ui.painter()
-                .rect_filled(rect, 0.0, Color32::from_black_alpha(128));
-            ui.allocate_rect(rect, Sense::click())
-        })
-        .inner;
-    // The shade over everything else on its layer, the window over it.
-    ctx.move_to_top(egui::LayerId::new(order, id));
-    ctx.move_to_top(egui::LayerId::new(order, window));
-    resp
 }

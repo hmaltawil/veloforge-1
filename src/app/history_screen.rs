@@ -350,11 +350,7 @@ impl App {
             (done, self.strava_pending.contains(&s.file))
         });
         let mut upload = None;
-        // A click beside the window closes it.
         let wid = egui::Id::unique("ride-details");
-        if shade_behind(ctx, wid, egui::Order::Middle).clicked() {
-            open = false;
-        }
         egui::Window::new(RichText::new(&s.name).strong())
             .id(wid)
             .constrain_to(page_rect(ctx))

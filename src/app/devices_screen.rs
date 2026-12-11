@@ -683,7 +683,6 @@ impl App {
         let units = self.store.settings.units;
         let mut action: Option<&str> = None;
         let wid = egui::Id::unique("Trainer calibration");
-        shade_behind(ctx, wid, egui::Order::Middle);
         egui::Window::new("Trainer calibration").id(wid).constrain_to(page_rect(ctx)).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(420.0);
             let big = |ui: &mut egui::Ui, text: String, color: Color32| {
