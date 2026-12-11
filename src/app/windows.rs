@@ -59,7 +59,7 @@ impl App {
                 ui.add_space(18.0);
                 // Every step the same size, its buttons along the bottom, so
                 // the window stays put from one step to the next.
-                const BODY: f32 = 358.0;
+                const BODY: f32 = 380.0;
                 const FOOT: f32 = MAIN_H;
                 let to_foot = |ui: &mut egui::Ui| {
                     ui.add_space((ui.available_height() - FOOT).max(12.0));
