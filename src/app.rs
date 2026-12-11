@@ -1545,26 +1545,34 @@ impl App {
                         .corner_radius(12)
                         .inner_margin(egui::Margin::symmetric(10, 4))
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                let (r, _) =
-                                    ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                            // Painted by hand, dot first: a row laid out
+                            // here would follow the bar's right to left.
+                            let text = ui.painter().layout_no_wrap(
+                                label.to_string(),
+                                theme::medium(12.0),
                                 if ok {
-                                    ui.painter().circle_filled(
-                                        r.center(),
-                                        6.0,
-                                        c.gamma_multiply(0.25),
-                                    );
-                                }
-                                ui.painter().circle_filled(r.center(), 3.5, c);
-                                ui.label(RichText::new(label).font(theme::medium(12.0)).color(
-                                    if ok {
-                                        Color32::from_rgb(214, 232, 222)
-                                    } else {
-                                        theme::TEXT_FAINT
-                                    },
-                                ));
-                            });
+                                    Color32::from_rgb(214, 232, 222)
+                                } else {
+                                    theme::TEXT_FAINT
+                                },
+                            );
+                            let (dot, gap) = (8.0, 6.0);
+                            let size = Vec2::new(dot + gap + text.size().x, text.size().y.max(dot));
+                            let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                            let centre = egui::pos2(r.left() + dot / 2.0, r.center().y);
+                            if ok {
+                                ui.painter()
+                                    .circle_filled(centre, 6.0, c.gamma_multiply(0.25));
+                            }
+                            ui.painter().circle_filled(centre, 3.5, c);
+                            ui.painter().galley(
+                                egui::pos2(
+                                    r.left() + dot + gap,
+                                    r.center().y - text.size().y / 2.0,
+                                ),
+                                text,
+                                Color32::PLACEHOLDER,
+                            );
                         });
                 };
                 chip(ui, fresh(&self.metrics.hr).is_some(), "HR");

@@ -699,10 +699,9 @@ impl Builder {
         };
         let watts = |frac: f32| format!("{:.0} W", frac * ftp);
         let mut action = None;
+        // On the editor's own card, at the same left edge as Name.
         egui::Frame::new()
-            .fill(theme::CARD)
-            .corner_radius(8.0)
-            .inner_margin(egui::Margin::symmetric(12, 8))
+            .inner_margin(egui::Margin::symmetric(0, 8))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("Block {}", i + 1)).strong());
