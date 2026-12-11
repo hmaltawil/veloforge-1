@@ -293,14 +293,19 @@ impl App {
         egui::containers::menu::MenuButton::new("Import")
             .config(config)
             .ui(ui, |ui| {
-                ui.set_min_width(280.0);
-                if ui
-                    .add_enabled(self.picking.is_none(), egui::Button::new("Choose a file…"))
-                    .on_hover_text(
-                        "A workout (.zwo, .erg, .mrc, .fit) or a route (.gpx, .tcx, .fit)",
-                    )
-                    .clicked()
-                {
+                // The app's own look rather than a menu's, so the buttons
+                // are framed like buttons and line up with the path box.
+                *ui.style_mut() = (*ui.ctx().global_style()).clone();
+                const WIDTH: f32 = 320.0;
+                ui.set_min_width(WIDTH);
+                // In a row, so the button is only as wide as its words.
+                let choose = ui.horizontal(|ui| {
+                    ui.add_enabled(self.picking.is_none(), egui::Button::new("Choose a file…"))
+                        .on_hover_text(
+                            "A workout (.zwo, .erg, .mrc, .fit) or a route (.gpx, .tcx, .fit)",
+                        )
+                });
+                if choose.inner.clicked() {
                     self.pick_file(
                         "Import a workout or route",
                         &[
@@ -320,11 +325,22 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(RichText::new("or its path:").color(theme::TEXT_DIM));
                 ui.horizontal(|ui| {
+                    let import = ui
+                        .painter()
+                        .layout_no_wrap(
+                            "Import".into(),
+                            egui::TextStyle::Button.resolve(ui.style()),
+                            Color32::WHITE,
+                        )
+                        .size()
+                        .x
+                        + 2.0 * ui.spacing().button_padding.x;
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut self.import_path)
-                            .hint_text("/path/to/file.zwo")
+                            .hint_text("Path to a workout or route file")
+                            .margin(egui::Margin::symmetric(8, 4))
                             .align(egui::Align2::LEFT_CENTER)
-                            .desired_width(200.0),
+                            .desired_width(WIDTH - import - ui.spacing().item_spacing.x),
                     );
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui.button("Import").clicked() || enter {
