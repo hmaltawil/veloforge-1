@@ -3,7 +3,7 @@
 use super::*;
 
 /// The welcome card's inside: the dots row, a gap and each step's body.
-const WELCOME_SIZE: Vec2 = Vec2::new(500.0, 432.0);
+const WELCOME_SIZE: Vec2 = Vec2::new(500.0, 452.0);
 
 impl App {
     /// The first time VeloForge opens: three short steps (hello, about
@@ -32,7 +32,18 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(32, 26)),
             )
             .show(ctx, |ui| {
-                ui.set_width(500.0);
+                // The card's inside is one fixed rectangle, each step drawn
+                // into it and its buttons placed along its bottom edge, so
+                // nothing a step lays out can move or resize the card.
+                let (all, _) = ui.allocate_exact_size(WELCOME_SIZE, Sense::hover());
+                let mut inner = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(all)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                let ui = &mut inner;
+                const FOOT: f32 = MAIN_H;
+                let foot = Rect::from_min_max(Pos2::new(all.left(), all.bottom() - FOOT), all.max);
                 // Where you are: three dots.
                 ui.horizontal(|ui| {
                     for k in 0..3u8 {
@@ -64,26 +75,15 @@ impl App {
                     });
                 });
                 ui.add_space(18.0);
-                // Every step the same size, its buttons along the bottom, so
-                // the window stays put from one step to the next.
-                const BODY: f32 = 380.0;
-                const FOOT: f32 = MAIN_H;
-                let to_foot = |ui: &mut egui::Ui| {
-                    ui.add_space((ui.available_height() - FOOT).max(12.0));
-                };
-                // In a row of its own: in a column the label would sit to the left.
-                let back = |ui: &mut egui::Ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Button::new("Back").min_size(Vec2::new(84.0, FOOT)))
-                            .clicked()
-                    })
-                    .inner
-                };
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), BODY),
-                    egui::Layout::top_down(egui::Align::Min),
+                // Each step's body, kept clear of the buttons.
+                let body =
+                    Rect::from_min_max(ui.cursor().min, Pos2::new(all.right(), foot.top() - 12.0));
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(body)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
                     |ui| {
-                        ui.set_min_height(BODY);
+                        ui.set_clip_rect(body.expand(4.0).intersect(ui.clip_rect()));
                         match step {
                             0 => {
                                 ui.vertical_centered(|ui| {
@@ -106,11 +106,6 @@ impl App {
                                 .size(15.0)
                                 .color(theme::TEXT_DIM),
                             );
-                                    to_foot(ui);
-                                    if ui.add(main_button("Let's get you set up", 220.0)).clicked()
-                                    {
-                                        action = Some("next");
-                                    }
                                 });
                             }
                             1 => {
@@ -202,20 +197,6 @@ impl App {
                                         );
                                         ui.end_row();
                                     });
-                                to_foot(ui);
-                                ui.horizontal(|ui| {
-                                    if back(ui) {
-                                        action = Some("back");
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui.add(main_button("Next", 120.0)).clicked() {
-                                                action = Some("next");
-                                            }
-                                        },
-                                    );
-                                });
                             }
                             _ => {
                                 ui.label(
@@ -295,14 +276,33 @@ impl App {
                                 ) {
                                     action = Some("sim");
                                 }
-                                to_foot(ui);
-                                if back(ui) {
-                                    action = Some("back");
-                                }
                             }
                         }
                     },
                 );
+                // The buttons, in the same places on every step.
+                let back = Rect::from_min_size(foot.min, Vec2::new(84.0, FOOT));
+                let next =
+                    Rect::from_min_max(Pos2::new(foot.right() - 120.0, foot.top()), foot.max);
+                match step {
+                    0 => {
+                        let r = Rect::from_center_size(foot.center(), Vec2::new(220.0, FOOT));
+                        if ui
+                            .put(r, main_button("Let's get you set up", 220.0))
+                            .clicked()
+                        {
+                            action = Some("next");
+                        }
+                    }
+                    _ => {
+                        if ui.put(back, egui::Button::new("Back")).clicked() {
+                            action = Some("back");
+                        }
+                        if step == 1 && ui.put(next, main_button("Next", 120.0)).clicked() {
+                            action = Some("next");
+                        }
+                    }
+                }
             });
         match action {
             Some("next") => self.welcome_step = (step + 1).min(2),
