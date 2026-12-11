@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The welcome card's inside: the dots row, a gap and each step's body.
+const WELCOME_SIZE: Vec2 = Vec2::new(500.0, 432.0);
+
 impl App {
     /// The first time VeloForge opens: three short steps (hello, about
     /// you, your trainer), with dots for where you are.
@@ -18,6 +21,10 @@ impl App {
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
+            // One size for every step, whatever a step's first frame lays
+            // out (a new grid's first pass can come out taller), so the card
+            // never jumps.
+            .fixed_size(WELCOME_SIZE)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .frame(
                 egui::Frame::window(&ctx.global_style())
