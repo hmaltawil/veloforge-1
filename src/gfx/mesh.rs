@@ -1417,6 +1417,11 @@ pub const NECK_IN: f32 = 0.9;
 /// runs flatter over the shoulder blades.
 pub const BACK_ROUND: f32 = 0.09;
 
+/// Where the hips are sprinting out of the saddle (forward, up, in the
+/// body's terms): back over the nose of the saddle, and a little lower
+/// than climbing out of it.
+const SPRINT_HIPS: [f32; 2] = [-0.08, 1.07];
+
 /// Mix of three poses: seated, standing (`stand`) and tucked (`tuck`).
 fn pose3(
     seated: [f32; 2],
@@ -1626,6 +1631,13 @@ pub fn joints(p: &RiderPose) -> Joints {
     let seated = 1.0 - stand;
     let hard = smoothstep(0.85, 1.35, p.effort) * seated * (1.0 - tuck);
     let hc = pose3([-0.245, 1.075], [-0.02, 1.092], [-0.235, 1.07], stand, tuck);
+    // Sprinting out of the saddle, the hips go back over the nose of the
+    // saddle and the body down low over the drops.
+    let sprint = stand * smoothstep(1.3, 1.6, p.effort);
+    let hc = [
+        hc[0] + (SPRINT_HIPS[0] - hc[0]) * sprint,
+        hc[1] + (SPRINT_HIPS[1] - hc[1]) * sprint,
+    ];
     let hips2 = [hc[0] + 0.018 * hard, hc[1]];
     let hips = body.at(hips2[0], hips2[1], (0.006 + 0.012 * stand) * push);
     let dip = 0.01 * p.crank.cos();
@@ -1655,7 +1667,6 @@ pub fn joints(p: &RiderPose) -> Joints {
     // effort, the hoods otherwise; blended, so they move between them.
     let grade = p.fwd[1] * 100.0;
     // (`tuck` is none when standing, so the two kinds of drops never mix.)
-    let sprint = stand * smoothstep(1.3, 1.6, p.effort);
     let drops = tuck + sprint;
     let tops = (1.0 - stand)
         * (1.0 - drops)
@@ -1673,7 +1684,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     // and the back sitting up; most in the drops, and more the harder the
     // rider works; more standing on the hoods, high over the bar.
     let elbow_angle =
-        (hoods * (150.0 - 42.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 115.0
+        (hoods * (150.0 - 42.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 88.0
             - 10.0 * hard)
             .to_radians();
 
@@ -1784,7 +1795,8 @@ pub fn joints(p: &RiderPose) -> Joints {
                 wrist[k],
                 UPPER_ARM,
                 FOREARM,
-                body.dir(-0.4 + 0.25 * tuck, -0.6, side * 0.25),
+                // (out to the sides sprinting, the bike rocking under them)
+                body.dir(-0.4 + 0.25 * tuck, -0.6, side * (0.25 + 0.45 * sprint)),
             );
             forearm = norm(sub(wrist[k], elbow[k]));
         }
@@ -1798,8 +1810,14 @@ pub fn joints(p: &RiderPose) -> Joints {
     // shoulders seated, higher standing, lower tucked), and a little nearer
     // them than standing up straight (`NECK_IN`).
     let hd = pose3([0.6, 0.8], [0.55, 0.83], [0.78, 0.62], stand, tuck);
+    // Sprinting, it is down low between the hunched shoulders, over the
+    // bar.
+    let hd = [
+        hd[0] + (0.78 - hd[0]) * sprint,
+        hd[1] + (0.49 - hd[1]) * sprint,
+    ];
     let hd = {
-        let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt() / NECK_IN;
+        let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt() / (NECK_IN - 0.06 * sprint);
         [hd[0] * HEAD_ABOVE / l, hd[1] * HEAD_ABOVE / l]
     };
     let head = add(body.at(sc[0] + hd[0], sc[1] + hd[1], 0.0), lean);
