@@ -1811,7 +1811,7 @@ mod tests {
     /// bones as the graphics card bends it, is inside the tube.
     #[test]
     fn the_top_tube_stays_between_the_legs() {
-        use super::super::body::{build, rest_inverse, skinning, STRIDE};
+        use super::super::body::{bent, build, rest_inverse, skinning, STRIDE};
         let skin = build(0.03);
         let rest = rest_inverse();
         let tube: Vec<Station> = curve(&top_tube(), 8);
@@ -1831,11 +1831,13 @@ mod tests {
                 let m = skinning(&rest, &j);
                 let f = j.bike;
                 for v in skin.vertices.chunks(STRIDE) {
-                    let mut q = [0.0f32; 3];
-                    for k in 0..4 {
-                        let t = transform(&m[v[10 + k] as usize], [v[0], v[1], v[2], 1.0]);
-                        q = add(q, scale([t[0], t[1], t[2]], v[14 + k]));
-                    }
+                    let (q, _) = bent(
+                        &m,
+                        [v[0], v[1], v[2]],
+                        [v[3], v[4], v[5]],
+                        &v[10..14],
+                        &v[14..18],
+                    );
                     // In the bike's terms.
                     let d = sub(q, f.pos);
                     let b = [dot(d, f.fwd), dot(d, f.up), dot(d, f.right)];

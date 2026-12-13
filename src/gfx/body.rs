@@ -1322,27 +1322,8 @@ impl<'a> Occluders<'a> {
             }
             last = c;
             for &t in &self.cells[c] {
-                let [a, b, cc] = self.tris[t as usize].map(|i| self.pos[i as usize]);
-                // Moller-Trumbore.
-                let (e1, e2) = (sub(b, a), sub(cc, a));
-                let h = cross(d, e2);
-                let det = dot(e1, h);
-                if det.abs() < 1e-9 {
-                    continue;
-                }
-                let f = 1.0 / det;
-                let s0 = sub(o, a);
-                let u = f * dot(s0, h);
-                if !(0.0..=1.0).contains(&u) {
-                    continue;
-                }
-                let q = cross(s0, e1);
-                let v = f * dot(d, q);
-                if v < 0.0 || u + v > 1.0 {
-                    continue;
-                }
-                let t = f * dot(e2, q);
-                if t > 1e-4 && t < reach {
+                let tri = self.tris[t as usize].map(|i| self.pos[i as usize]);
+                if ray_at(o, d, &tri).is_some_and(|(t, ..)| t > 1e-4 && t < reach) {
                     return true;
                 }
             }
@@ -1587,18 +1568,10 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
         v.p = p;
     }
 
-    // Smooth normals, from the faces round each vertex.
-    let mut normals = vec![[0.0f32; 3]; verts.len()];
-    for t in &tris {
-        let [a, b, c] = t.map(|i| verts[i as usize].p);
-        let n = cross(sub(b, a), sub(c, a));
-        for &i in t {
-            normals[i as usize] = add(normals[i as usize], n);
-        }
-    }
     // Shade each vertex by how much of the sky the body round it hides
     // (and the helmet, shoes and gloves), and paint it.
     let pos: Vec<V3> = verts.iter().map(|v| v.p).collect();
+    let normals = vertex_normals(&pos, &tris);
     let grid = Occluders::new(&pos, &tris, 0.025);
     const RAYS: [V3; 10] = [
         [0.0, 0.0, 1.0],
@@ -1613,7 +1586,7 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
         [0.9, 0.3, 0.316],
     ];
     for (k, v) in verts.iter_mut().enumerate() {
-        let n = norm(normals[k]);
+        let n = normals[k];
         v.n = n;
         let t = norm(cross(
             n,
@@ -2098,20 +2071,20 @@ pub fn build(cell: f32) -> Skin {
         verts.extend(v);
         indices.extend(i.iter().map(|x| x + base));
     };
-    // ...each shoe on the grid asked for, in a box round it...
+    // ...the shoes on the grid asked for, in one box round both (each
+    // in a box of its own would make the other's toe or heel twice)...
     sculpt.pass.set(Some(false));
-    for b in rest.ball {
-        let lo = [0, 1, 2].map(|a| b[a] - 0.24);
-        let hi = [0, 1, 2].map(|a| b[a] + 0.24);
-        add(net(&sculpt, lo, hi, cell));
-    }
-    // ...each hand, fingers and all, on one 2.5 times finer...
+    let [l, r] = rest.ball;
+    let lo = [0, 1, 2].map(|a| l[a].min(r[a]) - 0.24);
+    let hi = [0, 1, 2].map(|a| l[a].max(r[a]) + 0.24);
+    add(net(&sculpt, lo, hi, cell));
+    // ...each hand, fingers and all, on one twice as fine...
     sculpt.pass.set(Some(true));
     for k in 0..2 {
         let (w, g) = (rest.wrist[k], rest.grip[k]);
         let lo = [0, 1, 2].map(|a| w[a].min(g[a]) - 0.07);
         let hi = [0, 1, 2].map(|a| w[a].max(g[a]) + 0.07);
-        add(net(&sculpt, lo, hi, cell * 0.4));
+        add(net(&sculpt, lo, hi, cell * 0.5));
     }
     sculpt.pass.set(None);
     // ...the helmet, fitted to the head, and the sunglasses.
@@ -2360,12 +2333,11 @@ impl Sculpt {
     }
 }
 
-/// A point `t` of the way from `a` to `b`. Its bones are a merge of both
-/// ends' (the same however it is reached), so the two copies made along a
-/// boundary bend exactly alike and no crack opens between them.
-fn between(a: &Vert, b: &Vert, t: f32, paint: Paint) -> Vert {
+/// The bones of a point among `parts` (vertices, and their share): each
+/// one's bones, blended, the four that count most.
+fn blend_bones(parts: &[(&Vert, f32)]) -> ([f32; 4], [f32; 4]) {
     let mut bw: Vec<(f32, f32)> = Vec::new();
-    for (v, f) in [(a, 1.0 - t), (b, t)] {
+    for (v, f) in parts {
         for i in 0..4 {
             let w = v.weights[i] * f;
             if w <= 0.0 {
@@ -2380,12 +2352,52 @@ fn between(a: &Vert, b: &Vert, t: f32, paint: Paint) -> Vert {
     bw.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.total_cmp(&y.0)));
     bw.truncate(4);
     let sum: f32 = bw.iter().map(|x| x.1).sum();
-    let mut bones = [0.0; 4];
-    let mut weights = [0.0; 4];
+    let mut out = ([0.0; 4], [0.0; 4]);
     for (i, (b, w)) in bw.into_iter().enumerate() {
-        bones[i] = b;
-        weights[i] = w / sum;
+        out.0[i] = b;
+        out.1[i] = w / sum;
     }
+    out
+}
+
+/// Where the ray from `o` along `d` meets the triangle `t` (Moller and
+/// Trumbore): how far along, and where on the triangle (towards its
+/// second and third corners).
+fn ray_at(o: V3, d: V3, t: &[V3; 3]) -> Option<(f32, f32, f32)> {
+    let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+    let h = cross(d, e2);
+    let det = dot(e1, h);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let s = sub(o, t[0]);
+    let u = dot(s, h) / det;
+    let q = cross(s, e1);
+    let v = dot(d, q) / det;
+    let along = dot(e2, q) / det;
+    ((0.0..=1.0).contains(&u) && v >= 0.0 && u + v <= 1.0 && along > 0.0).then_some((along, u, v))
+}
+
+/// Where the skin's point `p` and its normal `n` go, bent by the bones
+/// `m` as the graphics card bends them.
+#[cfg(test)]
+pub fn bent(m: &[M4; BONES], p: V3, n: V3, bones: &[f32], weights: &[f32]) -> (V3, V3) {
+    let (mut q, mut r) = ([0.0f32; 3], [0.0f32; 3]);
+    for k in 0..4 {
+        let b = &m[bones[k] as usize];
+        let t = transform(b, [p[0], p[1], p[2], 1.0]);
+        let s = transform(b, [n[0], n[1], n[2], 0.0]);
+        q = add(q, scale([t[0], t[1], t[2]], weights[k]));
+        r = add(r, scale([s[0], s[1], s[2]], weights[k]));
+    }
+    (q, norm(r))
+}
+
+/// A point `t` of the way from `a` to `b`. Its bones are a merge of both
+/// ends' (the same however it is reached), so the two copies made along a
+/// boundary bend exactly alike and no crack opens between them.
+fn between(a: &Vert, b: &Vert, t: f32, paint: Paint) -> Vert {
+    let (bones, weights) = blend_bones(&[(a, 1.0 - t), (b, t)]);
     Vert {
         p: lerp(a.p, b.p, t),
         q: lerp(a.q, b.q, t),
@@ -2404,7 +2416,7 @@ type PaintAt<'a> = dyn Fn(&Vert, V3) -> Paint + 'a;
 /// Where along `a`-`b` the paint stops being `a`'s.
 fn crossing(paint_at: &PaintAt, a: &Vert, b: &Vert) -> f32 {
     let (mut lo, mut hi) = (0.0f32, 1.0f32);
-    for _ in 0..7 {
+    for _ in 0..16 {
         let mid = (lo + hi) / 2.0;
         if paint_at(a, lerp(a.q, b.q, mid)) == a.paint {
             lo = mid;
