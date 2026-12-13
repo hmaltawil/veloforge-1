@@ -112,6 +112,12 @@ fn above(q: V3) -> f32 {
 
 /// Where the ray from `o` along `d` meets the triangle `t`.
 fn ray_hit(o: V3, d: V3, t: &[V3; 3]) -> Option<f32> {
+    ray_at(o, d, t).map(|x| x.0)
+}
+
+/// Where the ray from `o` along `d` meets the triangle `t`: how far, and
+/// where on the triangle (towards its second and third corners).
+fn ray_at(o: V3, d: V3, t: &[V3; 3]) -> Option<(f32, f32, f32)> {
     let e1 = sub(t[1], t[0]);
     let e2 = sub(t[2], t[0]);
     let p = cross(d, e2);
@@ -131,8 +137,42 @@ fn ray_hit(o: V3, d: V3, t: &[V3; 3]) -> Option<f32> {
         return None;
     }
     let t = dot(e2, q) * inv;
-    (t > 0.0).then_some(t)
+    (t > 0.0).then_some((t, u, v))
 }
+
+/// Bones and their weights.
+type Bind = ([f32; 4], [f32; 4]);
+
+/// The bones of the body's skin at a point of its triangle `t` (`u`, `v`
+/// towards its second and third corners): its corners' bones, blended.
+fn skin_bind(body: &[Vert], t: [u32; 3], u: f32, v: f32) -> Bind {
+    let mut bw: Vec<(f32, f32)> = Vec::new();
+    for (k, f) in [(0, 1.0 - u - v), (1, u), (2, v)] {
+        let c = &body[t[k] as usize];
+        for i in 0..4 {
+            let w = c.weights[i] * f;
+            if w <= 0.0 {
+                continue;
+            }
+            match bw.iter_mut().find(|x| x.0 == c.bones[i]) {
+                Some(x) => x.1 += w,
+                None => bw.push((c.bones[i], w)),
+            }
+        }
+    }
+    bw.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.total_cmp(&y.0)));
+    bw.truncate(4);
+    let sum: f32 = bw.iter().map(|x| x.1).sum();
+    let mut bind = ([0.0; 4], [0.0; 4]);
+    for (i, (b, w)) in bw.into_iter().enumerate() {
+        bind.0[i] = b;
+        bind.1[i] = w / sum;
+    }
+    bind
+}
+
+/// Following the head alone.
+const ON_HEAD: Bind = ([HEAD as f32, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]);
 
 /// A radius for each direction from `C`, on a grid of angles.
 #[derive(Clone)]
@@ -374,31 +414,32 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
     let in_head = |q: V3, low: f32| q[1] > low && q[0].abs() < 0.15 && q[2].abs() < 0.12;
     let ear = |q: V3| q[2].abs() > 0.073 && q[1] < 0.03 && q[0] > -0.06 && q[0] < 0.03;
     let mut skull: Vec<[V3; 3]> = Vec::new();
-    let mut face: Vec<[V3; 3]> = Vec::new();
+    let mut face: Vec<([V3; 3], [u32; 3])> = Vec::new();
     for t in tris.chunks(3) {
         let q = [0, 1, 2].map(|k| local[t[k] as usize]);
         if q.iter().all(|&q| in_head(q, -0.07)) && !q.iter().any(|&q| ear(q)) {
             skull.push(q);
         }
         if q.iter().all(|&q| in_head(q, -0.17)) {
-            face.push(q);
+            face.push((q, [t[0], t[1], t[2]]));
         }
     }
 
     let mut verts: Vec<Vert> = Vec::new();
     let mut idx: Vec<u32> = Vec::new();
-    let vert = |q: V3, n: V3, paint: Paint, ao: f32| {
+    let bound = |q: V3, n: V3, paint: Paint, ao: f32, (bones, weights): Bind| {
         let p = place(q);
         Vert {
             p,
             q: p,
             n: turn(n),
             ao,
-            bones: [HEAD as f32, 0.0, 0.0, 0.0],
-            weights: [1.0, 0.0, 0.0, 0.0],
+            bones,
+            weights,
             paint,
         }
     };
+    let vert = |q: V3, n: V3, paint: Paint, ao: f32| bound(q, n, paint, ao, ON_HEAD);
 
     // --- the shell ------------------------------------------------------
     let shell = Shell::new(&skull);
@@ -590,21 +631,25 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
 
     // --- straps and cradle ------------------------------------------------
     // Laid on the skin: each point of a path is pushed out from inside
-    // the head to where it leaves the skin.
+    // the head to where it leaves the skin, and bound to the skin's own
+    // bones there, so it stays on the jaw and neck as they move.
     let from = [0.0, -0.03, 0.0];
-    let onto = |q: V3, lift: f32| -> (V3, V3) {
+    let onto = |q: V3, lift: f32| -> (V3, V3, Bind) {
+        // (Of the skin the ray crosses, the nearest to `q`: not the mouth
+        // or throat inside, nor the shoulders beyond.)
         let d = norm(sub(q, from));
+        let reach = len(sub(q, from));
         let hit = face
             .iter()
-            .filter_map(|t| ray_hit(from, d, t))
-            .fold(f32::MAX, f32::min);
-        if hit == f32::MAX {
-            return (q, d);
+            .filter_map(|(t, i)| ray_at(from, d, t).map(|h| (h, *i)))
+            .min_by(|a, b| (a.0 .0 - reach).abs().total_cmp(&(b.0 .0 - reach).abs()));
+        match hit {
+            Some(((t, u, v), i)) => (add(from, scale(d, t + lift)), d, skin_bind(body, i, u, v)),
+            None => (q, d, ON_HEAD),
         }
-        (add(from, scale(d, hit + lift)), d)
     };
     // A smooth path through `knots`, every few millimetres, on the skin.
-    let path = |knots: &[V3], lift: f32| -> Vec<(V3, V3)> {
+    let path = |knots: &[V3], lift: f32| -> Vec<(V3, V3, Bind)> {
         let n = knots.len();
         let k = |i: i64| knots[i.clamp(0, n as i64 - 1) as usize];
         let mut pts = Vec::new();
@@ -629,7 +674,7 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
             }
         }
         pts.push(knots[n - 1]);
-        let mut on: Vec<(V3, V3)> = pts.iter().map(|&q| onto(q, lift)).collect();
+        let mut on: Vec<(V3, V3, Bind)> = pts.iter().map(|&q| onto(q, lift)).collect();
         // Smoothed along, over the skin's facets.
         for _ in 0..3 {
             let prev = on.clone();
@@ -643,53 +688,58 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
         on
     };
     // A flat strap `width` wide along `path`, facing out from the skin.
-    let ribbon =
-        |verts: &mut Vec<Vert>, idx: &mut Vec<u32>, path: &[(V3, V3)], width: f32, paint: Paint| {
-            const T: f32 = 0.0014;
-            let n = path.len();
-            for face in [1.0f32, -1.0] {
-                let b0 = verts.len() as u32;
-                for i in 0..n {
-                    let (p, out) = path[i];
-                    let a = path[i.saturating_sub(1)].0;
-                    let b = path[(i + 1).min(n - 1)].0;
-                    let along = norm(sub(b, a));
-                    let side = norm(cross(along, out));
-                    let up = norm(cross(side, along));
-                    let up = if dot(up, out) < 0.0 {
-                        scale(up, -1.0)
-                    } else {
-                        up
-                    };
-                    let c = add(p, scale(up, if face > 0.0 { T } else { 0.0 }));
-                    for s in [-0.5f32, 0.5] {
-                        verts.push(vert(
-                            add(c, scale(side, s * width)),
-                            scale(up, face),
-                            paint,
-                            0.9,
-                        ));
-                    }
-                }
-                for i in 0..n as u32 - 1 {
-                    let [a, b, c, d] = [b0 + 2 * i, b0 + 2 * i + 1, b0 + 2 * i + 3, b0 + 2 * i + 2];
-                    let p = [a, b, c].map(|x| verts[x as usize].p);
-                    let f = cross(sub(p[1], p[0]), sub(p[2], p[0]));
-                    if dot(f, verts[a as usize].n) >= 0.0 {
-                        idx.extend([a, b, c, a, c, d]);
-                    } else {
-                        idx.extend([a, c, b, a, d, c]);
-                    }
+    let ribbon = |verts: &mut Vec<Vert>,
+                  idx: &mut Vec<u32>,
+                  path: &[(V3, V3, Bind)],
+                  width: f32,
+                  paint: Paint| {
+        const T: f32 = 0.0014;
+        let n = path.len();
+        for face in [1.0f32, -1.0] {
+            let b0 = verts.len() as u32;
+            for i in 0..n {
+                let (p, out, bind) = path[i];
+                let a = path[i.saturating_sub(1)].0;
+                let b = path[(i + 1).min(n - 1)].0;
+                let along = norm(sub(b, a));
+                let side = norm(cross(along, out));
+                let up = norm(cross(side, along));
+                let up = if dot(up, out) < 0.0 {
+                    scale(up, -1.0)
+                } else {
+                    up
+                };
+                let c = add(p, scale(up, if face > 0.0 { T } else { 0.0 }));
+                for s in [-0.5f32, 0.5] {
+                    verts.push(bound(
+                        add(c, scale(side, s * width)),
+                        scale(up, face),
+                        paint,
+                        0.9,
+                        bind,
+                    ));
                 }
             }
-        };
+            for i in 0..n as u32 - 1 {
+                let [a, b, c, d] = [b0 + 2 * i, b0 + 2 * i + 1, b0 + 2 * i + 3, b0 + 2 * i + 2];
+                let p = [a, b, c].map(|x| verts[x as usize].p);
+                let f = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+                if dot(f, verts[a as usize].n) >= 0.0 {
+                    idx.extend([a, b, c, a, c, d]);
+                } else {
+                    idx.extend([a, c, b, a, d, c]);
+                }
+            }
+        }
+    };
     // A small block (the strap divider, the buckle, the cradle's dial).
     let block = |verts: &mut Vec<Vert>,
                  idx: &mut Vec<u32>,
                  c: V3,
                  axes: [V3; 3],
                  half: V3,
-                 paint: Paint| {
+                 paint: Paint,
+                 bind: Bind| {
         for a in 0..3 {
             for s in [1.0f32, -1.0] {
                 let n = scale(axes[a], s);
@@ -699,7 +749,7 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
                 let b0 = verts.len() as u32;
                 for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                     let q = add(centre, add(scale(u, x * hu), scale(v, y * hv)));
-                    verts.push(vert(q, n, paint, 0.85));
+                    verts.push(bound(q, n, paint, 0.85, bind));
                 }
                 let p = [b0, b0 + 1, b0 + 2].map(|x| verts[x as usize].p);
                 let f = cross(sub(p[1], p[0]), sub(p[2], p[0]));
@@ -712,6 +762,8 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
         }
     };
     const WEB: f32 = 0.013;
+    // (Off the skin by more than its skinning drifts as the head turns.)
+    const LIFT: f32 = 0.003;
     let buckle = [0.05, -0.122, 0.0];
     for s in [1.0f32, -1.0] {
         let m = |q: V3| [q[0], q[1], s * q[2]];
@@ -724,7 +776,7 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
                 m([0.006, -0.042, 0.076]),
                 meet,
             ],
-            0.0016,
+            LIFT,
         );
         let back = path(
             &[
@@ -733,7 +785,7 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
                 m([-0.034, -0.05, 0.073]),
                 meet,
             ],
-            0.0016,
+            LIFT,
         );
         // ...meeting below it, then under the jaw to the buckle.
         let chin = path(
@@ -743,13 +795,13 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
                 m([0.038, -0.114, 0.03]),
                 m([buckle[0], buckle[1], 0.008]),
             ],
-            0.0016,
+            LIFT,
         );
         ribbon(&mut verts, &mut idx, &front, WEB, Paint::Strap);
         ribbon(&mut verts, &mut idx, &back, WEB, Paint::Strap);
         ribbon(&mut verts, &mut idx, &chin, WEB, Paint::Strap);
         // The divider where they meet.
-        let (p, out) = onto(meet, 0.004);
+        let (p, out, bind) = onto(meet, 0.004);
         let along = norm(sub(chin[chin.len().min(4) - 1].0, chin[0].0));
         let side = norm(cross(along, out));
         block(
@@ -759,11 +811,12 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
             [out, along, side],
             [0.0025, 0.011, 0.0095],
             Paint::Buckle,
+            bind,
         );
     }
     // The buckle under the chin.
     {
-        let (p, out) = onto(buckle, 0.004);
+        let (p, out, bind) = onto(buckle, 0.004);
         let across = [0.0, 0.0, 1.0];
         let along = norm(cross(across, out));
         block(
@@ -773,6 +826,7 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
             [out, along, across],
             [0.003, 0.009, 0.013],
             Paint::Buckle,
+            bind,
         );
     }
     // The cradle round the back of the head, under the shell, and its dial.
@@ -790,7 +844,7 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
     );
     ribbon(&mut verts, &mut idx, &cradle, 0.011, Paint::Strap);
     {
-        let (p, out) = onto([-0.098, -0.046, 0.0], 0.008);
+        let (p, out, bind) = onto([-0.098, -0.046, 0.0], 0.008);
         let across = [0.0, 0.0, 1.0];
         let up = norm(cross(out, across));
         block(
@@ -800,6 +854,7 @@ pub(super) fn helmet(j: &Joints, body: &[Vert], tris: &[u32]) -> (Vec<Vert>, Vec
             [out, up, across],
             [0.006, 0.01, 0.016],
             Paint::Dial,
+            bind,
         );
     }
     (verts, idx)
@@ -859,5 +914,83 @@ mod tests {
             .filter(|q| q[2].abs() < 0.02 && q[0] > 0.05)
             .fold(f32::MAX, |m, q| m.min(q[1]));
         assert!((0.028..0.04).contains(&front), "rim at the front {front}");
+    }
+
+    #[test]
+    fn the_straps_stay_on_the_skin_as_the_head_turns() {
+        let rest = joints(&rest_pose());
+        let sculpt = sculpt(&rest);
+        let (body, tris) = human_mesh(&rest, &sculpt);
+        let (verts, _) = helmet(&rest, &body, &tris);
+        let inverse = rest_inverse();
+        let moved = |v: &Vert, m: &[M4; BONES]| {
+            let (mut p, mut n) = ([0.0f32; 3], [0.0f32; 3]);
+            for k in 0..4 {
+                let b = &m[v.bones[k] as usize];
+                let t = transform(b, [v.p[0], v.p[1], v.p[2], 1.0]);
+                let r = transform(b, [v.n[0], v.n[1], v.n[2], 0.0]);
+                p = add(p, scale([t[0], t[1], t[2]], v.weights[k]));
+                n = add(n, scale([r[0], r[1], r[2]], v.weights[k]));
+            }
+            (p, norm(n))
+        };
+        // The skin round the jaw and neck, where the straps run.
+        let near: Vec<&Vert> = body
+            .iter()
+            .filter(|v| {
+                let q = Face::local(&rest, v.p);
+                q[1] > -0.17 && q[1] < 0.03 && q[0].abs() < 0.13 && q[2].abs() < 0.11
+            })
+            .collect();
+        // Glancing down at the computer, and over each shoulder.
+        let mut times = Vec::new();
+        for want in [0, 1, 2] {
+            let t = (0..20000)
+                .map(|i| i as f32 * 0.05)
+                .find(|&t| {
+                    let (down, turn) = super::super::super::mesh::glance(t);
+                    match want {
+                        0 => down > 0.37,
+                        1 => turn > 0.49,
+                        _ => turn < -0.49,
+                    }
+                })
+                .expect("a glance");
+            times.push(t);
+        }
+        // Each strap point's height over the skin beside it, as it sits
+        // and as the head turns: the same, give or take less than the
+        // strap's lift off the skin (the skin between its corners bends
+        // a little differently from the corners).
+        let straps: Vec<&Vert> = verts.iter().filter(|v| v.paint == Paint::Strap).collect();
+        let still = skinning(&inverse, &rest);
+        let skin: Vec<(V3, V3)> = near.iter().map(|v| moved(v, &still)).collect();
+        let beside: Vec<(usize, f32)> = straps
+            .iter()
+            .map(|v| {
+                let (p, _) = moved(v, &still);
+                let (i, (s, n)) = skin
+                    .iter()
+                    .enumerate()
+                    .min_by(|a, b| len(sub(a.1 .0, p)).total_cmp(&len(sub(b.1 .0, p))))
+                    .unwrap();
+                (i, dot(sub(p, *s), *n))
+            })
+            .collect();
+        for time in times {
+            let mut pose = rest_pose();
+            pose.time = time;
+            let m = skinning(&inverse, &joints(&pose));
+            let mut worst = f32::MAX;
+            for (v, &(i, was)) in straps.iter().zip(&beside) {
+                let (p, _) = moved(v, &m);
+                let (s, n) = moved(near[i], &m);
+                worst = worst.min(dot(sub(p, s), n) - was);
+            }
+            assert!(
+                worst > -0.0028,
+                "at {time} s, a strap sinks {worst} m into the skin"
+            );
+        }
     }
 }
