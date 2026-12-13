@@ -1575,8 +1575,12 @@ pub fn joints(p: &RiderPose) -> Joints {
     // swaying towards the pedal being pushed; the straightening leg's hip
     // dips a little.
     let push = p.crank.sin();
+    // Working hard seated, a rider slides forward onto the nose of the
+    // saddle and gets lower over the bar.
+    let seated = 1.0 - stand;
+    let hard = smoothstep(0.85, 1.35, p.effort) * seated * (1.0 - tuck);
     let hc = pose3([-0.19, 1.02], [-0.02, 1.06], [-0.19, 1.01], stand, tuck);
-    let hips = body.at(hc[0], hc[1], (0.006 + 0.012 * stand) * push);
+    let hips = body.at(hc[0] + 0.018 * hard, hc[1], (0.006 + 0.012 * stand) * push);
     let dip = 0.01 * p.crank.cos();
     let mut hip = [[0.0; 3]; 2];
     let mut knee = [[0.0; 3]; 2];
@@ -1587,7 +1591,15 @@ pub fn joints(p: &RiderPose) -> Joints {
             ankle[k],
             THIGH,
             SHIN,
-            add(body.fwd, scale(body.right, side * 0.1)),
+            // The knees track a little out over the top of the stroke and
+            // in as they push down, as riders' do.
+            add(
+                body.fwd,
+                scale(
+                    body.right,
+                    side * (0.1 + 0.07 * (p.crank + if side > 0.0 { 0.0 } else { PI }).cos()),
+                ),
+            ),
         );
     }
 
@@ -1630,9 +1642,18 @@ pub fn joints(p: &RiderPose) -> Joints {
     // deeper and faster the harder the effort. Sprinting, the chest drops
     // low over the drops.
     let sc = pose3([0.2, 1.36], [0.33, 1.44], [0.29, 1.2], stand, tuck);
-    let sc = [sc[0] + 0.03 * sprint, sc[1] - 0.15 * sprint];
+    let sc = [
+        sc[0] + 0.03 * sprint + 0.012 * hard,
+        sc[1] - 0.15 * sprint - 0.035 * hard,
+    ];
     let steady = body.at(sc[0], sc[1], 0.0);
-    let mut shoulders = body.at(sc[0], sc[1], -0.008 * push);
+    // The upper body works with the legs: each push down pulls on the
+    // bar, so the shoulders sway against it and dip a little twice a turn
+    // of the cranks, the elbows giving; more the harder the effort.
+    let work = (0.35 + 0.65 * smoothstep(0.5, 1.4, p.effort)) * seated * (1.0 - tuck);
+    let sway = -(0.006 + 0.01 * work) * push;
+    let bob = -0.007 * work * (2.0 * p.crank).cos().mul_add(0.5, 0.5);
+    let mut shoulders = body.at(sc[0], sc[1] + bob, sway);
     // Out of the saddle the upper body goes a little way with the bike as
     // it rocks; the rider stays over the bike.
     shoulders = add(
