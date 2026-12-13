@@ -1795,8 +1795,12 @@ pub fn joints(p: &RiderPose) -> Joints {
                 wrist[k],
                 UPPER_ARM,
                 FOREARM,
-                // (out to the sides sprinting, the bike rocking under them)
-                body.dir(-0.4 + 0.25 * tuck, -0.6, side * (0.25 + 0.45 * sprint)),
+                // (tucked in along the sides sprinting, back past the knees)
+                body.dir(
+                    -0.4 + 0.25 * tuck - 0.3 * sprint,
+                    -0.6,
+                    side * (0.25 - 0.15 * sprint),
+                ),
             );
             forearm = norm(sub(wrist[k], elbow[k]));
         }
