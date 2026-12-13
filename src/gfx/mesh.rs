@@ -1407,6 +1407,11 @@ pub const TORSO: f32 = 0.4821;
 pub const HEAD_ABOVE: f32 = 0.2146;
 /// Where the shoulder joints are from `Joints::shoulders` (forward, up).
 pub const SHOULDER_AT: [f32; 2] = [0.01, -0.029];
+/// How near the shoulders the head is riding, against `HEAD_ABOVE`: the
+/// neck bends back to look up the road and the shoulders reach forward
+/// round it, so a rider's head sits low between them (measured from a
+/// side-on photo of a professional, about 0.8).
+pub const NECK_IN: f32 = 0.8;
 
 /// Mix of three poses: seated, standing (`stand`) and tucked (`tuck`).
 fn pose3(
@@ -1769,21 +1774,22 @@ pub fn joints(p: &RiderPose) -> Joints {
         }
     }
 
-    // The head, held level to look up the road; now and then the rider
-    // glances down at the computer or over a shoulder (not sprinting or
-    // tucked low, when the eyes stay on the road). As in photos of riders
-    // from the side, it is carried low and well forward of the shoulders,
-    // the neck reaching forward as much as up: about 35 degrees above
-    // level seated, higher standing, lower tucked.
-    let hd = pose3([0.17, 0.12], [0.16, 0.13], [0.19, 0.09], stand, tuck);
+    // The head, tipped a little down, the eyes looking up the road; now
+    // and then the rider glances down at the computer or over a shoulder
+    // (not sprinting or tucked low, when the eyes stay on the road). As in
+    // photos of riders from the side, it is carried low and well forward,
+    // sunk between the shoulders: about 26 degrees above level from them
+    // seated, higher standing, lower tucked, and nearer them than standing
+    // up straight (`NECK_IN`).
+    let hd = pose3([0.9, 0.44], [0.81, 0.59], [0.95, 0.31], stand, tuck);
     let hd = {
-        let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt();
+        let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt() / NECK_IN;
         [hd[0] * HEAD_ABOVE / l, hd[1] * HEAD_ABOVE / l]
     };
     let head = add(body.at(sc[0] + hd[0], sc[1] + hd[1], 0.0), lean);
     let (down, turn) = glance(p.time);
     let free = (1.0 - sprint) * (1.0 - tuck);
-    let pitch = 0.12f32.atan() - down * free;
+    let pitch = -0.05f32.atan() - down * free;
     let yaw = turn * free;
     let hf = body.dir(
         pitch.cos() * yaw.cos(),

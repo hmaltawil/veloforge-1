@@ -843,31 +843,59 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         clips: Vec::new(),
         fine: true,
     };
-    // Vents following the shell's curve from the brow to the back, four
-    // rows each side of a solid middle ridge, shorter towards the sides,
-    // each row broken by a bridge part way back (as a road helmet's are:
-    // sixteen in all).
-    let shell_c = on(-0.008, 0.03, 0.0);
-    let shell_r = [0.127f32, 0.104, 0.1].map(|x| x * HEAD_SCALE);
-    let vents: Vec<Shape> = [-0.087f32, -0.064, -0.04, -0.015, 0.015, 0.04, 0.064, 0.087]
-        .iter()
-        .flat_map(|&r| {
-            let short = r.abs() * 0.9;
-            let (from, to) = (-0.075 + short, 0.11 - short);
-            let bridge = from + 0.42 * (to - from);
-            [(from, bridge - 0.008), (bridge + 0.008, to)].map(|(from, to)| Shape::Slot {
+    // A road helmet: longer than it is wide, coming low over the brow and
+    // the back of the skull, with a short tail. Vents in three rows each
+    // side of a solid middle ridge, following the shell's curve from the
+    // brow to the back; each row in three, as a road helmet's are: ports
+    // opening through the front edge, wide vents over the crown, exhausts
+    // at the back.
+    let shell_c = on(-0.016, 0.028, 0.0);
+    let shell_r = [0.14f32, 0.104, 0.104].map(|x| x * HEAD_SCALE);
+    let vents: Vec<Shape> = [
+        (
+            0.022f32,
+            0.0062,
+            [(0.078f32, 0.135f32), (-0.025, 0.045), (-0.15, -0.075)],
+        ),
+        (
+            0.047,
+            0.0056,
+            [(0.072, 0.125), (-0.02, 0.04), (-0.135, -0.068)],
+        ),
+        (
+            0.07,
+            0.0044,
+            [(0.062, 0.105), (-0.012, 0.03), (-0.105, -0.058)],
+        ),
+    ]
+    .iter()
+    .flat_map(|&(r, w, spans)| {
+        [r, -r].into_iter().flat_map(move |r| {
+            spans.map(|(from, to)| Shape::Slot {
                 c: shell_c,
                 axes: hax,
                 outer: [shell_r[0] + 0.02, shell_r[1] + 0.02, shell_r[2] + 0.02],
-                inner: [shell_r[0] - 0.006, shell_r[1] - 0.006, shell_r[2] - 0.006],
+                inner: [shell_r[0] - 0.008, shell_r[1] - 0.008, shell_r[2] - 0.008],
                 side: r * HEAD_SCALE,
-                w: 0.0068 - r.abs() * 0.022,
+                w: w * HEAD_SCALE,
                 from: from * HEAD_SCALE,
                 to: to * HEAD_SCALE,
             })
         })
-        .collect();
+    })
+    .collect();
+    // Over each ear the rim arches up, clear of it.
+    let ears: Vec<Shape> = [1.0f32, -1.0]
+        .map(|s| {
+            ell(
+                on(-0.012, -0.004, s * 0.1),
+                hax,
+                [0.042, 0.04, 0.05].map(|x| x * HEAD_SCALE),
+            )
+        })
+        .to_vec();
     let vv = vents.clone();
+    let ee = ears.clone();
     let hz = (h, hf, hu, hr);
     let helmet_paint: Painter = Box::new(move |p| {
         if vv.iter().any(|v| v.dist(p) < 0.002) {
@@ -875,12 +903,12 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         }
         let (h, hf, hu, z) = hz;
         let q = scale(sub(p, h), 1.0 / HEAD_SCALE);
-        if dot(q, z).abs() < 0.012 && dot(q, hu) > 0.08 && dot(q, hf) > -0.1 {
+        if dot(q, z).abs() < 0.01 && dot(q, hu) > 0.08 && dot(q, hf) > -0.12 {
             return Paint::HelmetAccent;
         }
-        // A dark band along the rim.
+        // A dark band along the rim, and round the arch over each ear.
         let rim = RIM_UP + RIM_SLOPE * dot(q, hf);
-        if dot(q, hu) - rim < 0.0045 {
+        if dot(q, hu) - rim < 0.0045 || ee.iter().any(|e| e.dist(p) < 0.0045) {
             return Paint::Vent;
         }
         Paint::Helmet
@@ -893,18 +921,19 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     helmet
         .parts
         .push(rigid(ell(shell_c, hax, shell_r), 0.03, shared(&hp), HEAD));
-    // Fuller over the back of the head.
+    // Fuller over the back of the head, drawn out into a short tail.
     helmet.parts.push(rigid(
         ell(
-            on(-0.092, 0.006, 0.0),
+            on(-0.112, 0.004, 0.0),
             hax,
-            [0.05, 0.055, 0.076].map(|x| x * HEAD_SCALE),
+            [0.056, 0.058, 0.08].map(|x| x * HEAD_SCALE),
         ),
         0.03,
         shared(&hp),
         HEAD,
     ));
     helmet.cuts = vents;
+    helmet.cuts.extend(ears);
     // Keep the shell above its rim: dot(p - o, n) < 0 with n pointing down.
     let rim_normal = norm(sub(scale(hf, RIM_SLOPE), hu));
     helmet.clips.push((on(0.0, RIM_UP, 0.0), rim_normal));
@@ -980,8 +1009,8 @@ const HEAD_SCALE: f32 = 1.04;
 /// over the middle of the head, and how much it rises for each metre
 /// forward (above the brow at the front, down to the base of the skull
 /// at the back).
-const RIM_UP: f32 = 0.023;
-const RIM_SLOPE: f32 = 0.32;
+const RIM_UP: f32 = 0.012;
+const RIM_SLOPE: f32 = 0.3;
 
 /// The kit down a thigh (from the hip to the knee): the shorts, their leg
 /// gripper, then skin.
@@ -1148,7 +1177,7 @@ const HEM_RISE: f32 = 0.3;
 /// Where the neck is on the body standing, from between the hip joints:
 /// its middle (forward), and the top edge of the collar at it (up).
 const NECK_X: f32 = 0.029;
-const COLLAR_Y: f32 = 0.529;
+const COLLAR_Y: f32 = 0.57;
 
 // ---------------------------------------------------------------------
 // The body itself: MakeHuman's
