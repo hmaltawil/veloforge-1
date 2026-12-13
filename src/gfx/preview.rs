@@ -229,6 +229,8 @@ impl GpuWorld {
             tuck: 0.0,
             effort: 0.6,
             time: (look.time % 3600.0) as f32,
+            // (Its effort never changes.)
+            breath: (look.time * mesh::breaths_per_second(0.6) as f64).fract() as f32,
         };
         let joints = mesh::joints(&pose);
         let mut bike = Vec::new();

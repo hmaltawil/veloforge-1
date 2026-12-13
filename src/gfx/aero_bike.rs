@@ -636,6 +636,17 @@ fn wheel(b: &mut Builder, x: f32, wheel: f32) {
     }
 }
 
+/// The top tube, from the head tube down to the seat tube (points, and
+/// their half depth and width).
+fn top_tube() -> [Station; 3] {
+    let head = steer(0.822);
+    [
+        ([head[0], head[1], 0.0], 0.025, 0.018),
+        ([0.12, 0.8, 0.0], 0.022, 0.017),
+        ([-0.15, 0.776, 0.0], 0.02, 0.016),
+    ]
+}
+
 fn frame(b: &mut Builder, paint: V3) {
     b.m.mat = MAT_PAINT;
     let at = |y: f32, z: f32| {
@@ -682,11 +693,7 @@ fn frame(b: &mut Builder, paint: V3) {
     // Top tube, sloping down to the seat tube.
     let seat_top = [-0.165, 0.775, 0.0];
     b.tube(
-        &[
-            (at(0.822, 0.0), 0.025, 0.018),
-            ([0.12, 0.8, 0.0], 0.022, 0.017),
-            ([-0.15, 0.776, 0.0], 0.02, 0.016),
-        ],
+        &top_tube(),
         Shape::Boxy(2.6),
         UP,
         RIGHT,
@@ -1597,6 +1604,7 @@ mod tests {
             tuck: 0.0,
             effort: 1.0,
             time: 0.0,
+            breath: 0.0,
         }
     }
 
@@ -1686,6 +1694,7 @@ mod tests {
                     tuck: 0.0,
                     effort: 1.2,
                     time: 0.0,
+                    breath: 0.0,
                 };
                 let j = joints(&p);
                 let built = aero_bike(&p, &j, paint, far).v;
@@ -1791,6 +1800,67 @@ mod tests {
         assert!(
             worst.0 > 0.0,
             "a hand is {:.1} mm into a brake lever at {:?}",
+            -worst.0 * 1000.0,
+            worst.1
+        );
+    }
+
+    /// The legs stay either side of the top tube, seated, climbing out of
+    /// the saddle, sprinting (the bike rocking under the rider) and tucked,
+    /// all the way round the pedals: no vertex of the body, bent by its
+    /// bones as the graphics card bends it, is inside the tube.
+    #[test]
+    fn the_top_tube_stays_between_the_legs() {
+        use super::super::body::{build, rest_inverse, skinning, STRIDE};
+        let skin = build(0.03);
+        let rest = rest_inverse();
+        let tube: Vec<Station> = curve(&top_tube(), 8);
+        let mut worst = (f32::MAX, String::new());
+        for (stand, tuck, effort) in [
+            (0.0f32, 0.0f32, 1.0f32),
+            (1.0, 0.0, 1.0),
+            (1.0, 0.0, 1.45),
+            (1.0, 0.0, 1.8),
+            (0.0, 1.0, 0.2),
+        ] {
+            for step in 0..24 {
+                let mut p = pose(step as f32 * TAU / 24.0, stand);
+                p.tuck = tuck;
+                p.effort = effort;
+                let j = joints(&p);
+                let m = skinning(&rest, &j);
+                let f = j.bike;
+                for v in skin.vertices.chunks(STRIDE) {
+                    let mut q = [0.0f32; 3];
+                    for k in 0..4 {
+                        let t = transform(&m[v[10 + k] as usize], [v[0], v[1], v[2], 1.0]);
+                        q = add(q, scale([t[0], t[1], t[2]], v[14 + k]));
+                    }
+                    // In the bike's terms.
+                    let d = sub(q, f.pos);
+                    let b = [dot(d, f.fwd), dot(d, f.up), dot(d, f.right)];
+                    for w in tube.windows(2) {
+                        let ((a, da, wa), (c, _, _)) = (w[0], w[1]);
+                        if !(c[0]..=a[0]).contains(&b[0]) {
+                            continue;
+                        }
+                        let t = (b[0] - a[0]) / (c[0] - a[0]);
+                        let y = a[1] + (c[1] - a[1]) * t;
+                        let inside = 1.0 - ((b[1] - y) / da).hypot(b[2] / wa);
+                        let gap = -inside * wa;
+                        if gap < worst.0 {
+                            worst = (
+                                gap,
+                                format!("stand {stand} tuck {tuck} effort {effort} step {step}"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            worst.0 > 0.0,
+            "a leg is {:.0} mm into the top tube ({})",
             -worst.0 * 1000.0,
             worst.1
         );

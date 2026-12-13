@@ -1371,8 +1371,18 @@ pub struct RiderPose {
     pub tuck: f32,
     /// Power as a share of FTP: harder work, deeper breaths.
     pub effort: f32,
-    /// Seconds, for breathing.
+    /// Seconds, for glancing about.
     pub time: f32,
+    /// How far through a breath the rider is (0 .. 1): kept by whoever
+    /// moves the rider on, a little further each frame at
+    /// `breaths_per_second`, so a change of effort changes only how fast
+    /// the breaths come.
+    pub breath: f32,
+}
+
+/// How fast a rider breathes at `effort` (× FTP).
+pub fn breaths_per_second(effort: f32) -> f32 {
+    0.25 + 0.2 * effort.clamp(0.0, 2.0)
 }
 
 /// Two-bone IK: the joint between `a` and `c` with bone lengths `l1`, `l2`,
@@ -1416,6 +1426,10 @@ pub const NECK_IN: f32 = 0.9;
 /// (standing up, it is hollow), so it rises steeply off the saddle and
 /// runs flatter over the shoulder blades.
 pub const BACK_ROUND: f32 = 0.09;
+
+/// How far the hips go with the bike as it rocks under a standing rider
+/// (the share of the bike's own movement at their height).
+const HIPS_ROCK: f32 = 0.8;
 
 /// Where the hips are sprinting out of the saddle (forward, up, in the
 /// body's terms): back over the nose of the saddle, and a little lower
@@ -1640,6 +1654,19 @@ pub fn joints(p: &RiderPose) -> Joints {
     ];
     let hips2 = [hc[0] + 0.018 * hard, hc[1]];
     let hips = body.at(hips2[0], hips2[1], (0.006 + 0.012 * stand) * push);
+    // Out of the saddle the hips go most of the way with the bike as it
+    // rocks, the saddle and top tube staying between the thighs; the
+    // shoulders stay steadier (`SHOULDERS_ROCK`).
+    let hips = add(
+        hips,
+        scale(
+            sub(
+                bike.at(hips2[0], hips2[1], 0.0),
+                body.at(hips2[0], hips2[1], 0.0),
+            ),
+            HIPS_ROCK,
+        ),
+    );
     let dip = 0.01 * p.crank.cos();
     let mut hip = [[0.0; 3]; 2];
     let mut knee = [[0.0; 3]; 2];
@@ -1656,7 +1683,9 @@ pub fn joints(p: &RiderPose) -> Joints {
                 body.fwd,
                 scale(
                     body.right,
-                    side * (0.1 + 0.07 * (p.crank + if side > 0.0 { 0.0 } else { PI }).cos()),
+                    side * (0.1
+                        + 0.1 * stand
+                        + 0.07 * (p.crank + if side > 0.0 { 0.0 } else { PI }).cos()),
                 ),
             ),
         );
@@ -1767,8 +1796,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     let back_dir = norm(sub(shoulders, pelvis));
     let arch = norm(cross(body.right, back_dir));
     let arch_ctrl = add(lerp(pelvis, shoulders, 0.5), scale(arch, BACK_ROUND));
-    let rate = 0.25 + 0.2 * p.effort.clamp(0.0, 2.0);
-    let chest = 1.0 + (0.012 + 0.012 * p.effort.clamp(0.0, 2.0)) * (p.time * rate * TAU).sin();
+    let chest = 1.0 + (0.012 + 0.012 * p.effort.clamp(0.0, 2.0)) * (p.breath * TAU).sin();
 
     // Arms, to the hands on the bar.
     let mut shoulder = [[0.0; 3]; 2];
@@ -2214,6 +2242,7 @@ mod tests {
             tuck: 0.0,
             effort: 1.0,
             time: 3.0,
+            breath: 0.25,
         };
         let j = joints(&pose);
         let r = bike(&pose, &j);
@@ -2246,6 +2275,7 @@ mod tests {
             tuck,
             effort: 1.0,
             time: 0.0,
+            breath: 0.0,
         }
     }
 

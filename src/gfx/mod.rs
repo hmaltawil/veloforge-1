@@ -693,6 +693,8 @@ pub struct Stance {
     easy: f32,
     /// Whether `effort` has had a first reading to start from.
     started: bool,
+    /// How far through a breath (`mesh::RiderPose::breath`).
+    pub breath: f32,
 }
 
 /// Smoothed effort (× FTP) that starts a sprint, and below which it ends.
@@ -755,6 +757,7 @@ impl Stance {
         let k = 1.0 - (-dt * 2.5).exp();
         self.stand += (stand_to - self.stand) * k;
         self.tuck += (tuck_to - self.tuck) * k;
+        self.breath = (self.breath + dt * mesh::breaths_per_second(self.effort)).fract();
     }
 }
 
@@ -774,7 +777,11 @@ impl Stances {
         effort: f32,
         pedalling: bool,
     ) -> Stance {
-        let stance = self.0.entry(key).or_default();
+        // (Each rider breathes in their own time.)
+        let stance = self.0.entry(key).or_insert_with(|| Stance {
+            breath: (key as f32 * 0.37).fract(),
+            ..Stance::default()
+        });
         stance.update(dt, grade, speed, effort, pedalling);
         *stance
     }
@@ -1259,8 +1266,9 @@ impl GpuWorld {
                 stand: stance.stand,
                 tuck: stance.tuck,
                 effort: stance.effort,
-                // (Each rider breathes and looks about in their own time.)
+                // (Each rider looks about in their own time.)
                 time: ((self.time + i as f64 * 37.7) % 3600.0) as f32,
+                breath: stance.breath,
             };
             let joints = mesh::joints(&pose);
             match scene.bike {
@@ -6776,6 +6784,25 @@ mod tests {
     fn hold(s: &mut Stance, secs: f32, grade: f32, speed: f32, effort: f32, pedalling: bool) {
         for _ in 0..(secs * 10.0) as usize {
             s.update(0.1, grade, speed, effort, pedalling);
+        }
+    }
+
+    /// Breaths come no faster than the effort asks, however long the ride
+    /// and however suddenly the effort falls (as when a ride ends): each
+    /// frame moves the breath on by no more than a frame's worth.
+    #[test]
+    fn breathing_keeps_its_pace_when_the_effort_falls() {
+        let mut s = Stance::default();
+        hold(&mut s, 3600.0, 0.0, 10.0, 1.2, true);
+        let mut last = s.breath;
+        for _ in 0..600 {
+            s.update(1.0 / 60.0, 0.0, 10.0, 0.0, false);
+            let step = (s.breath - last).rem_euclid(1.0);
+            assert!(
+                step <= mesh::breaths_per_second(2.0) / 60.0 + 1e-4,
+                "{step}"
+            );
+            last = s.breath;
         }
     }
 

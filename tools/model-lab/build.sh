@@ -17,6 +17,7 @@ if grep -q "volcano" "$here/../../src/gfx/mountains.rs" 2>/dev/null; then now_cf
 if [ -f "$here/../../src/gfx/aero_bike.rs" ]; then now_cfg="$now_cfg --cfg lab_aero"; fi
 if grep -q "pub fn kit_colour" "$here/../../src/gfx/body.rs"; then now_cfg="$now_cfg --cfg lab_kit"; fi
 if grep -q "pub fn stone_wall_far" "$here/../../src/gfx/fields.rs" 2>/dev/null; then now_cfg="$now_cfg --cfg lab_wall_far"; fi
+if grep -q "pub fn breaths_per_second" "$here/../../src/gfx/mesh.rs"; then now_cfg="$now_cfg --cfg lab_breath"; fi
 RUSTFLAGS="$now_cfg" cargo build --release --target wasm32-unknown-unknown --quiet
 wasm="$here/target/wasm32-unknown-unknown/release/model_lab.wasm"
 # The released models too (main's model code with this page's exports), so
@@ -44,6 +45,7 @@ if [ -f "$base_dir/src/gfx/mountains.rs" ]; then base_cfg="$base_cfg --cfg lab_m
 if grep -q "volcano" "$base_dir/src/gfx/mountains.rs" 2>/dev/null; then base_cfg="$base_cfg --cfg lab_volcano"; fi
 if grep -q "pub fn kit_colour" "$base_dir/src/gfx/body.rs"; then base_cfg="$base_cfg --cfg lab_kit"; fi
 if grep -q "pub fn stone_wall_far" "$base_dir/src/gfx/fields.rs" 2>/dev/null; then base_cfg="$base_cfg --cfg lab_wall_far"; fi
+if grep -q "pub fn breaths_per_second" "$base_dir/src/gfx/mesh.rs"; then base_cfg="$base_cfg --cfg lab_breath"; fi
 (cd "$base_dir/tools/model-lab" && CARGO_TARGET_DIR="$here/target-base" RUSTFLAGS="$base_cfg" \
     cargo build --release --target wasm32-unknown-unknown --quiet)
 wasm_base="$here/target-base/wasm32-unknown-unknown/release/model_lab.wasm"

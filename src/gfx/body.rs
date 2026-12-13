@@ -559,6 +559,7 @@ pub fn rest_pose() -> RiderPose {
         tuck: 0.0,
         effort: 0.0,
         time: 0.0,
+        breath: 0.0,
     }
 }
 
