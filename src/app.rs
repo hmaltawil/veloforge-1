@@ -214,6 +214,8 @@ pub struct App {
     store: Store,
     paths: Paths,
     dirty: bool,
+    /// Whether the window was maximized last frame (`follow_window`).
+    was_maximized: Option<bool>,
     last_save: Instant,
     tab: Tab,
 
@@ -392,6 +394,7 @@ impl App {
             dev,
             paths,
             dirty: false,
+            was_maximized: None,
             last_save: Instant::now(),
             tab: Tab::Home,
             adapter: None,
@@ -792,6 +795,33 @@ impl App {
 
     fn notify(&mut self, s: impl Into<String>) {
         self.toast = Some((s.into(), Instant::now()));
+    }
+
+    /// Keeps `Settings::window_place` up to date, and gives an X11 window
+    /// that opened at its maximized size its normal size back when it stops
+    /// being maximized (`window::Place`).
+    fn follow_window(&mut self, ctx: &egui::Context) {
+        if !crate::window::is_x11() {
+            return;
+        }
+        let (maximized, fullscreen, inner, outer) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.maximized, v.fullscreen, v.inner_rect, v.outer_rect)
+        });
+        let (Some(maximized), Some(inner)) = (maximized, inner) else {
+            return;
+        };
+        let place = &mut self.store.settings.window_place;
+        if self.was_maximized == Some(true) && !maximized {
+            if let Some(size) = place.size_after_unmaximizing(inner.size()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            }
+        }
+        self.was_maximized = Some(maximized);
+        let at = outer.map(|r| r.min);
+        if place.follow(maximized, fullscreen == Some(true), inner.size(), at) {
+            self.mark_dirty();
+        }
     }
 
     fn mark_dirty(&mut self) {
@@ -1280,6 +1310,7 @@ impl eframe::App for App {
         }
         self.frame_marks.0 = Some(now);
         self.frame_rate.frame(now);
+        self.follow_window(ctx);
         self.pump_events();
         self.auto_start();
         self.tick_ride();

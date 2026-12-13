@@ -83,6 +83,9 @@ pub struct Settings {
     /// On Linux, how the window reaches the screen (`window::AUTOMATIC`,
     /// `WAYLAND` or `X11`), from the next start.
     pub window_system: u8,
+    /// Where the window was (`window::Place`): an X11 window that was
+    /// maximized opens at its maximized size.
+    pub window_place: crate::window::Place,
     /// The first-run welcome has been completed.
     pub onboarded: bool,
     /// Download planned workouts from intervals.icu into the calendar.
@@ -218,6 +221,7 @@ impl Default for Settings {
             fps_limit: 60,
             show_fps: false,
             window_system: crate::window::AUTOMATIC,
+            window_place: Default::default(),
             onboarded: false,
             icu_sync_plan: true,
             icu_upload: true,
