@@ -30,7 +30,7 @@ pub const HAND: [usize; 2] = [13, 16];
 /// Skin and fabric get their own shading in `OBJECT_FS`.
 pub const MAT_SKIN: f32 = 6.0;
 pub const MAT_FABRIC: f32 = 7.0;
-/// The shorts' Lycra: fabric with a satin sheen.
+/// The shorts' Lycra: fabric with a soft sheen.
 pub const MAT_LYCRA: f32 = 7.25;
 
 /// Floats per vertex: position, normal, colour, material, four bone

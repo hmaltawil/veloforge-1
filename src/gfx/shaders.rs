@@ -1325,13 +1325,13 @@ void main() {
         lit += (u_sun_col * vis * max(dot(n, u_sun), 0.0) * 0.5 + ambient(n)) * rim * (0.08 + col * 0.5);
 #ifdef RIDER
         if (v_mat > 7.1) {
-            // The shorts' Lycra: a broad satin sheen where it catches the
-            // sun, a sharper glint on top, and the sky along its edges.
+            // The shorts' Lycra: matt, with only a soft, broad sheen where
+            // it catches the sun and a little of the sky along its edges.
             vec3 hv = normalize(view + u_sun);
             float ndh = max(dot(n, hv), 0.0);
-            lit += u_sun_col * vis * 0.16 * (pow(ndh, 14.0) + 2.0 * pow(ndh, 80.0));
+            lit += u_sun_col * vis * 0.045 * pow(ndh, 10.0);
             float fs = pow(1.0 - max(dot(view, n), 0.0), 4.0);
-            lit += sky_color(reflect(-view, n)) * fs * 0.1;
+            lit += sky_color(reflect(-view, n)) * fs * 0.04;
         }
 #endif
     } else if (v_mat > 4.5) {
