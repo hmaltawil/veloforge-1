@@ -760,21 +760,27 @@ pub fn sculpt(j: &Joints) -> Sculpt {
             ell(on(-0.085, 0.042, 0.0), ax, [0.058, 0.03, 0.034]),
             0.02,
         ));
+        // The heel counter, its back straight up the heel, and the tongue:
+        // up round the ankle over where the sock is cut off (the sock
+        // goes on into the shoe; the foot is left out).
         shoes.parts.push(upper(
-            ell(on(-0.135, 0.043, 0.0), ax, [0.037, 0.04, 0.032]),
+            Shape::Box {
+                c: on(-0.15, 0.052, 0.0),
+                axes: ax,
+                half: [0.019, 0.019, 0.014],
+                round: 0.028,
+            },
             0.02,
         ));
-        // The padded collar round the ankle, over where the sock is cut
-        // off (the sock goes on into the shoe; the foot is left out).
         shoes.parts.push(upper(
-            ell(on(-0.136, 0.07, 0.0), ax, [0.088, 0.034, 0.046]),
-            0.012,
+            ell(on(-0.1, 0.07, 0.0), ax, [0.042, 0.034, 0.042]),
+            0.02,
         ));
         shoes.parts.push(shoe(
             Shape::Box {
-                c: on(-0.043, 0.003, 0.0),
+                c: on(-0.06, 0.003, 0.0),
                 axes: ax,
-                half: [0.112, 0.004, 0.033],
+                half: [0.129, 0.004, 0.033],
                 round: 0.005,
             },
             0.004,
@@ -788,7 +794,7 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         ));
         shoes.parts.push(shoe(
             Shape::Box {
-                c: on(-0.172, 0.052, 0.0),
+                c: on(-0.197, 0.06, 0.0),
                 axes: ax,
                 half: [0.004, 0.022, 0.01],
                 round: 0.003,
