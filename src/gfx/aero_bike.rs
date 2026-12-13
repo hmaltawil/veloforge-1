@@ -813,8 +813,9 @@ fn frame(b: &mut Builder, paint: V3) {
 }
 
 /// How far up the seat post the saddle is raised from where it once was
-/// (along the post), for a rider 1.80 m tall: the knee opens to about 145
-/// degrees at the bottom of the stroke, as a fitted rider's does.
+/// (along the post), for our rider (1.85 m tall, 0.89 m from hip joint to
+/// ankle): the knee opens to about 145 degrees at the bottom of the
+/// stroke, as a fitted rider's does.
 const SADDLE_UP: f32 = 0.0574;
 
 fn seat(b: &mut Builder) {

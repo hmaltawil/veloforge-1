@@ -1002,7 +1002,7 @@ pub fn sculpt(j: &Joints) -> Sculpt {
 
 /// The rider's head against the one the helmet, its straps, the glasses
 /// and the face's paint are drawn round (in metres, from `Joints::head`):
-/// the body is MakeHuman's made 1.80 m tall.
+/// the body is MakeHuman's made 1.85 m tall.
 const HEAD_SCALE: f32 = 1.04;
 
 /// The helmet's rim, in the head's terms (`Joints::head`): its height
@@ -1108,17 +1108,19 @@ fn shorts_paint(j: &Joints, side: usize, p: V3) -> Paint {
 /// shoulder panels, zip, pockets and light side panels, and the bare neck
 /// above the collar.
 fn torso_paint_fn(j: &Joints, p: V3) -> Paint {
-    // Forward, up and across from between the hip joints.
+    // Forward, up and across from between the hip joints; and up from the
+    // shoulders, for what is drawn round them.
     let q = sub(p, j.hips);
     let (x, y, z) = (q[0], q[1], q[2]);
+    let ys = y - (j.shoulders[1] - j.hips[1]);
     // The collar: a band round the bottom of the neck, its top edge lower
     // at the throat than at the nape; bare skin above it.
     let neck = ((x - NECK_X) * (x - NECK_X) + z * z).sqrt();
     let collar = COLLAR_Y - 0.25 * (x - NECK_X);
-    if neck < 0.1 && y > collar {
+    if neck < 0.1 && ys > collar {
         return Paint::Skin;
     }
-    if neck < 0.1 && y > collar - 0.022 {
+    if neck < 0.1 && ys > collar - 0.022 {
         return Paint::JerseyDark;
     }
     // The jersey's hem, longer at the back, over the shorts.
@@ -1133,8 +1135,8 @@ fn torso_paint_fn(j: &Joints, p: V3) -> Paint {
     // beyond a seam running from the side of the collar down to the
     // armpit, piped in a light line.
     let az = z.abs();
-    let seam = (0.095 * (y - 0.54) + 0.18 * (az - 0.07)) / 0.2035;
-    if y > 0.3 && seam > -0.003 {
+    let seam = (0.095 * (ys - 0.029) + 0.18 * (az - 0.07)) / 0.2035;
+    if ys > -0.211 && seam > -0.003 {
         return if seam < 0.003 {
             Paint::Accent
         } else {
@@ -1157,7 +1159,7 @@ fn torso_paint_fn(j: &Joints, p: V3) -> Paint {
     // Light panels down each side, from under the arm to the hem, a
     // stripe of the second colour along their front edge.
     let round = z.abs().atan2(x).to_degrees();
-    if y < 0.37 {
+    if ys < -0.141 {
         if (82.0..104.0).contains(&round) {
             return Paint::Accent;
         }
@@ -1174,10 +1176,11 @@ fn torso_paint_fn(j: &Joints, p: V3) -> Paint {
 const HEM_Y: f32 = 0.03;
 const HEM_RISE: f32 = 0.3;
 
-/// Where the neck is on the body standing, from between the hip joints:
-/// its middle (forward), and the top edge of the collar at it (up).
+/// Where the neck is on the body standing: its middle (forward of the hip
+/// joints), and the top edge of the collar at it (up from
+/// `Joints::shoulders`).
 const NECK_X: f32 = 0.029;
-const COLLAR_Y: f32 = 0.57;
+const COLLAR_Y: f32 = 0.08;
 
 // ---------------------------------------------------------------------
 // The body itself: MakeHuman's

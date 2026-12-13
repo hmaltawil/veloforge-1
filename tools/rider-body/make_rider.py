@@ -43,13 +43,14 @@ NORMAL_MAP = "skins/mindfront_aksel_skin/Aksel_Skin_NRM.png"
 MAP_SIZE = 256
 
 # The shape, as MakeHuman's macro sliders would make it: a man (gender 1) of
-# 25 (age 0.5), 1.80 m tall, athletic and lean (muscle 0.85, weight 0.35), with MakeHuman's
+# 25 (age 0.5), 1.85 m tall, athletic and lean (muscle 0.85, weight 0.35), with MakeHuman's
 # usual mix of the three ethnic shapes. Not its "ideal proportions": those
 # square the shoulders and shorten the back, where riders in photos are
 # narrow-shouldered and long in the back.
 MUSCLE, WEIGHT = 0.85, 0.35
-# Standing height, metres.
-HEIGHT = 1.80
+# Standing height, metres: MakeHuman's man of 1.80 m with his back made
+# longer (below), his legs, arms and head left as they were.
+HEIGHT = 1.853
 _am, _xm = 1 - (MUSCLE - 0.5) * 2, (MUSCLE - 0.5) * 2
 _mw, _aw = (0.5 - WEIGHT) * 2, 1 - (0.5 - WEIGHT) * 2
 TARGETS = [
@@ -59,8 +60,11 @@ TARGETS = [
     ("macrodetails/universal-male-young-averagemuscle-minweight.target", _am * _mw),
     ("macrodetails/universal-male-young-maxmuscle-averageweight.target", _xm * _aw),
     ("macrodetails/universal-male-young-maxmuscle-minweight.target", _xm * _mw),
-    # A road cyclist's build: a slim waist and hips, a small seat, a
+    # A road cyclist's build: a longer back (hip joints to shoulder joints
+    # 0.535 m, 1.22 times the thigh, as measured on riders side-on, where
+    # MakeHuman's own man is 1.10), a slim waist and hips, a small seat, a
     # shorter neck.
+    ("torso/torso-scale-vert-incr.target", 0.5),
     ("measure/measure-waist-circ-decr.target", 0.5),
     ("measure/measure-hips-circ-decr.target", 0.35),
     ("buttocks/buttocks-volume-decr.target", 0.45),

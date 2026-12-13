@@ -1403,7 +1403,7 @@ pub const UPPER_ARM: f32 = 0.2634;
 pub const FOREARM: f32 = 0.2795;
 pub const HIP_HALF: f32 = 0.1126;
 pub const SHOULDER_HALF: f32 = 0.1949;
-pub const TORSO: f32 = 0.4821;
+pub const TORSO: f32 = 0.5356;
 pub const HEAD_ABOVE: f32 = 0.2146;
 /// Where the shoulder joints are from `Joints::shoulders` (forward, up).
 pub const SHOULDER_AT: [f32; 2] = [0.01, -0.029];
@@ -1657,7 +1657,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     // over the bar, the forearms then come to it level rather than
     // dropping onto it, and the wrists stay straight).
     let elbow_angle =
-        (hoods * (150.0 - 12.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 115.0
+        (hoods * (150.0 - 16.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 115.0
             - 10.0 * hard)
             .to_radians();
 
@@ -1781,7 +1781,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     // sunk between the shoulders: about 26 degrees above level from them
     // seated, higher standing, lower tucked, and nearer them than standing
     // up straight (`NECK_IN`).
-    let hd = pose3([0.9, 0.44], [0.81, 0.59], [0.95, 0.31], stand, tuck);
+    let hd = pose3([0.9, 0.44], [0.87, 0.5], [0.95, 0.31], stand, tuck);
     let hd = {
         let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt() / NECK_IN;
         [hd[0] * HEAD_ABOVE / l, hd[1] * HEAD_ABOVE / l]
