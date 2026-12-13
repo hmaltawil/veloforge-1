@@ -11,19 +11,36 @@ is posed by. `body.rs` bends it into the riding pose and paints the kit on.
 
     tools/rider-body/make_rider.py            # writes assets/rider/body.bin
 
+The muscles' shading comes from the normal map of a CC0 skin from
+MakeHuman's "Skins 02" asset pack (mindfront's "Aksel"): sampled at each
+triangle corner, beside the corner's texture coordinates, for `body.rs` to
+bend into the riding body's normals.
+
 Python 3, standard library only.
 """
+import hashlib
+import io
 import json
 import os
 import struct
 import sys
 import urllib.request
+import zipfile
+import zlib
 
 COMMIT = "a8bc2d54ff0ac92e78ff71431b1023eda42bf482"
 BASE = f"https://raw.githubusercontent.com/makehumancommunity/makehuman/{COMMIT}/makehuman/data/"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, ".cache")
 OUT = os.path.join(HERE, "..", "..", "assets", "rider", "body.bin")
+# MakeHuman's "Skins 02" pack (CC0, see
+# https://static.makehumancommunity.org/assets/assetpacks/skins02.html).
+SKINS = "https://files.makehumancommunity.org/asset_packs/skins02/skins02_cc0.zip"
+SKINS_SHA256 = "1613f1ef3afca53094511d26620ed7cf1d2dedc29ed3d384d60bdebe250698ae"
+NORMAL_MAP = "skins/mindfront_aksel_skin/Aksel_Skin_NRM.png"
+# The normal map is sampled this coarsely (texels across), about a vertex
+# apart on the body: finer detail than the mesh can show would only flicker.
+MAP_SIZE = 256
 
 # The shape, as MakeHuman's macro sliders would make it: a man (gender 1) of
 # 25 (age 0.5), 1.80 m tall, athletic and lean (muscle 0.85, weight 0.35), with MakeHuman's
@@ -95,15 +112,110 @@ def fetch(path):
     return open(local, encoding="utf-8").read()
 
 
+def png_rgba(data):
+    """The pixels of an 8-bit RGBA PNG, top row first, as rows of bytes."""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    pos, idat = 8, b""
+    while pos < len(data):
+        n = int.from_bytes(data[pos : pos + 4], "big")
+        kind, body = data[pos + 4 : pos + 8], data[pos + 8 : pos + 8 + n]
+        if kind == b"IHDR":
+            w, h = struct.unpack(">II", body[:8])
+            assert body[8:13] == bytes([8, 6, 0, 0, 0]), "8-bit RGBA, not interlaced"
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + n
+    raw, bpp, stride = zlib.decompress(idat), 4, w * 4
+    rows, prev = [], bytearray(stride)
+    for y in range(h):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
+        if f == 1:
+            for i in range(bpp, stride):
+                line[i] = (line[i] + line[i - bpp]) & 255
+        elif f == 2:
+            for i in range(stride):
+                line[i] = (line[i] + prev[i]) & 255
+        elif f == 3:
+            for i in range(stride):
+                left = line[i - bpp] if i >= bpp else 0
+                line[i] = (line[i] + ((left + prev[i]) >> 1)) & 255
+        elif f == 4:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                b, c = prev[i], prev[i - bpp] if i >= bpp else 0
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                line[i] = (line[i] + pr) & 255
+        rows.append(line)
+        prev = line
+    return w, h, rows
+
+
+def normal_map():
+    """The skin's normal map, averaged down to MAP_SIZE texels across:
+    rows (top first) of (x, y, z) in -1..1, in the texture's own terms."""
+    local = os.path.join(CACHE, "normal_map.json")
+    if os.path.exists(local):
+        return json.load(open(local))
+    pack = os.path.join(CACHE, "skins02_cc0.zip")
+    if not os.path.exists(pack):
+        os.makedirs(CACHE, exist_ok=True)
+        print("fetching", SKINS, file=sys.stderr)
+        with urllib.request.urlopen(SKINS) as r:
+            data = r.read()
+        with open(pack, "wb") as f:
+            f.write(data)
+    data = open(pack, "rb").read()
+    assert hashlib.sha256(data).hexdigest() == SKINS_SHA256, "the skins pack changed"
+    w, h, rows = png_rgba(zipfile.ZipFile(io.BytesIO(data)).read(NORMAL_MAP))
+    k = w // MAP_SIZE
+    out = []
+    for y in range(MAP_SIZE):
+        row = []
+        for x in range(MAP_SIZE):
+            acc = [0, 0, 0]
+            for yy in range(y * k, y * k + k):
+                line = rows[yy]
+                for xx in range(x * k * 4, (x * k + k) * 4, 4):
+                    acc[0] += line[xx]
+                    acc[1] += line[xx + 1]
+                    acc[2] += line[xx + 2]
+            row.append([round(c / (k * k) / 127.5 - 1.0, 4) for c in acc])
+        out.append(row)
+    json.dump(out, open(local, "w"))
+    return out
+
+
+def sample(m, u, v):
+    """The normal map at texture coordinates (u, v), bilinear, as (x, y)."""
+    n = len(m)
+    fx, fy = u * n - 0.5, (1.0 - v) * n - 0.5
+    x0, y0 = int(fx // 1), int(fy // 1)
+    tx, ty = fx - x0, fy - y0
+    out = [0.0, 0.0, 0.0]
+    for dy, wy in ((0, 1 - ty), (1, ty)):
+        for dx, wx in ((0, 1 - tx), (1, tx)):
+            px = m[min(max(y0 + dy, 0), n - 1)][min(max(x0 + dx, 0), n - 1)]
+            for c in range(3):
+                out[c] += px[c] * wx * wy
+    l = sum(c * c for c in out) ** 0.5 or 1.0
+    return out[0] / l, out[1] / l
+
+
 def main():
-    verts, faces, group = [], [], None
+    verts, faces, group, uvs = [], [], None, []
     for line in fetch("3dobjs/base.obj").splitlines():
         if line.startswith("v "):
             verts.append([float(x) for x in line.split()[1:4]])
+        elif line.startswith("vt "):
+            uvs.append([float(x) for x in line.split()[1:3]])
         elif line.startswith("g "):
             group = line.split()[1]
         elif line.startswith("f "):
-            faces.append((group, [int(t.split("/")[0]) - 1 for t in line.split()[1:]]))
+            corners = [t.split("/") for t in line.split()[1:]]
+            faces.append(
+                (group, [int(c[0]) - 1 for c in corners], [int(c[1]) - 1 for c in corners])
+            )
     for path, w in TARGETS:
         for line in fetch("targets/" + path).splitlines():
             if line and not line.startswith("#"):
@@ -125,7 +237,9 @@ def main():
     keep = {}
     part_of = []
     tris = []
-    for g, f in faces:
+    # Each triangle's corners' texture coordinates.
+    tri_uvs = []
+    for g, f, t in faces:
         if g not in parts:
             continue
         for i in f:
@@ -134,8 +248,10 @@ def main():
                 part_of.append(parts[g])
         ids = [keep[i] for i in f]
         tris.append((ids[0], ids[1], ids[2]))
+        tri_uvs.append((uvs[t[0]], uvs[t[1]], uvs[t[2]]))
         if len(ids) == 4:
             tris.append((ids[0], ids[2], ids[3]))
+            tri_uvs.append((uvs[t[0]], uvs[t[2]], uvs[t[3]]))
 
     # Weights per our bone: the four heaviest, summing to 255.
     acc = [dict() for _ in keep]
@@ -201,9 +317,18 @@ def main():
     ]
     landmarks = [j(n) for n in names]
 
+    # Each triangle corner: its texture coordinates, and the normal map
+    # there (its x and y; z makes it a unit vector), in hundredths.
+    m = normal_map()
+    corners = []
+    for t in tri_uvs:
+        for u, v in t:
+            nx, ny = sample(m, u, v)
+            corners.append((round(u * 65535), round(v * 65535), round(nx * 100), round(ny * 100)))
+
     with open(OUT, "wb") as f:
         f.write(b"VFRB")
-        f.write(struct.pack("<4I", 1, len(pos), len(tris), len(landmarks)))
+        f.write(struct.pack("<4I", 2, len(pos), len(tris), len(landmarks)))
         for p in pos:
             f.write(struct.pack("<3f", *p))
         for b in bones:
@@ -215,6 +340,8 @@ def main():
             f.write(struct.pack("<3H", *t))
         for p in landmarks:
             f.write(struct.pack("<3f", *p))
+        for c in corners:
+            f.write(struct.pack("<2H2b", *c))
     print(f"wrote {OUT}: {len(pos)} vertices, {len(tris)} triangles", file=sys.stderr)
     d = lambda a, b: sum((a[k] - b[k]) ** 2 for k in range(3)) ** 0.5
     L = dict(zip(names, landmarks))

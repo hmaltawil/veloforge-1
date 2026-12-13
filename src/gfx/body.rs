@@ -1184,6 +1184,16 @@ struct Human {
     part: Vec<u8>,
     tris: Vec<[u32; 3]>,
     marks: Vec<V3>,
+    /// Each triangle's corners: texture coordinates, and the skin's
+    /// normal map there (in the texture's terms: across it, up it, out).
+    corners: Vec<[Corner; 3]>,
+}
+
+/// A triangle corner's texture coordinates and the normal map there.
+#[derive(Clone, Copy)]
+struct Corner {
+    uv: [f32; 2],
+    normal: V3,
 }
 
 impl Human {
@@ -1193,6 +1203,11 @@ impl Human {
         let f32_at = |o: usize| f32::from_le_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]]);
         let v3_at = |o: usize| [f32_at(o), f32_at(o + 4), f32_at(o + 8)];
         assert_eq!(&d[..4], b"VFRB");
+        assert_eq!(
+            u32_at(4),
+            2,
+            "body.bin is format 2 (see assets/rider/README.md)"
+        );
         let (n, nt, nm) = (u32_at(8), u32_at(12), u32_at(16));
         let mut o = 20;
         let pos = (0..n).map(|i| v3_at(o + 12 * i)).collect();
@@ -1217,6 +1232,23 @@ impl Human {
             .collect();
         o += 6 * nt;
         let marks = (0..nm).map(|i| v3_at(o + 12 * i)).collect();
+        o += 12 * nm;
+        let corners = (0..nt)
+            .map(|i| {
+                [0, 1, 2].map(|k| {
+                    let at = o + 6 * (3 * i + k);
+                    let unit = |b: usize| u16::from_le_bytes([d[b], d[b + 1]]) as f32 / 65535.0;
+                    let (x, y) = (
+                        d[at + 4] as i8 as f32 / 100.0,
+                        d[at + 5] as i8 as f32 / 100.0,
+                    );
+                    Corner {
+                        uv: [unit(at), unit(at + 2)],
+                        normal: [x, y, (1.0 - x * x - y * y).max(0.0).sqrt()],
+                    }
+                })
+            })
+            .collect();
         Human {
             pos,
             bones,
@@ -1224,6 +1256,7 @@ impl Human {
             part,
             tris,
             marks,
+            corners,
         }
     }
 
@@ -1646,12 +1679,14 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
         });
     }
     let kept: Vec<usize> = (0..h.pos.len()).filter(|&i| keep[i] != u32::MAX).collect();
-    let tris: Vec<[u32; 3]> = h
-        .tris
-        .iter()
-        .filter(|t| t.iter().all(|&i| keep[i as usize] != u32::MAX))
-        .map(|t| t.map(|i| keep[i as usize]))
+    let kept_tris: Vec<usize> = (0..h.tris.len())
+        .filter(|&t| h.tris[t].iter().all(|&i| keep[i as usize] != u32::MAX))
         .collect();
+    let tris: Vec<[u32; 3]> = kept_tris
+        .iter()
+        .map(|&t| h.tris[t].map(|i| keep[i as usize]))
+        .collect();
+    let corners: Vec<[Corner; 3]> = kept_tris.iter().map(|&t| h.corners[t]).collect();
 
     // Where the standing body is bent far (the hips most, the shoulders,
     // the neck), blending the bones' moves dents and bulges it. Smooth
@@ -1739,6 +1774,26 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
             part => face.eye_paint(&stand, usize::from(part == 2), v.q),
         };
     }
+    // The muscles' shapes, from the skin's normal map: each normal turned
+    // as the map turns it, in the directions its texture runs on the
+    // riding body. Fully on bare skin; less under the kit, which is
+    // stretched smooth over them.
+    let pos: Vec<V3> = verts.iter().map(|v| v.p).collect();
+    let smooth: Vec<V3> = verts.iter().map(|v| v.n).collect();
+    let depth: Vec<f32> = verts
+        .iter()
+        .enumerate()
+        .map(|(k, v)| match (h.part[kept[k]], v.paint) {
+            (PART_BODY, _) if region[k] == HEAD => MUSCLES_ON_FACE,
+            (PART_BODY, Paint::Skin) => MUSCLES_ON_SKIN,
+            (PART_BODY, _) => MUSCLES_UNDER_KIT,
+            _ => 0.0,
+        })
+        .collect();
+    let detail = detail_normals(&pos, &smooth, &tris, &corners, &depth);
+    for (v, n) in verts.iter_mut().zip(detail) {
+        v.n = n;
+    }
 
     // Crisp kit lines, as on the sculpted parts: triangles cut along the
     // boundaries between paints within one bone's region.
@@ -1759,6 +1814,73 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
 
 // ---------------------------------------------------------------------
 // Bending and dressing the body smoothly
+
+/// How deep the normal map's shapes are drawn (1 as it has them): the
+/// mesh is too coarse to hold their sharpest edges, so on bare skin they
+/// are deepened to read as an athlete's; under the kit, stretched over
+/// them, as they are; on the face (where the map has the wrinkles of a
+/// man older than our rider), as they are.
+const MUSCLES_ON_SKIN: f32 = 2.5;
+const MUSCLES_UNDER_KIT: f32 = 1.0;
+const MUSCLES_ON_FACE: f32 = 0.8;
+
+/// Each vertex's normal (`normal`, of the mesh `pos`) as the skin's normal
+/// map turns it, `depth` times as far: the map's normal at the triangle
+/// corners round it, in the directions the texture runs across the
+/// surface there.
+fn detail_normals(
+    pos: &[V3],
+    normal: &[V3],
+    tris: &[[u32; 3]],
+    corners: &[[Corner; 3]],
+    depth: &[f32],
+) -> Vec<V3> {
+    let n = pos.len();
+    let mut across = vec![[0.0f32; 3]; n];
+    let mut up = vec![[0.0f32; 3]; n];
+    let mut map = vec![[0.0f32; 3]; n];
+    for (t, c) in tris.iter().zip(corners) {
+        let [p0, p1, p2] = t.map(|i| pos[i as usize]);
+        let (e1, e2) = (sub(p1, p0), sub(p2, p0));
+        let (du1, dv1) = (c[1].uv[0] - c[0].uv[0], c[1].uv[1] - c[0].uv[1]);
+        let (du2, dv2) = (c[2].uv[0] - c[0].uv[0], c[2].uv[1] - c[0].uv[1]);
+        let det = du1 * dv2 - du2 * dv1;
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        // The surface's directions of increasing u and v.
+        let du = norm(scale(sub(scale(e1, dv2), scale(e2, dv1)), 1.0 / det));
+        let dv = norm(scale(sub(scale(e2, du1), scale(e1, du2)), 1.0 / det));
+        let area = len(cross(e1, e2));
+        for (k, &i) in t.iter().enumerate() {
+            let i = i as usize;
+            across[i] = add(across[i], scale(du, area));
+            up[i] = add(up[i], scale(dv, area));
+            map[i] = add(map[i], scale(c[k].normal, area));
+        }
+    }
+    (0..n)
+        .map(|i| {
+            let nn = normal[i];
+            if depth[i] == 0.0 {
+                return nn;
+            }
+            let t = sub(across[i], scale(nn, dot(across[i], nn)));
+            let b = sub(up[i], scale(nn, dot(up[i], nn)));
+            if len(t) < 1e-6 || len(b) < 1e-6 || len(map[i]) < 1e-6 {
+                return nn;
+            }
+            let t = norm(t);
+            let b = norm(sub(b, scale(t, dot(b, t))));
+            let m = norm(map[i]);
+            let k = depth[i];
+            norm(add(
+                add(scale(t, k * m[0]), scale(b, k * m[1])),
+                scale(nn, m[2]),
+            ))
+        })
+        .collect()
+}
 
 /// `bent` (the mesh `tris` bent from `rest`) smoothed, with `rest`'s own
 /// detail over its smoothed self put back on: delta mush.
