@@ -82,6 +82,13 @@ fn run(attempt: usize) -> eframe::Result {
                 builder.with_x11();
             })
         }),
+        // An X11 window that was maximized opens at its maximized size
+        // (`window::Place`).
+        #[cfg(target_os = "linux")]
+        window_builder: window::is_x11().then(|| -> eframe::WindowBuilderHook {
+            let place = window::saved_place();
+            Box::new(move |builder| window::open_at(builder, place))
+        }),
         ..Default::default()
     };
     eframe::run_native(
