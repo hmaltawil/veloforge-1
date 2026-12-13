@@ -16,7 +16,9 @@
 //! metres, the ground under the bottom bracket at the origin.
 
 use super::math::*;
-use super::mesh::{Frame, Joints, Mesh, RiderPose, MAT_GLOSS, MAT_LAMP, MAT_MATT};
+use super::mesh::{
+    Frame, Joints, Mesh, RiderPose, MAT_GLOSS, MAT_LAMP, MAT_MATT, MAT_METAL, MAT_PAINT,
+};
 use std::f32::consts::{PI, TAU};
 
 /// The hubs' height and where they are along the bike (as the classic
@@ -391,7 +393,19 @@ pub fn aero_bike(p: &RiderPose, j: &Joints, paint: V3, far: bool) -> Mesh {
     pedals(&mut b, p.crank, j);
     bottle_cap(&mut b, p.jersey);
     b.m.mat = MAT_MATT;
+    polish(&mut b.m);
     b.m
+}
+
+/// Make the bare metal parts (`STEEL` and `SILVER`: chainrings, cassette,
+/// rotors, chain, bolts) polished metal.
+fn polish(m: &mut Mesh) {
+    for v in m.v.as_chunks_mut::<10>().0 {
+        let c = [v[6], v[7], v[8]];
+        if c == STEEL || c == SILVER {
+            v[9] = MAT_METAL;
+        }
+    }
 }
 
 /// The bottle's colour unless the rider chooses another.
@@ -437,6 +451,7 @@ impl Pieces {
         };
         let take = |b: &mut Builder| {
             b.m.mat = MAT_MATT;
+            polish(&mut b.m);
             std::mem::take(&mut b.m)
         };
         still(&mut b, paint, bottle);
@@ -622,7 +637,7 @@ fn wheel(b: &mut Builder, x: f32, wheel: f32) {
 }
 
 fn frame(b: &mut Builder, paint: V3) {
-    b.m.mat = MAT_GLOSS;
+    b.m.mat = MAT_PAINT;
     let at = |y: f32, z: f32| {
         let s = steer(y);
         [s[0], s[1], z]

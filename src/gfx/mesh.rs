@@ -12,6 +12,11 @@ pub const MAT_WINDOW: f32 = 1.0;
 pub const MAT_PAPER: f32 = 1.25;
 pub const MAT_LAMP: f32 = 2.0;
 pub const MAT_GLOSS: f32 = 3.0;
+/// A bike's lacquered paint: glossy, under a clear coat that mirrors the
+/// sky and the road.
+pub const MAT_PAINT: f32 = 2.9;
+/// Polished metal: glossy, mirroring the sky and ground tinted its colour.
+pub const MAT_METAL: f32 = 3.25;
 pub const MAT_REFLECTOR: f32 = 4.0;
 pub const MAT_LEAF: f32 = 5.0;
 /// Chimney smoke, which the object shader moves (see `OBJECT_VS`).

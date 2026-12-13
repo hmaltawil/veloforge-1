@@ -1248,7 +1248,8 @@ void main() {
 "#;
 
 /// Materials (`a_mat`): 0 matt, 1 window (lit at night), 1.25 paper screen
-/// (lit at night, matt by day), 2 lamp, 3 glossy,
+/// (lit at night, matt by day), 2 lamp, 2.9 a bike's lacquered paint,
+/// 3 glossy, 3.25 polished metal,
 /// 4 reflector, 5 leaves, 6 skin, 7 fabric, 8 smoke.
 pub const OBJECT_FS: &str = r#"
 in vec3 v_pos;
@@ -1374,7 +1375,27 @@ void main() {
         float fres = 0.04 + 0.96 * pow(1.0 - max(dot(view, n), 0.0), 5.0);
         lit += u_sun_col * vis * (0.06 + gloss * 0.9) * pow(max(dot(n, h), 0.0), 30.0 + gloss * 90.0);
         lit += sky_color(reflect(-view, n)) * fres * gloss * 0.35;
-        if (v_mat > 1.1 && v_mat < 1.5) {
+        if (v_mat > 2.85 && v_mat < 2.95) {
+            // Lacquered paint: under its clear coat, the sky along the top
+            // of each tube and the road below along its underside, more
+            // at a glancing angle, and a soft sheen round the sun's glint.
+            vec3 r = reflect(-view, n);
+            vec3 env = mix(ambient(-n) * 0.7, sky_color(r), smoothstep(-0.1, 0.25, r.y));
+            float fc = 0.05 + 0.95 * pow(1.0 - max(dot(view, n), 0.0), 4.0);
+            lit = mix(lit, env * mix(0.6, 1.0, vis), fc * 0.55);
+            lit += u_sun_col * vis * 0.25 * pow(max(dot(n, h), 0.0), 36.0);
+        } else if (v_mat > 3.15 && v_mat < 3.35) {
+            // Polished metal (chainrings, cassette, rotors, chain, bolts):
+            // little of its own colour, mostly what it mirrors, tinted by
+            // it; the ground below, the sky above, the sun as a hard glint.
+            vec3 r = reflect(-view, n);
+            vec3 below = ambient(-n) * 0.9;
+            vec3 env = mix(below, sky_color(r), smoothstep(-0.15, 0.2, r.y));
+            float fm = 0.65 + 0.35 * pow(1.0 - max(dot(view, n), 0.0), 5.0);
+            lit = shade(v_col * 0.25, n, 1.0, vis) + v_col * lamp
+                + env * (0.35 + 1.3 * v_col) * fm * mix(0.55, 1.0, vis)
+                + u_sun_col * vis * 2.5 * pow(max(dot(n, h), 0.0), 260.0);
+        } else if (v_mat > 1.1 && v_mat < 1.5) {
             // Paper screens: matt by day, lit warm from inside after dark.
             lit += vec3(1.0, 0.7, 0.36) * u_night * 0.8;
         } else if (v_mat > 0.5 && v_mat < 1.5) {
