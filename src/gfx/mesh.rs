@@ -1410,7 +1410,7 @@ pub const SHOULDER_AT: [f32; 2] = [0.01, -0.029];
 /// How near the shoulders the head is riding, against `HEAD_ABOVE`: the
 /// neck bends back to look up the road and the shoulders reach forward
 /// round it, so the head sits a little lower between them than standing.
-pub const NECK_IN: f32 = 0.95;
+pub const NECK_IN: f32 = 0.9;
 /// How far the back bows riding, out from the line between the pelvis and
 /// the shoulders at its middle, in metres: a rider's lower back rounds
 /// (standing up, it is hollow), so it rises steeply off the saddle and
@@ -1797,7 +1797,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     // as steeply as the back (about 38 degrees above level from the
     // shoulders seated, higher standing, lower tucked), and a little nearer
     // them than standing up straight (`NECK_IN`).
-    let hd = pose3([0.79, 0.62], [0.71, 0.71], [0.9, 0.44], stand, tuck);
+    let hd = pose3([0.6, 0.8], [0.55, 0.83], [0.78, 0.62], stand, tuck);
     let hd = {
         let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt() / NECK_IN;
         [hd[0] * HEAD_ABOVE / l, hd[1] * HEAD_ABOVE / l]

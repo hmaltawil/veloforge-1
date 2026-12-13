@@ -849,8 +849,8 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     // brow to the back; each row in three, as a road helmet's are: ports
     // opening through the front edge, wide vents over the crown, exhausts
     // at the back.
-    let shell_c = on(-0.016, 0.028, 0.0);
-    let shell_r = [0.128f32, 0.102, 0.1].map(|x| x * HEAD_SCALE);
+    let shell_c = on(0.004, 0.022, 0.0);
+    let shell_r = [0.124f32, 0.102, 0.1].map(|x| x * HEAD_SCALE);
     let vents: Vec<Shape> = [
         (
             0.022f32,
@@ -924,9 +924,9 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     // Fuller over the back of the head, drawn out into a short tail.
     helmet.parts.push(rigid(
         ell(
-            on(-0.1, 0.004, 0.0),
+            on(-0.07, 0.02, 0.0),
             hax,
-            [0.05, 0.056, 0.076].map(|x| x * HEAD_SCALE),
+            [0.046, 0.06, 0.072].map(|x| x * HEAD_SCALE),
         ),
         0.03,
         shared(&hp),
@@ -960,8 +960,8 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         straps
             .parts
             .push(strap(under, on(0.052, -0.119, s * 0.012)));
-        // The cradle round the back of the head, below the hair line.
-        let low = on(-0.095, -0.042, s * 0.03);
+        // The cradle round the back of the head, on the hair line.
+        let low = on(-0.085, -0.042, s * 0.03);
         straps.parts.push(rigid(
             cone(on(-0.068, -0.024, s * 0.06), low, 0.0045, 0.005),
             0.006,
@@ -969,7 +969,7 @@ pub fn sculpt(j: &Joints) -> Sculpt {
             HEAD,
         ));
         straps.parts.push(rigid(
-            cone(low, on(-0.103, -0.045, 0.0), 0.005, 0.005),
+            cone(low, on(-0.088, -0.045, 0.0), 0.005, 0.005),
             0.006,
             solid(Paint::Strap),
             HEAD,
@@ -986,7 +986,7 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         HEAD,
     ));
     straps.parts.push(rigid(
-        ell(on(-0.106, -0.044, 0.0), hax, [0.0065, 0.012, 0.016]),
+        ell(on(-0.091, -0.044, 0.0), hax, [0.0065, 0.012, 0.016]),
         0.004,
         solid(Paint::Buckle),
         HEAD,
@@ -1009,8 +1009,8 @@ const HEAD_SCALE: f32 = 1.04;
 /// over the middle of the head, and how much it rises for each metre
 /// forward (above the brow at the front, down to the base of the skull
 /// at the back).
-const RIM_UP: f32 = 0.012;
-const RIM_SLOPE: f32 = 0.3;
+const RIM_UP: f32 = 0.021;
+const RIM_SLOPE: f32 = 0.15;
 
 /// The kit down a thigh (from the hip to the knee): the shorts, their leg
 /// gripper, then skin.
@@ -1567,11 +1567,12 @@ impl Face {
         let [f, u, r] = Face::local(j, p);
         let ar = r.abs();
         // Short hair over the crown, back from the temples to above the
-        // ears, and down the back of the head to the nape (the helmet hides
-        // most of it); not on the ears.
+        // ears, and down the back of the head to the helmet's cradle (the
+        // helmet hides most of it, the nape below is cropped short); not on
+        // the ears.
         let temple = (0.012 + 1.5 * (f - 0.015).max(0.0)).min(0.085);
         let hair =
-            u > 0.085 || (ar > 0.045 && u > temple) || (f < -0.04 && u > -0.075 - 0.4 * (f + 0.04));
+            u > 0.085 || (ar > 0.045 && u > temple) || (f < -0.04 && u > -0.03 + 0.25 * (f + 0.04));
         if hair && ar < 0.078 {
             return Paint::Hair;
         }
