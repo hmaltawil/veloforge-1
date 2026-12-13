@@ -1619,7 +1619,12 @@ pub fn joints(p: &RiderPose) -> Joints {
 
     // Feet on the pedals. Ankling as measured on riders: the heel is
     // lowest through the downstroke (about 105 degrees) and the toes point
-    // furthest down on the upstroke (about 285 degrees).
+    // furthest down on the upstroke (about 285 degrees). Seated, the ankle
+    // (knee, ankle, ball of the foot) opens to about 120 degrees at the
+    // bottom of the stroke, as in fitted riders (116 on average, give or
+    // take 7: Holliday and Swart, 2021). Out of the saddle the knees come
+    // far forward over the pedals, and riders pedal more on their toes:
+    // the ankle bends up no more than about 26 degrees at the top.
     let mut ball = [[0.0; 3]; 2];
     let mut ankle = [[0.0; 3]; 2];
     let mut foot_fwd = [[0.0; 3]; 2];
@@ -1627,7 +1632,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         let th = p.crank + if side > 0.0 { 0.0 } else { PI };
         let spindle = bike.at(-0.02 + 0.17 * th.sin(), 0.28 + 0.17 * th.cos(), side * 0.1);
-        let toe_down = (0.3 - 0.25 * (th - 1.83).cos()) * (1.0 - 0.3 * stand);
+        let toe_down = (0.3 - 0.25 * (th - 1.83).cos()) * (1.0 + 1.2 * stand);
         let f = bike.dir(toe_down.cos(), -toe_down.sin(), 0.0);
         let n = bike.dir(toe_down.sin(), toe_down.cos(), 0.0);
         ball[k] = add(spindle, scale(n, 0.012));
