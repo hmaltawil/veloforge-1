@@ -44,6 +44,9 @@ pub enum Paint {
     Hair,
     Jersey,
     JerseyDark,
+    /// The kit's second colour (the helmet's): the jersey's shoulder
+    /// panels and the stripe down the shorts.
+    Panel,
     Accent,
     Zip,
     Shorts,
@@ -111,6 +114,7 @@ impl Paint {
             Paint::Hair => ([0.045, 0.032, 0.024], fabric),
             Paint::Jersey => (kit(JERSEY, 1.0), fabric),
             Paint::JerseyDark => (kit(JERSEY, 0.42), fabric),
+            Paint::Panel => (kit(HELMET, 1.0), fabric),
             Paint::Accent => ([0.82, 0.82, 0.82], fabric),
             Paint::Zip => ([0.03, 0.03, 0.035], MAT_GLOSS),
             Paint::Shorts => ([0.014, 0.014, 0.018], MAT_LYCRA),
@@ -839,24 +843,28 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         clips: Vec::new(),
         fine: true,
     };
-    // Long vents following the shell's curve from the brow to the back,
-    // shorter towards the sides.
+    // Vents following the shell's curve from the brow to the back, four
+    // rows each side of a solid middle ridge, shorter towards the sides,
+    // each row broken by a bridge part way back (as a road helmet's are:
+    // sixteen in all).
     let shell_c = on(-0.008, 0.03, 0.0);
     let shell_r = [0.127f32, 0.104, 0.1].map(|x| x * HEAD_SCALE);
-    let vents: Vec<Shape> = [-0.084f32, -0.056, -0.028, 0.0, 0.028, 0.056, 0.084]
+    let vents: Vec<Shape> = [-0.087f32, -0.064, -0.04, -0.015, 0.015, 0.04, 0.064, 0.087]
         .iter()
-        .map(|&r| {
+        .flat_map(|&r| {
             let short = r.abs() * 0.9;
-            Shape::Slot {
+            let (from, to) = (-0.075 + short, 0.11 - short);
+            let bridge = from + 0.42 * (to - from);
+            [(from, bridge - 0.008), (bridge + 0.008, to)].map(|(from, to)| Shape::Slot {
                 c: shell_c,
                 axes: hax,
                 outer: [shell_r[0] + 0.02, shell_r[1] + 0.02, shell_r[2] + 0.02],
                 inner: [shell_r[0] - 0.006, shell_r[1] - 0.006, shell_r[2] - 0.006],
                 side: r * HEAD_SCALE,
-                w: 0.0062 - r.abs() * 0.018,
-                from: (-0.075 + short) * HEAD_SCALE,
-                to: (0.11 - short) * HEAD_SCALE,
-            }
+                w: 0.0068 - r.abs() * 0.022,
+                from: from * HEAD_SCALE,
+                to: to * HEAD_SCALE,
+            })
         })
         .collect();
     let vv = vents.clone();
@@ -982,20 +990,94 @@ const THIGH_BANDS: &[(f32, Paint)] = &[
     (0.74, Paint::Gripper),
     (9.0, Paint::Skin),
 ];
-/// Down a shin (from the knee to the ankle): skin, then the sock.
-const SHIN_BANDS: &[(f32, Paint)] = &[(0.58, Paint::Skin), (9.0, Paint::Sock)];
-/// Down an upper arm (from the shoulder to the elbow): the sleeve, its
-/// darker hem and light edge, then skin.
+/// Down a shin (from the knee to the ankle): skin, then the sock, two
+/// stripes in the jersey's colour round its top.
+const SHIN_BANDS: &[(f32, Paint)] = &[
+    (0.58, Paint::Skin),
+    (0.6, Paint::Sock),
+    (0.615, Paint::Jersey),
+    (0.63, Paint::Sock),
+    (0.645, Paint::Jersey),
+    (9.0, Paint::Sock),
+];
+/// Down an upper arm (from the shoulder to the elbow): the sleeve (split
+/// along its length: see `sleeve_paint`), its cuff in the jersey's colour
+/// with a light edge, then skin.
 const UPPER_BANDS: &[(f32, Paint)] = &[
-    (0.46, Paint::Jersey),
-    (0.51, Paint::JerseyDark),
-    (0.535, Paint::Accent),
+    (0.4, Paint::Panel),
+    (0.47, Paint::Jersey),
+    (0.49, Paint::Accent),
     (9.0, Paint::Skin),
 ];
 
+/// The sleeve's paint at `p` on the upper arm `side` (the body standing,
+/// its arms out and down): above the cuff, the kit's second colour along
+/// the top of the arm and a light panel under it, as on raglan sleeves.
+fn sleeve_paint(j: &Joints, side: usize, p: V3) -> Paint {
+    // Over the shoulder and onto the back and chest (where the arm's bone
+    // still carries much of the body), the torso's own panels.
+    let (a, e) = (j.shoulder[side], j.elbow[side]);
+    let t = dot(sub(p, a), sub(e, a)) / dot(sub(e, a), sub(e, a)).max(1e-9);
+    if t < 0.1 {
+        return torso_paint_fn(j, p);
+    }
+    let paint = band_at(a, e, p, UPPER_BANDS);
+    if paint != Paint::Panel {
+        return paint;
+    }
+    let axis = norm(sub(j.elbow[side], j.shoulder[side]));
+    let r = sub(p, j.shoulder[side]);
+    let r = norm(sub(r, scale(axis, dot(r, axis))));
+    let up = norm(sub([0.0, 1.0, 0.0], scale(axis, axis[1])));
+    if dot(r, up) > -0.15 {
+        Paint::Panel
+    } else {
+        Paint::Accent
+    }
+}
+
+/// The paint `p` has in `bands` along the bone from `a` to `b`.
+fn band_at(a: V3, b: V3, p: V3, bands: &[(f32, Paint)]) -> Paint {
+    let ba = sub(b, a);
+    let t = dot(sub(p, a), ba) / dot(ba, ba).max(1e-9);
+    bands
+        .iter()
+        .find(|(end, _)| t <= *end)
+        .map(|x| x.1)
+        .unwrap_or(bands[bands.len() - 1].1)
+}
+
+/// The shorts' paint at `p` on the thigh `side` (from the hip, `t` of the
+/// way to the knee): black, with a stripe in the kit's second colour and a
+/// light one beside it sweeping from the side of the hip round to the
+/// front of the leg.
+fn shorts_paint(j: &Joints, side: usize, p: V3) -> Paint {
+    let (a, b) = (j.hip[side], j.knee[side]);
+    let axis = norm(sub(b, a));
+    let r = sub(p, a);
+    let t = dot(r, axis) / len(sub(b, a)).max(1e-6);
+    let r = norm(sub(r, scale(axis, dot(r, axis))));
+    let out = [0.0, 0.0, if side == 0 { 1.0 } else { -1.0 }];
+    let out = norm(sub(out, scale(axis, axis[2] * out[2])));
+    let fwd = norm(cross(axis, out));
+    let fwd = if fwd[0] < 0.0 { scale(fwd, -1.0) } else { fwd };
+    // Round the leg from its outer side (0) towards the front.
+    let round = dot(r, fwd).atan2(dot(r, out));
+    let mid = -0.25 + 1.1 * (t / 0.68).clamp(0.0, 1.0);
+    let off = round - mid;
+    if off.abs() < 0.13 {
+        Paint::Panel
+    } else if (0.13..0.22).contains(&off) {
+        Paint::Accent
+    } else {
+        Paint::Shorts
+    }
+}
+
 /// The torso's and neck's paint at `p` on the body standing (`j` its
-/// joints as it stands): the shorts, the jersey's hem, collar, chest band,
-/// zip, pockets and darker side panels, and the bare neck above the collar.
+/// joints as it stands): the shorts, the jersey's hem, collar, raglan
+/// shoulder panels, zip, pockets and light side panels, and the bare neck
+/// above the collar.
 fn torso_paint_fn(j: &Joints, p: V3) -> Paint {
     // Forward, up and across from between the hip joints.
     let q = sub(p, j.hips);
@@ -1018,9 +1100,17 @@ fn torso_paint_fn(j: &Joints, p: V3) -> Paint {
     if y < hem + 0.022 {
         return Paint::JerseyDark;
     }
-    // A light band across the chest and back.
-    if (0.298..0.327).contains(&y) {
-        return Paint::Accent;
+    // Raglan shoulder panels in the kit's second colour, front and back:
+    // beyond a seam running from the side of the collar down to the
+    // armpit, piped in a light line.
+    let az = z.abs();
+    let seam = (0.095 * (y - 0.54) + 0.18 * (az - 0.07)) / 0.2035;
+    if y > 0.3 && seam > -0.003 {
+        return if seam < 0.003 {
+            Paint::Accent
+        } else {
+            Paint::Panel
+        };
     }
     // The zip, down the front.
     if x > 0.03 && z.abs() < 0.005 {
@@ -1035,10 +1125,16 @@ fn torso_paint_fn(j: &Joints, p: V3) -> Paint {
             return Paint::JerseyDark;
         }
     }
-    // Darker panels down each side, from under the arm to the hem.
+    // Light panels down each side, from under the arm to the hem, a
+    // stripe of the second colour along their front edge.
     let round = z.abs().atan2(x).to_degrees();
-    if (68.0..112.0).contains(&round) && y < 0.36 {
-        return Paint::JerseyDark;
+    if y < 0.37 {
+        if (82.0..104.0).contains(&round) {
+            return Paint::Accent;
+        }
+        if (78.0..82.0).contains(&round) {
+            return Paint::Panel;
+        }
     }
     Paint::Jersey
 }
@@ -1365,15 +1461,7 @@ impl<'a> Occluders<'a> {
 /// stands), as the bone `region` has it.
 fn human_paint(j: &Joints, face: &Face, region: usize, p: V3) -> Paint {
     let side = usize::from(matches!(region, 8..=10 | 14..=16));
-    let band = |a: V3, b: V3, bands: &[(f32, Paint)]| {
-        let ba = sub(b, a);
-        let t = dot(sub(p, a), ba) / dot(ba, ba).max(1e-9);
-        bands
-            .iter()
-            .find(|(end, _)| t <= *end)
-            .map(|x| x.1)
-            .unwrap_or(bands[bands.len() - 1].1)
-    };
+    let band = |a: V3, b: V3, bands: &[(f32, Paint)]| band_at(a, b, p, bands);
     // Above the jersey's hem the torso's paint goes on, whichever bone
     // carries the place most (round the seat it is now one, now another).
     let q = sub(p, j.hips);
@@ -1381,10 +1469,13 @@ fn human_paint(j: &Joints, face: &Face, region: usize, p: V3) -> Paint {
     match region {
         PELVIS | SPINE | CHEST | NECK => torso_paint_fn(j, p),
         5 | 8 if above_hem => torso_paint_fn(j, p),
-        5 | 8 => band(j.hip[side], j.knee[side], THIGH_BANDS),
+        5 | 8 => match band(j.hip[side], j.knee[side], THIGH_BANDS) {
+            Paint::Shorts => shorts_paint(j, side, p),
+            paint => paint,
+        },
         6 | 9 => band(j.knee[side], j.ankle[side], SHIN_BANDS),
         7 | 10 => Paint::Sock,
-        11 | 14 => band(j.shoulder[side], j.elbow[side], UPPER_BANDS),
+        11 | 14 => sleeve_paint(j, side, p),
         HEAD => face.paint(j, p),
         _ => Paint::Skin,
     }
@@ -1581,6 +1672,7 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
                         | Paint::Gripper
                         | Paint::Jersey
                         | Paint::JerseyDark
+                        | Paint::Panel
                         | Paint::Accent
                         | Paint::Zip
                 )

@@ -26,11 +26,11 @@ CACHE = os.path.join(HERE, ".cache")
 OUT = os.path.join(HERE, "..", "..", "assets", "rider", "body.bin")
 
 # The shape, as MakeHuman's macro sliders would make it: a man (gender 1) of
-# 25 (age 0.5), 1.80 m tall, fit and lean (muscle 0.7, weight 0.35), with MakeHuman's
+# 25 (age 0.5), 1.80 m tall, athletic and lean (muscle 0.85, weight 0.35), with MakeHuman's
 # usual mix of the three ethnic shapes. Not its "ideal proportions": those
 # square the shoulders and shorten the back, where riders in photos are
 # narrow-shouldered and long in the back.
-MUSCLE, WEIGHT = 0.7, 0.35
+MUSCLE, WEIGHT = 0.85, 0.35
 # Standing height, metres.
 HEIGHT = 1.80
 _am, _xm = 1 - (MUSCLE - 0.5) * 2, (MUSCLE - 0.5) * 2
@@ -42,10 +42,8 @@ TARGETS = [
     ("macrodetails/universal-male-young-averagemuscle-minweight.target", _am * _mw),
     ("macrodetails/universal-male-young-maxmuscle-averageweight.target", _xm * _aw),
     ("macrodetails/universal-male-young-maxmuscle-minweight.target", _xm * _mw),
-    # A road cyclist's build, from photos of riders: slim arms, a slim
-    # waist and hips, a small seat, a shorter neck.
-    ("measure/measure-upperarm-circ-decr.target", 0.25),
-    ("measure/measure-bust-circ-decr.target", 0.3),
+    # A road cyclist's build: a slim waist and hips, a small seat, a
+    # shorter neck.
     ("measure/measure-waist-circ-decr.target", 0.5),
     ("measure/measure-hips-circ-decr.target", 0.35),
     ("buttocks/buttocks-volume-decr.target", 0.45),

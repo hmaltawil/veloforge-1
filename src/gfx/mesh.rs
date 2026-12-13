@@ -1397,11 +1397,11 @@ const FRONT_HUB: f32 = 0.57;
 /// to wrist), half the width between the hip joints and between the
 /// shoulder joints, from between the hips to between the shoulders, and
 /// from there (`Joints::shoulders`) to the middle of the head.
-pub const THIGH: f32 = 0.4368;
-pub const SHIN: f32 = 0.4554;
+pub const THIGH: f32 = 0.437;
+pub const SHIN: f32 = 0.455;
 pub const UPPER_ARM: f32 = 0.2634;
 pub const FOREARM: f32 = 0.2795;
-pub const HIP_HALF: f32 = 0.1129;
+pub const HIP_HALF: f32 = 0.1126;
 pub const SHOULDER_HALF: f32 = 0.1949;
 pub const TORSO: f32 = 0.4821;
 pub const HEAD_ABOVE: f32 = 0.2146;
