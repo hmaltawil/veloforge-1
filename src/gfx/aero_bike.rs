@@ -812,11 +812,16 @@ fn frame(b: &mut Builder, paint: V3) {
     }
 }
 
+/// How far up the seat post the saddle is raised from where it once was
+/// (along the post), for a rider 1.80 m tall: the knee opens to about 145
+/// degrees at the bottom of the stroke, as a fitted rider's does.
+const SADDLE_UP: f32 = 0.0574;
+
 fn seat(b: &mut Builder) {
     b.m.mat = MAT_GLOSS;
     // An aero seat post, along the seat tube.
     let post_dir = norm([-0.145, 0.495, 0.0]);
-    let top = add([-0.165, 0.775, 0.0], scale(post_dir, 0.105));
+    let top = add([-0.165, 0.775, 0.0], scale(post_dir, 0.105 + SADDLE_UP));
     b.tube(
         &[([-0.163, 0.765, 0.0], 0.022, 0.015), (top, 0.02, 0.014)],
         Shape::Aero,
@@ -843,10 +848,10 @@ fn seat(b: &mut Builder) {
         b.tube(
             &curve(
                 &[
-                    ([-0.275, 0.905, side * 0.03], 0.0035, 0.0035),
-                    ([-0.24, 0.891, side * 0.024], 0.0035, 0.0035),
-                    ([-0.14, 0.893, side * 0.018], 0.0035, 0.0035),
-                    ([-0.105, 0.905, side * 0.014], 0.0035, 0.0035),
+                    ([-0.291, 0.960, side * 0.03], 0.0035, 0.0035),
+                    ([-0.256, 0.946, side * 0.024], 0.0035, 0.0035),
+                    ([-0.156, 0.948, side * 0.018], 0.0035, 0.0035),
+                    ([-0.121, 0.960, side * 0.014], 0.0035, 0.0035),
                 ],
                 3,
             ),
@@ -858,18 +863,18 @@ fn seat(b: &mut Builder) {
             (false, false),
         );
     }
-    // A short-nosed race saddle, its top where the classic bike's is.
+    // A short-nosed race saddle, its top 0.98 m up (as the classic bike's).
     b.m.mat = MAT_MATT;
     let slices: [(f32, f32, f32, f32); 8] = [
         // x, top, half width, half thickness
-        (-0.302, 0.914, 0.034, 0.006),
-        (-0.296, 0.921, 0.058, 0.011),
-        (-0.275, 0.925, 0.071, 0.013),
-        (-0.235, 0.925, 0.068, 0.013),
-        (-0.19, 0.923, 0.046, 0.012),
-        (-0.14, 0.922, 0.03, 0.011),
-        (-0.1, 0.92, 0.024, 0.01),
-        (-0.082, 0.913, 0.016, 0.006),
+        (-0.319, 0.969, 0.034, 0.006),
+        (-0.312, 0.976, 0.058, 0.011),
+        (-0.291, 0.980, 0.071, 0.013),
+        (-0.251, 0.980, 0.068, 0.013),
+        (-0.206, 0.978, 0.046, 0.012),
+        (-0.156, 0.977, 0.03, 0.011),
+        (-0.116, 0.975, 0.024, 0.01),
+        (-0.098, 0.968, 0.016, 0.006),
     ];
     let stations: Vec<Station> = slices
         .iter()
@@ -1613,10 +1618,10 @@ mod tests {
         // The saddle's top is where the classic bike's is.
         let saddle = v
             .iter()
-            .filter(|(q, _)| (q[0] + 0.21).abs() < 0.02 && q[2].abs() < 0.02 && q[1] > 0.86)
+            .filter(|(q, _)| (q[0] + 0.226).abs() < 0.02 && q[2].abs() < 0.02 && q[1] > 0.9)
             .map(|(q, _)| q[1])
             .fold(f32::MIN, f32::max);
-        assert!((saddle - 0.925).abs() < 0.006, "saddle top {saddle}");
+        assert!((saddle - 0.98).abs() < 0.006, "saddle top {saddle}");
         // Each hand's grip is on its hood.
         for g in j.grip {
             let near = v

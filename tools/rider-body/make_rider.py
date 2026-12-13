@@ -26,9 +26,13 @@ CACHE = os.path.join(HERE, ".cache")
 OUT = os.path.join(HERE, "..", "..", "assets", "rider", "body.bin")
 
 # The shape, as MakeHuman's macro sliders would make it: a man (gender 1) of
-# 25 (age 0.5), fit and lean (muscle 0.7, weight 0.35), with MakeHuman's
-# usual mix of the three ethnic shapes and half its "ideal proportions".
+# 25 (age 0.5), 1.80 m tall, fit and lean (muscle 0.7, weight 0.35), with MakeHuman's
+# usual mix of the three ethnic shapes. Not its "ideal proportions": those
+# square the shoulders and shorten the back, where riders in photos are
+# narrow-shouldered and long in the back.
 MUSCLE, WEIGHT = 0.7, 0.35
+# Standing height, metres.
+HEIGHT = 1.80
 _am, _xm = 1 - (MUSCLE - 0.5) * 2, (MUSCLE - 0.5) * 2
 _mw, _aw = (0.5 - WEIGHT) * 2, 1 - (0.5 - WEIGHT) * 2
 TARGETS = [
@@ -38,7 +42,14 @@ TARGETS = [
     ("macrodetails/universal-male-young-averagemuscle-minweight.target", _am * _mw),
     ("macrodetails/universal-male-young-maxmuscle-averageweight.target", _xm * _aw),
     ("macrodetails/universal-male-young-maxmuscle-minweight.target", _xm * _mw),
-    ("macrodetails/proportions/male-young-averagemuscle-averageweight-idealproportions.target", 0.5),
+    # A road cyclist's build, from photos of riders: slim arms, a slim
+    # waist and hips, a small seat, a shorter neck.
+    ("measure/measure-upperarm-circ-decr.target", 0.25),
+    ("measure/measure-bust-circ-decr.target", 0.3),
+    ("measure/measure-waist-circ-decr.target", 0.5),
+    ("measure/measure-hips-circ-decr.target", 0.35),
+    ("buttocks/buttocks-volume-decr.target", 0.45),
+    ("neck/neck-scale-vert-decr.target", 0.3),
 ]
 
 # VeloForge's bones (`body.rs`): right side first.
@@ -158,13 +169,15 @@ def main():
         return (p[2] * 0.1, p[1] * 0.1, -p[0] * 0.1)
 
     pos = [ours(verts[old_of[n]]) for n in range(len(keep))]
-    # Stand the body on the ground.
+    # Stand the body on the ground, HEIGHT tall (the size of rider the
+    # bikes are drawn for: a 56 cm frame).
     low = min(p[1] for p in pos)
-    pos = [(p[0], p[1] - low, p[2]) for p in pos]
+    k = HEIGHT / (max(p[1] for p in pos) - low)
+    pos = [(p[0] * k, (p[1] - low) * k, p[2] * k) for p in pos]
 
     def j(name):
         p = ours(joint(name))
-        return (p[0], p[1] - low, p[2])
+        return (p[0] * k, (p[1] - low) * k, p[2] * k)
 
     # The landmarks `body.rs` poses it by, right then left where paired.
     names = []

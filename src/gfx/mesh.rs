@@ -1397,16 +1397,16 @@ const FRONT_HUB: f32 = 0.57;
 /// to wrist), half the width between the hip joints and between the
 /// shoulder joints, from between the hips to between the shoulders, and
 /// from there (`Joints::shoulders`) to the middle of the head.
-pub const THIGH: f32 = 0.4201;
-pub const SHIN: f32 = 0.4413;
-pub const UPPER_ARM: f32 = 0.2494;
-pub const FOREARM: f32 = 0.2669;
-pub const HIP_HALF: f32 = 0.1079;
-pub const SHOULDER_HALF: f32 = 0.2034;
-pub const TORSO: f32 = 0.4542;
-pub const HEAD_ABOVE: f32 = 0.2127;
+pub const THIGH: f32 = 0.4368;
+pub const SHIN: f32 = 0.4554;
+pub const UPPER_ARM: f32 = 0.2634;
+pub const FOREARM: f32 = 0.2795;
+pub const HIP_HALF: f32 = 0.1129;
+pub const SHOULDER_HALF: f32 = 0.1949;
+pub const TORSO: f32 = 0.4821;
+pub const HEAD_ABOVE: f32 = 0.2146;
 /// Where the shoulder joints are from `Joints::shoulders` (forward, up).
-pub const SHOULDER_AT: [f32; 2] = [0.01, -0.028];
+pub const SHOULDER_AT: [f32; 2] = [0.01, -0.029];
 
 /// Mix of three poses: seated, standing (`stand`) and tucked (`tuck`).
 fn pose3(
@@ -1603,7 +1603,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     // saddle and gets lower over the bar.
     let seated = 1.0 - stand;
     let hard = smoothstep(0.85, 1.35, p.effort) * seated * (1.0 - tuck);
-    let hc = pose3([-0.19, 1.02], [-0.02, 1.06], [-0.19, 1.01], stand, tuck);
+    let hc = pose3([-0.245, 1.075], [-0.02, 1.092], [-0.235, 1.07], stand, tuck);
     let hips2 = [hc[0] + 0.018 * hard, hc[1]];
     let hips = body.at(hips2[0], hips2[1], (0.006 + 0.012 * stand) * push);
     let dip = 0.01 * p.crank.cos();
@@ -1648,9 +1648,13 @@ pub fn joints(p: &RiderPose) -> Joints {
     ];
     // How far the elbows bend (the angle inside each), by where the hands
     // are: a little on the hoods and the tops, well bent low in the drops,
-    // and more the harder the rider works.
+    // and more the harder the rider works or standing on the hoods (high
+    // over the bar, the forearms then come to it level rather than
+    // dropping onto it, and the wrists stay straight).
     let elbow_angle =
-        (hoods * 150.0 + tops * 155.0 + tuck * 105.0 + sprint * 115.0 - 10.0 * hard).to_radians();
+        (hoods * (150.0 - 12.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 115.0
+            - 10.0 * hard)
+            .to_radians();
 
     // Where each hand holds the bar, in the bike's terms (the right hand's;
     // the left's mirrored), and the way the bar runs through it.
@@ -1767,8 +1771,11 @@ pub fn joints(p: &RiderPose) -> Joints {
 
     // The head, held level to look up the road; now and then the rider
     // glances down at the computer or over a shoulder (not sprinting or
-    // tucked low, when the eyes stay on the road).
-    let hd = pose3([0.13, 0.15], [0.13, 0.14], [0.16, 0.12], stand, tuck);
+    // tucked low, when the eyes stay on the road). As in photos of riders
+    // from the side, it is carried low and well forward of the shoulders,
+    // the neck reaching forward as much as up: about 35 degrees above
+    // level seated, higher standing, lower tucked.
+    let hd = pose3([0.17, 0.12], [0.16, 0.13], [0.19, 0.09], stand, tuck);
     let hd = {
         let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt();
         [hd[0] * HEAD_ABOVE / l, hd[1] * HEAD_ABOVE / l]
@@ -1885,10 +1892,10 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
             frame,
         );
     }
-    // Seat post and saddle.
+    // Seat post and saddle (its top 0.98 m up, as the aero bike's).
     m.tube(
         seat_top,
-        at(-0.19, 0.89, 0.0),
+        at(-0.206, 0.945, 0.0),
         0.013,
         0.013,
         6,
@@ -1896,7 +1903,7 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
     );
     m.mat = MAT_MATT;
     m.ellipsoid_in(
-        at(-0.2, 0.905, 0.0),
+        at(-0.216, 0.96, 0.0),
         bike.axes(),
         [0.13, 0.02, 0.065],
         3,

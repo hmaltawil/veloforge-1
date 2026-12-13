@@ -124,8 +124,8 @@ impl Paint {
             Paint::Vent => ([0.02, 0.02, 0.024], 0.0),
             // A darker shade of the helmet down its middle ridge.
             Paint::HelmetAccent => (kit(HELMET, 0.6), MAT_GLOSS),
-            // Tinted lenses, a cool smoky grey, in a black frame.
-            Paint::Lens => ([0.028, 0.034, 0.056], MAT_GLOSS),
+            // Mirrored lenses with a cool blue tint, in a black frame.
+            Paint::Lens => ([0.05, 0.08, 0.15], MAT_GLOSS),
             Paint::Frame => ([0.012, 0.012, 0.014], MAT_GLOSS),
             Paint::Lips => ([0.52, 0.28, 0.21], MAT_SKIN),
             Paint::Strap => ([0.028, 0.028, 0.032], fabric),
@@ -826,7 +826,11 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     let h = j.head;
     let hax = j.head_axes;
     let [hf, hu, hr] = hax;
-    let on = |f: f32, u: f32, r: f32| add(h, add(scale(hf, f), add(scale(hu, u), scale(hr, r))));
+    // (In the head's terms, at the size the helmet was drawn for.)
+    let on = |f: f32, u: f32, r: f32| {
+        let (f, u, r) = (f * HEAD_SCALE, u * HEAD_SCALE, r * HEAD_SCALE);
+        add(h, add(scale(hf, f), add(scale(hu, u), scale(hr, r))))
+    };
 
     // --- helmet: a shell with vents, the rim sloping down at the back ---
     let mut helmet = Group {
@@ -838,7 +842,7 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     // Long vents following the shell's curve from the brow to the back,
     // shorter towards the sides.
     let shell_c = on(-0.008, 0.03, 0.0);
-    let shell_r = [0.127f32, 0.104, 0.1];
+    let shell_r = [0.127f32, 0.104, 0.1].map(|x| x * HEAD_SCALE);
     let vents: Vec<Shape> = [-0.084f32, -0.056, -0.028, 0.0, 0.028, 0.056, 0.084]
         .iter()
         .map(|&r| {
@@ -848,10 +852,10 @@ pub fn sculpt(j: &Joints) -> Sculpt {
                 axes: hax,
                 outer: [shell_r[0] + 0.02, shell_r[1] + 0.02, shell_r[2] + 0.02],
                 inner: [shell_r[0] - 0.006, shell_r[1] - 0.006, shell_r[2] - 0.006],
-                side: r,
+                side: r * HEAD_SCALE,
                 w: 0.0062 - r.abs() * 0.018,
-                from: -0.075 + short,
-                to: 0.11 - short,
+                from: (-0.075 + short) * HEAD_SCALE,
+                to: (0.11 - short) * HEAD_SCALE,
             }
         })
         .collect();
@@ -862,7 +866,7 @@ pub fn sculpt(j: &Joints) -> Sculpt {
             return Paint::Vent;
         }
         let (h, hf, hu, z) = hz;
-        let q = sub(p, h);
+        let q = scale(sub(p, h), 1.0 / HEAD_SCALE);
         if dot(q, z).abs() < 0.012 && dot(q, hu) > 0.08 && dot(q, hf) > -0.1 {
             return Paint::HelmetAccent;
         }
@@ -883,7 +887,11 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         .push(rigid(ell(shell_c, hax, shell_r), 0.03, shared(&hp), HEAD));
     // Fuller over the back of the head.
     helmet.parts.push(rigid(
-        ell(on(-0.092, 0.006, 0.0), hax, [0.05, 0.055, 0.076]),
+        ell(
+            on(-0.092, 0.006, 0.0),
+            hax,
+            [0.05, 0.055, 0.076].map(|x| x * HEAD_SCALE),
+        ),
         0.03,
         shared(&hp),
         HEAD,
@@ -955,6 +963,11 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     }
 }
 
+/// The rider's head against the one the helmet, its straps, the glasses
+/// and the face's paint are drawn round (in metres, from `Joints::head`):
+/// the body is MakeHuman's made 1.80 m tall.
+const HEAD_SCALE: f32 = 1.04;
+
 /// The helmet's rim, in the head's terms (`Joints::head`): its height
 /// over the middle of the head, and how much it rises for each metre
 /// forward (above the brow at the front, down to the base of the skull
@@ -998,7 +1011,7 @@ fn torso_paint_fn(j: &Joints, p: V3) -> Paint {
         return Paint::JerseyDark;
     }
     // The jersey's hem, longer at the back, over the shorts.
-    let hem = 0.03 + 0.3 * x;
+    let hem = HEM_Y + HEM_RISE * x;
     if y < hem {
         return Paint::Shorts;
     }
@@ -1029,6 +1042,12 @@ fn torso_paint_fn(j: &Joints, p: V3) -> Paint {
     }
     Paint::Jersey
 }
+
+/// The jersey's hem on the body standing: its height over the hip joints
+/// at them, and how much it rises for each metre forward (it hangs lower at
+/// the back).
+const HEM_Y: f32 = 0.03;
+const HEM_RISE: f32 = 0.3;
 
 /// Where the neck is on the body standing, from between the hip joints:
 /// its middle (forward), and the top edge of the collar at it (up).
@@ -1128,7 +1147,7 @@ impl Human {
                 top = top.max(p[1]);
             }
         }
-        [back + 0.108, top - 0.116, 0.0]
+        [back + 0.108 * HEAD_SCALE, top - 0.116 * HEAD_SCALE, 0.0]
     }
 
     /// The body's joints as it stands, in the terms `joints` gives them
@@ -1355,8 +1374,13 @@ fn human_paint(j: &Joints, face: &Face, region: usize, p: V3) -> Paint {
             .map(|x| x.1)
             .unwrap_or(bands[bands.len() - 1].1)
     };
+    // Above the jersey's hem the torso's paint goes on, whichever bone
+    // carries the place most (round the seat it is now one, now another).
+    let q = sub(p, j.hips);
+    let above_hem = q[1] >= HEM_Y + HEM_RISE * q[0];
     match region {
         PELVIS | SPINE | CHEST | NECK => torso_paint_fn(j, p),
+        5 | 8 if above_hem => torso_paint_fn(j, p),
         5 | 8 => band(j.hip[side], j.knee[side], THIGH_BANDS),
         6 | 9 => band(j.knee[side], j.ankle[side], SHIN_BANDS),
         7 | 10 => Paint::Sock,
@@ -1375,7 +1399,7 @@ struct Face {
 
 impl Face {
     fn local(j: &Joints, p: V3) -> V3 {
-        let q = sub(p, j.head);
+        let q = scale(sub(p, j.head), 1.0 / HEAD_SCALE);
         [
             dot(q, j.head_axes[0]),
             dot(q, j.head_axes[1]),
@@ -1445,13 +1469,10 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
         .map(|b| dual_quat(&mul(&now[b], &unbind[b])))
         .collect();
     let face = Face {
-        eye: [0, 1].map(|k| sub(h.mark(M_EYE, k), stand.head)),
-        mouth: scale(
-            add(
-                sub(h.marks[M_UPPER_LIP], stand.head),
-                sub(h.marks[M_LOWER_LIP], stand.head),
-            ),
-            0.5,
+        eye: [0, 1].map(|k| Face::local(&stand, h.mark(M_EYE, k))),
+        mouth: Face::local(
+            &stand,
+            lerp(h.marks[M_UPPER_LIP], h.marks[M_LOWER_LIP], 0.5),
         ),
     };
 
@@ -1541,6 +1562,35 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
         .map(|t| t.map(|i| keep[i as usize]))
         .collect();
 
+    // Where the standing body is bent far (the hips most, the shoulders,
+    // the neck), blending the bones' moves dents and bulges it. Smooth
+    // the bent body, then put back the small shapes the standing body has
+    // over its own smoothed self, each in its place's own frame ("delta
+    // mush"): the bends come out as smooth as flesh, the face, hands and
+    // muscles keep every detail, and parts that only turned are unchanged.
+    let rest_pos: Vec<V3> = kept.iter().map(|&i| h.pos[i]).collect();
+    let bent: Vec<V3> = verts.iter().map(|v| v.p).collect();
+    let mushed = mush(&rest_pos, &bent, &tris);
+    // The shorts and jersey stretched over it.
+    let cloth: Vec<bool> = (0..verts.len())
+        .map(|k| {
+            h.part[kept[k]] == PART_BODY
+                && matches!(
+                    human_paint(&stand, &face, region[k], verts[k].q),
+                    Paint::Shorts
+                        | Paint::Gripper
+                        | Paint::Jersey
+                        | Paint::JerseyDark
+                        | Paint::Accent
+                        | Paint::Zip
+                )
+        })
+        .collect();
+    let dressed = bridge(&mushed, &tris, &cloth);
+    for (v, p) in verts.iter_mut().zip(dressed) {
+        v.p = p;
+    }
+
     // Smooth normals, from the faces round each vertex.
     let mut normals = vec![[0.0f32; 3]; verts.len()];
     for t in &tris {
@@ -1616,33 +1666,171 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
 }
 
 // ---------------------------------------------------------------------
+// Bending and dressing the body smoothly
+
+/// `bent` (the mesh `tris` bent from `rest`) smoothed, with `rest`'s own
+/// detail over its smoothed self put back on: delta mush.
+fn mush(rest: &[V3], bent: &[V3], tris: &[[u32; 3]]) -> Vec<V3> {
+    const ROUNDS: usize = 24;
+    let n = rest.len();
+    let near = neighbours(n, tris);
+    let smooth = |pos: &[V3]| {
+        let mut p = pos.to_vec();
+        for _ in 0..ROUNDS {
+            let next: Vec<V3> = (0..n)
+                .map(|i| {
+                    if near[i].is_empty() {
+                        return p[i];
+                    }
+                    let mut s = [0.0f32; 3];
+                    for &j in &near[i] {
+                        s = add(s, p[j as usize]);
+                    }
+                    lerp(p[i], scale(s, 1.0 / near[i].len() as f32), 0.5)
+                })
+                .collect();
+            p = next;
+        }
+        p
+    };
+    // Each vertex's frame on a smoothed mesh: its normal, towards its
+    // first neighbour along the surface, and across.
+    let frames = |pos: &[V3]| -> Vec<[V3; 3]> {
+        let normals = vertex_normals(pos, tris);
+        (0..n)
+            .map(|i| {
+                let nn = normals[i];
+                let to = near[i]
+                    .first()
+                    .map_or([1.0, 0.0, 0.0], |&j| sub(pos[j as usize], pos[i]));
+                let t = norm(sub(to, scale(nn, dot(to, nn))));
+                [t, cross(nn, t), nn]
+            })
+            .collect()
+    };
+    let (rest_smooth, bent_smooth) = (smooth(rest), smooth(bent));
+    let (rest_frames, bent_frames) = (frames(&rest_smooth), frames(&bent_smooth));
+    (0..n)
+        .map(|i| {
+            let d = sub(rest[i], rest_smooth[i]);
+            let [t, b, nn] = rest_frames[i];
+            let local = [dot(d, t), dot(d, b), dot(d, nn)];
+            let [t, b, nn] = bent_frames[i];
+            if !local.iter().chain(&t).all(|x| x.is_finite()) {
+                return bent[i];
+            }
+            add(
+                bent_smooth[i],
+                add(
+                    add(scale(t, local[0]), scale(b, local[1])),
+                    scale(nn, local[2]),
+                ),
+            )
+        })
+        .collect()
+}
+
+/// Each vertex's neighbours along the edges of `tris`.
+fn neighbours(n: usize, tris: &[[u32; 3]]) -> Vec<Vec<u32>> {
+    let mut near: Vec<Vec<u32>> = vec![Vec::new(); n];
+    for t in tris {
+        for k in 0..3 {
+            for d in [1, 2] {
+                let (a, b) = (t[k], t[(k + d) % 3]);
+                if !near[a as usize].contains(&b) {
+                    near[a as usize].push(b);
+                }
+            }
+        }
+    }
+    near
+}
+
+/// Each vertex's normal: the faces round it, by area.
+fn vertex_normals(pos: &[V3], tris: &[[u32; 3]]) -> Vec<V3> {
+    let mut normals = vec![[0.0f32; 3]; pos.len()];
+    for t in tris {
+        let [a, b, c] = t.map(|i| pos[i as usize]);
+        let f = cross(sub(b, a), sub(c, a));
+        for &i in t {
+            normals[i as usize] = add(normals[i as usize], f);
+        }
+    }
+    normals.into_iter().map(norm).collect()
+}
+
+/// Tight kit over the body `pos`: where a vertex is `cloth`, the fabric
+/// spans the hollows under it (between the buttocks, in the small of the
+/// back, along the creases of a bent hip) rather than following the skin
+/// down into them. Each round lifts every cloth vertex lying below its
+/// neighbours' middle out along its normal, never pushing it in, so the
+/// rounded shapes stay as they are; no vertex moves more than `MOST`.
+fn bridge(pos: &[V3], tris: &[[u32; 3]], cloth: &[bool]) -> Vec<V3> {
+    const ROUNDS: usize = 60;
+    const MOST: f32 = 0.03;
+    let near = neighbours(pos.len(), tris);
+    let mut p = pos.to_vec();
+    for _ in 0..ROUNDS {
+        let normals = vertex_normals(&p, tris);
+        let next: Vec<V3> = (0..p.len())
+            .map(|i| {
+                if !cloth[i] || near[i].is_empty() {
+                    return p[i];
+                }
+                let mut s = [0.0f32; 3];
+                for &j in &near[i] {
+                    s = add(s, p[j as usize]);
+                }
+                let mid = scale(s, 1.0 / near[i].len() as f32);
+                let n = normals[i];
+                let rise = dot(sub(mid, p[i]), n);
+                if rise <= 0.0 || !n.iter().all(|x| x.is_finite()) {
+                    return p[i];
+                }
+                let moved = add(p[i], scale(n, 0.5 * rise));
+                let off = sub(moved, pos[i]);
+                if len(off) > MOST {
+                    add(pos[i], scale(norm(off), MOST))
+                } else {
+                    moved
+                }
+            })
+            .collect();
+        p = next;
+    }
+    p
+}
+
+// ---------------------------------------------------------------------
 // Sunglasses
 
 /// Sport sunglasses, made directly rather than sculpted (a real lens is
 /// thinner than the sculpted surface can hold): one lens wrapping round
 /// the face from temple to temple, about 13 mm in front of the eyes and
-/// resting on the nose, its top edge in a thin black frame, and arms back
-/// over the ears.
+/// resting on the nose (about 45 mm tall at the eyes, as sport glasses
+/// are), its top edge in a thin black frame, and arms back over the ears.
 fn glasses(j: &Joints) -> (Vec<Vert>, Vec<u32>) {
     let [hf, hu, hr] = j.head_axes;
-    let on =
-        |f: f32, u: f32, r: f32| add(j.head, add(scale(hf, f), add(scale(hu, u), scale(hr, r))));
+    let on = |f: f32, u: f32, r: f32| {
+        let (f, u, r) = (f * HEAD_SCALE, u * HEAD_SCALE, r * HEAD_SCALE);
+        add(j.head, add(scale(hf, f), add(scale(hu, u), scale(hr, r))))
+    };
     // Round the head on an ellipse (forward, across), from -WRAP to WRAP
     // (right) of straight ahead.
     const FWD: f32 = 0.105;
     const ACROSS: f32 = 0.0863;
-    const WRAP: f32 = 1.13;
+    const WRAP: f32 = 1.04;
     const THICK: f32 = 0.0025;
     // The lens's outline by how far round it is (0 at the nose, 1 at the
     // temple): its top edge nearly level, its bottom dipping under each
     // eye and rising over the nose and towards the temples.
     let eye_t = (0.0294f32 / ACROSS).asin() / WRAP;
-    let top = |t: f32| 0.032 - 0.01 * t * t;
+    let top = |t: f32| 0.026 - 0.008 * t * t;
     let bottom = |t: f32| {
         if t < eye_t {
-            -0.024 + 0.02 * (1.0 - t / eye_t).powi(2)
+            -0.019 + 0.016 * (1.0 - t / eye_t).powi(2)
         } else {
-            -0.024 + 0.03 * ((t - eye_t) / (1.0 - eye_t)).powi(2)
+            -0.019 + 0.024 * ((t - eye_t) / (1.0 - eye_t)).powi(2)
         }
     };
     // A point of the lens `a` round, `v` of the way up it, `out` off its
@@ -2238,6 +2426,7 @@ mod tests {
         let both = |f: &dyn Fn(usize) -> f32| (f(0) + f(1)) / 2.0;
         let mid = |p: [V3; 2]| lerp(p[0], p[1], 0.5);
         let side = |p: V3| [p[0], p[1], 0.0];
+        let mut wrong = Vec::new();
         for (name, have, want) in [
             ("thigh", both(&|k| d(s.hip[k], s.knee[k])), m::THIGH),
             ("shin", both(&|k| d(s.knee[k], s.ankle[k])), m::SHIN),
@@ -2256,11 +2445,11 @@ mod tests {
             ("torso", d(side(mid(s.shoulder)), side(s.hips)), m::TORSO),
             ("head", d(s.head, s.shoulders), m::HEAD_ABOVE),
         ] {
-            assert!(
-                (have - want).abs() < 0.002,
-                "{name}: body {have}, posed with {want}"
-            );
+            if (have - want).abs() >= 0.002 {
+                wrong.push(format!("{name}: body {have}, posed with {want}"));
+            }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("; "));
     }
 
     #[test]
