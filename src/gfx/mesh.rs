@@ -1410,8 +1410,13 @@ pub const SHOULDER_AT: [f32; 2] = [0.01, -0.029];
 /// How near the shoulders the head is riding, against `HEAD_ABOVE`: the
 /// neck bends back to look up the road and the shoulders reach forward
 /// round it, so a rider's head sits low between them (measured from a
-/// side-on photo of a professional, about 0.8).
-pub const NECK_IN: f32 = 0.8;
+/// side-on photo of a professional, about 0.9).
+pub const NECK_IN: f32 = 0.88;
+/// How far the back bows riding, out from the line between the pelvis and
+/// the shoulders at its middle, in metres: a rider's lower back rounds
+/// (standing up, it is hollow), so it rises steeply off the saddle and
+/// runs flatter over the shoulder blades.
+pub const BACK_ROUND: f32 = 0.12;
 
 /// Mix of three poses: seated, standing (`stand`) and tucked (`tuck`).
 fn pose3(
@@ -1652,12 +1657,12 @@ pub fn joints(p: &RiderPose) -> Joints {
         (sprint, GRIP_DROPS),
     ];
     // How far the elbows bend (the angle inside each), by where the hands
-    // are: a little on the hoods and the tops, well bent low in the drops,
-    // and more the harder the rider works or standing on the hoods (high
-    // over the bar, the forearms then come to it level rather than
-    // dropping onto it, and the wrists stay straight).
+    // are: well bent on the hoods (about 125 degrees, as a professional's
+    // side-on, which carries the back low and flat), a little on the tops,
+    // most in the drops, and more the harder the rider works; a little
+    // less standing on the hoods, high over the bar.
     let elbow_angle =
-        (hoods * (150.0 - 16.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 115.0
+        (hoods * (125.0 + 9.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 115.0
             - 10.0 * hard)
             .to_radians();
 
@@ -1739,7 +1744,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     let pelvis = add(hips, body.dir(-0.02, 0.0, 0.0));
     let back_dir = norm(sub(shoulders, pelvis));
     let arch = norm(cross(body.right, back_dir));
-    let arch_ctrl = add(lerp(pelvis, shoulders, 0.5), scale(arch, 0.06));
+    let arch_ctrl = add(lerp(pelvis, shoulders, 0.5), scale(arch, BACK_ROUND));
     let rate = 0.25 + 0.2 * p.effort.clamp(0.0, 2.0);
     let chest = 1.0 + (0.012 + 0.012 * p.effort.clamp(0.0, 2.0)) * (p.time * rate * TAU).sin();
 
@@ -1778,10 +1783,10 @@ pub fn joints(p: &RiderPose) -> Joints {
     // and then the rider glances down at the computer or over a shoulder
     // (not sprinting or tucked low, when the eyes stay on the road). As in
     // photos of riders from the side, it is carried low and well forward,
-    // sunk between the shoulders: about 26 degrees above level from them
+    // sunk between the shoulders: about 18 degrees above level from them
     // seated, higher standing, lower tucked, and nearer them than standing
     // up straight (`NECK_IN`).
-    let hd = pose3([0.9, 0.44], [0.87, 0.5], [0.95, 0.31], stand, tuck);
+    let hd = pose3([0.95, 0.31], [0.87, 0.5], [0.97, 0.22], stand, tuck);
     let hd = {
         let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt() / NECK_IN;
         [hd[0] * HEAD_ABOVE / l, hd[1] * HEAD_ABOVE / l]
@@ -2162,8 +2167,9 @@ mod tests {
         let j = joints(&pose);
         let r = bike(&pose, &j);
         assert!(r.v.iter().all(|v| v.is_finite()));
-        // The rider's head is about 1.5 m up: with the helmet, about 1.6 m.
-        assert!((1.38..1.55).contains(&j.head[1]), "{:?}", j.head);
+        // The rider's head is about 1.4 m up, carried low over the bar
+        // with the elbows bent: with the helmet, about 1.5 m.
+        assert!((1.32..1.5).contains(&j.head[1]), "{:?}", j.head);
     }
 
     #[test]

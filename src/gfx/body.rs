@@ -850,7 +850,7 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     // opening through the front edge, wide vents over the crown, exhausts
     // at the back.
     let shell_c = on(-0.016, 0.028, 0.0);
-    let shell_r = [0.14f32, 0.104, 0.104].map(|x| x * HEAD_SCALE);
+    let shell_r = [0.128f32, 0.102, 0.1].map(|x| x * HEAD_SCALE);
     let vents: Vec<Shape> = [
         (
             0.022f32,
@@ -924,9 +924,9 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     // Fuller over the back of the head, drawn out into a short tail.
     helmet.parts.push(rigid(
         ell(
-            on(-0.112, 0.004, 0.0),
+            on(-0.1, 0.004, 0.0),
             hax,
-            [0.056, 0.058, 0.08].map(|x| x * HEAD_SCALE),
+            [0.05, 0.056, 0.076].map(|x| x * HEAD_SCALE),
         ),
         0.03,
         shared(&hp),
