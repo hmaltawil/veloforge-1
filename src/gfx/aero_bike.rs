@@ -17,7 +17,7 @@
 
 use super::math::*;
 use super::mesh::{
-    Frame, Joints, Mesh, RiderPose, MAT_GLOSS, MAT_LAMP, MAT_MATT, MAT_METAL, MAT_PAINT,
+    Frame, Joints, Mesh, RiderPose, BAR_SHIFT, MAT_GLOSS, MAT_LAMP, MAT_MATT, MAT_METAL, MAT_PAINT,
 };
 use std::f32::consts::{PI, TAU};
 
@@ -895,8 +895,8 @@ fn seat(b: &mut Builder) {
 fn cockpit(b: &mut Builder) {
     b.m.mat = MAT_GLOSS;
     let head_top = steer(0.848);
-    let cap = steer(0.872);
-    // Spacers and the top cap.
+    let cap = steer(0.872 + BAR_SHIFT[1]);
+    // Spacers and the top cap, the bars on top (`BAR_SHIFT`).
     b.tube(
         &[
             ([head_top[0], head_top[1], 0.0], 0.019, 0.017),
@@ -909,11 +909,52 @@ fn cockpit(b: &mut Builder) {
         CARBON,
         (false, true),
     );
-    // The one-piece bar and stem: the stem forward from the steerer...
-    let stem = steer(0.862);
+    let frame = b.f;
+    b.f.pos = frame.at(BAR_SHIFT[0], BAR_SHIFT[1], 0.0);
+    bars(b);
+    b.f = frame;
+    if b.far {
+        return;
+    }
+    // A rear light on the seat post.
+    b.m.mat = MAT_GLOSS;
     b.tube(
         &[
-            ([stem[0] - 0.012, 0.862, 0.0], 0.018, 0.02),
+            ([-0.205, 0.825, 0.0], 0.008, 0.011),
+            ([-0.21, 0.795, 0.0], 0.008, 0.011),
+        ],
+        Shape::Boxy(4.0),
+        FWD,
+        RIGHT,
+        8,
+        CARBON,
+        (true, true),
+    );
+    b.m.mat = MAT_LAMP;
+    b.tube(
+        &[
+            ([-0.2145, 0.823, 0.0], 0.0015, 0.008),
+            ([-0.2185, 0.797, 0.0], 0.0015, 0.008),
+        ],
+        Shape::Boxy(4.0),
+        FWD,
+        RIGHT,
+        8,
+        [0.95, 0.03, 0.02],
+        (true, true),
+    );
+    b.m.mat = MAT_MATT;
+}
+
+/// The bars and stem, the hoods and levers, the computer and the front
+/// light, in their own terms: `cockpit` moves them up the steerer, and the
+/// stem reaches back to it from the bar.
+fn bars(b: &mut Builder) {
+    // The one-piece bar and stem: the stem forward from the steerer...
+    let stem = steer(0.862 + BAR_SHIFT[1]);
+    b.tube(
+        &[
+            ([stem[0] - BAR_SHIFT[0] - 0.012, 0.862, 0.0], 0.018, 0.02),
             ([0.44, 0.863, 0.0], 0.016, 0.018),
             ([0.5, 0.864, 0.0], 0.014, 0.016),
         ],
@@ -1062,33 +1103,6 @@ fn cockpit(b: &mut Builder) {
     );
     b.m.mat = MAT_LAMP;
     b.ring_facing_forward([0.6005, 0.848, 0.0], 0.0095, [0.95, 0.9, 0.78]);
-    // A rear light on the seat post.
-    b.m.mat = MAT_GLOSS;
-    b.tube(
-        &[
-            ([-0.205, 0.825, 0.0], 0.008, 0.011),
-            ([-0.21, 0.795, 0.0], 0.008, 0.011),
-        ],
-        Shape::Boxy(4.0),
-        FWD,
-        RIGHT,
-        8,
-        CARBON,
-        (true, true),
-    );
-    b.m.mat = MAT_LAMP;
-    b.tube(
-        &[
-            ([-0.2145, 0.823, 0.0], 0.0015, 0.008),
-            ([-0.2185, 0.797, 0.0], 0.0015, 0.008),
-        ],
-        Shape::Boxy(4.0),
-        FWD,
-        RIGHT,
-        8,
-        [0.95, 0.03, 0.02],
-        (true, true),
-    );
     b.m.mat = MAT_MATT;
 }
 
@@ -1567,7 +1581,7 @@ fn bottle(b: &mut Builder, colour: V3) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::mesh::{joints, VERTEX_STRIDE};
+    use super::super::mesh::{joints, on_bars, VERTEX_STRIDE};
     use super::*;
 
     fn pose(crank: f32, stand: f32) -> RiderPose {
@@ -1766,6 +1780,7 @@ mod tests {
                 .map(|&(q, d, w)| ([q[0], q[1], side * q[2]], d, w))
                 .collect();
             for (q, d, w) in curve(&lever, 6) {
+                let q = on_bars(q);
                 let at = j.bike.at(q[0], q[1], q[2]);
                 let gap = body.dist(at) - d.max(w);
                 if gap < worst.0 {

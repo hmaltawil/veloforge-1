@@ -1409,14 +1409,13 @@ pub const HEAD_ABOVE: f32 = 0.2146;
 pub const SHOULDER_AT: [f32; 2] = [0.01, -0.029];
 /// How near the shoulders the head is riding, against `HEAD_ABOVE`: the
 /// neck bends back to look up the road and the shoulders reach forward
-/// round it, so a rider's head sits low between them (measured from a
-/// side-on photo of a professional, about 0.9).
-pub const NECK_IN: f32 = 0.88;
+/// round it, so the head sits a little lower between them than standing.
+pub const NECK_IN: f32 = 0.95;
 /// How far the back bows riding, out from the line between the pelvis and
 /// the shoulders at its middle, in metres: a rider's lower back rounds
 /// (standing up, it is hollow), so it rises steeply off the saddle and
 /// runs flatter over the shoulder blades.
-pub const BACK_ROUND: f32 = 0.12;
+pub const BACK_ROUND: f32 = 0.09;
 
 /// Mix of three poses: seated, standing (`stand`) and tucked (`tuck`).
 fn pose3(
@@ -1491,31 +1490,44 @@ struct Grip {
     bar: V3,
 }
 
+/// Where the bars sit from where they are drawn (forward, up, in the
+/// bike's terms): up the steerer on a stack of spacers, under a stem 5 cm
+/// shorter, so the hoods are about level with the saddle and nearer it.
+/// That is how a fitted rider's bike is set up, and how riders are seen
+/// side-on: sitting up, the back about 40 degrees above level, the arms
+/// nearly straight and the head up over the shoulders.
+pub const BAR_SHIFT: [f32; 2] = [-0.05, 0.06];
+
+/// `p` (on the bars, in the bike's terms) moved with them (`BAR_SHIFT`).
+pub const fn on_bars(p: V3) -> V3 {
+    [p[0] + BAR_SHIFT[0], p[1] + BAR_SHIFT[1], p[2]]
+}
+
 /// On the brake hoods: the fingers curl over the front of the hood and
 /// round the top of the brake lever, which run across the hand; index
 /// finger on the inside by the thumb, the back of the hand up and turned
 /// out a little.
 const GRIP_HOODS: Grip = Grip {
-    at: [0.607, 0.884, 0.2],
+    at: on_bars([0.607, 0.884, 0.2]),
     bar: [-0.2, -0.32, 0.93],
 };
 /// On the tops, either side of the stem: the bar runs across the hand,
 /// index finger towards the stem.
 const GRIP_TOPS: Grip = Grip {
-    at: [0.497, 0.864, 0.11],
+    at: on_bars([0.497, 0.864, 0.11]),
     bar: [0.0, 0.0, 1.0],
 };
 /// In the drops, tucked: round the hook of the drop, where it curves down
 /// and back across the hand, index finger at the top (the forearms lie
 /// low, and stay in line with the hands).
 const GRIP_HOOK: Grip = Grip {
-    at: [0.598, 0.764, 0.208],
+    at: on_bars([0.598, 0.764, 0.208]),
     bar: [-0.62, -0.78, 0.0],
 };
 /// In the drops, sprinting out of the saddle: along the bottom of the
 /// drop, index finger in front (the arms come down to it from above).
 const GRIP_DROPS: Grip = Grip {
-    at: [0.565, 0.744, 0.21],
+    at: on_bars([0.565, 0.744, 0.21]),
     bar: [-1.0, -0.1, 0.0],
 };
 /// From the wrist to the middle of the bar in the fist.
@@ -1657,12 +1669,11 @@ pub fn joints(p: &RiderPose) -> Joints {
         (sprint, GRIP_DROPS),
     ];
     // How far the elbows bend (the angle inside each), by where the hands
-    // are: well bent on the hoods (about 125 degrees, as a professional's
-    // side-on, which carries the back low and flat), a little on the tops,
-    // most in the drops, and more the harder the rider works; a little
-    // less standing on the hoods, high over the bar.
+    // are: a little on the hoods and the tops, the arms nearly straight
+    // and the back sitting up; most in the drops, and more the harder the
+    // rider works; more standing on the hoods, high over the bar.
     let elbow_angle =
-        (hoods * (125.0 + 9.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 115.0
+        (hoods * (150.0 - 42.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 115.0
             - 10.0 * hard)
             .to_radians();
 
@@ -1781,12 +1792,12 @@ pub fn joints(p: &RiderPose) -> Joints {
 
     // The head, tipped a little down, the eyes looking up the road; now
     // and then the rider glances down at the computer or over a shoulder
-    // (not sprinting or tucked low, when the eyes stay on the road). As in
-    // photos of riders from the side, it is carried low and well forward,
-    // sunk between the shoulders: about 18 degrees above level from them
-    // seated, higher standing, lower tucked, and nearer them than standing
-    // up straight (`NECK_IN`).
-    let hd = pose3([0.95, 0.31], [0.87, 0.5], [0.97, 0.22], stand, tuck);
+    // (not sprinting or tucked low, when the eyes stay on the road). It is
+    // up over the shoulders, the neck rising forward from the collar about
+    // as steeply as the back (about 38 degrees above level from the
+    // shoulders seated, higher standing, lower tucked), and a little nearer
+    // them than standing up straight (`NECK_IN`).
+    let hd = pose3([0.79, 0.62], [0.71, 0.71], [0.9, 0.44], stand, tuck);
     let hd = {
         let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt() / NECK_IN;
         [hd[0] * HEAD_ABOVE / l, hd[1] * HEAD_ABOVE / l]
@@ -1923,11 +1934,15 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
     );
     // Stem and drop handlebar with hoods.
     m.mat = MAT_GLOSS;
-    let spacer = add(head_top, scale(bike.up, 0.015));
+    let bar = |x: f32, y: f32, z: f32| {
+        let [x, y, z] = on_bars([x, y, z]);
+        at(x, y, z)
+    };
+    let spacer = add(head_top, scale(bike.up, 0.015 + BAR_SHIFT[1]));
     m.tube(head_top, spacer, 0.018, 0.018, 7, [0.02, 0.02, 0.022]);
     m.tube(
         spacer,
-        at(0.5, 0.86, 0.0),
+        bar(0.5, 0.86, 0.0),
         0.014,
         0.014,
         6,
@@ -1936,20 +1951,34 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
     m.mat = MAT_MATT;
     let tape = [0.02, 0.02, 0.022];
     m.tube(
-        at(0.5, 0.86, -0.2),
-        at(0.5, 0.86, 0.2),
+        bar(0.5, 0.86, -0.2),
+        bar(0.5, 0.86, 0.2),
         0.012,
         0.012,
         6,
         tape,
     );
     for z in [-0.2f32, 0.2] {
-        m.tube(at(0.5, 0.86, z), at(0.585, 0.855, z), 0.012, 0.012, 6, tape);
-        m.tube(at(0.585, 0.855, z), at(0.6, 0.78, z), 0.012, 0.012, 6, tape);
-        m.tube(at(0.6, 0.78, z), at(0.53, 0.73, z), 0.012, 0.012, 6, tape);
         m.tube(
-            at(0.575, 0.855, z),
-            at(0.606, 0.9, z),
+            bar(0.5, 0.86, z),
+            bar(0.585, 0.855, z),
+            0.012,
+            0.012,
+            6,
+            tape,
+        );
+        m.tube(
+            bar(0.585, 0.855, z),
+            bar(0.6, 0.78, z),
+            0.012,
+            0.012,
+            6,
+            tape,
+        );
+        m.tube(bar(0.6, 0.78, z), bar(0.53, 0.73, z), 0.012, 0.012, 6, tape);
+        m.tube(
+            bar(0.575, 0.855, z),
+            bar(0.606, 0.9, z),
             0.017,
             0.011,
             6,
@@ -1989,7 +2018,7 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
         [0.9, 0.03, 0.02],
     );
     m.cuboid_at(
-        at(0.53, 0.84, 0.0),
+        bar(0.53, 0.84, 0.0),
         &bike,
         [0.015, 0.014, 0.02],
         [0.9, 0.85, 0.7],
@@ -2167,9 +2196,9 @@ mod tests {
         let j = joints(&pose);
         let r = bike(&pose, &j);
         assert!(r.v.iter().all(|v| v.is_finite()));
-        // The rider's head is about 1.4 m up, carried low over the bar
-        // with the elbows bent: with the helmet, about 1.5 m.
-        assert!((1.32..1.5).contains(&j.head[1]), "{:?}", j.head);
+        // The rider's head is about 1.55 m up, sitting up over the bar:
+        // with the helmet, about 1.65 m.
+        assert!((1.48..1.62).contains(&j.head[1]), "{:?}", j.head);
     }
 
     #[test]
