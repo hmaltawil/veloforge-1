@@ -883,6 +883,12 @@ fn sleeve_paint(j: &Joints, side: usize, p: V3) -> Paint {
     if paint != Paint::Panel {
         return paint;
     }
+    // Where the torso's shoulder panel reaches down the arm, the sleeve
+    // keeps it (the arm's bone and the chest's carry the shoulder by
+    // turns, and the two must agree).
+    if torso_paint_fn(j, p) == Paint::Panel {
+        return Paint::Panel;
+    }
     let axis = norm(sub(j.elbow[side], j.shoulder[side]));
     let r = sub(p, j.shoulder[side]);
     let r = norm(sub(r, scale(axis, dot(r, axis))));
@@ -905,6 +911,10 @@ fn band_at(a: V3, b: V3, p: V3, bands: &[(f32, Paint)]) -> Paint {
         .unwrap_or(bands[bands.len() - 1].1)
 }
 
+/// How far down the thigh (from the hip joint, of the way to the knee)
+/// the shorts' stripes start.
+const STRIPE_FROM: f32 = 0.06;
+
 /// The shorts' paint at `p` on the thigh `side` (from the hip, `t` of the
 /// way to the knee): black, with a stripe in the kit's second colour and a
 /// light one beside it sweeping from the side of the hip round to the
@@ -923,7 +933,12 @@ fn shorts_paint(j: &Joints, side: usize, p: V3) -> Paint {
     let round = dot(r, fwd).atan2(dot(r, out));
     let mid = -0.25 + 1.1 * (t / 0.68).clamp(0.0, 1.0);
     let off = round - mid;
-    if off.abs() < 0.13 {
+    // The stripes start on the side of the hip, below the hip joint:
+    // above it, folded behind the bent hip, they would show as a stray
+    // scrap on the seat.
+    if t < STRIPE_FROM {
+        Paint::Shorts
+    } else if off.abs() < 0.13 {
         Paint::Panel
     } else if (0.13..0.22).contains(&off) {
         Paint::Accent
@@ -1342,12 +1357,21 @@ fn human_paint(j: &Joints, face: &Face, region: usize, p: V3) -> Paint {
     let q = sub(p, j.hips);
     let above_hem = q[1] >= HEM_Y + HEM_RISE * q[0];
     match region {
-        PELVIS | SPINE | CHEST | NECK => torso_paint_fn(j, p),
-        5 | 8 if above_hem => torso_paint_fn(j, p),
-        5 | 8 => match band(j.hip[side], j.knee[side], THIGH_BANDS) {
-            Paint::Shorts => shorts_paint(j, side, p),
-            paint => paint,
-        },
+        // Below the hem the shorts go on round the seat as down the thigh,
+        // whichever bone carries the place (the pelvis and a thigh carry
+        // the top of the leg by turns, and the stripes must not stop where
+        // one takes over).
+        PELVIS | SPINE | 5 | 8 if !above_hem => {
+            let side = match region {
+                5 | 8 => side,
+                _ => usize::from(p[2] < 0.0),
+            };
+            match band(j.hip[side], j.knee[side], THIGH_BANDS) {
+                Paint::Shorts => shorts_paint(j, side, p),
+                paint => paint,
+            }
+        }
+        PELVIS | SPINE | CHEST | NECK | 5 | 8 => torso_paint_fn(j, p),
         6 | 9 => band(j.knee[side], j.ankle[side], SHIN_BANDS),
         7 | 10 => Paint::Sock,
         11 | 14 => sleeve_paint(j, side, p),
