@@ -56,6 +56,10 @@ pub enum Paint {
     Vent,
     HelmetAccent,
     Lens,
+    Lips,
+    Flush,
+    Strap,
+    Buckle,
 }
 
 /// The kit's colours the rider chooses: jersey, helmet, gloves, socks and
@@ -118,6 +122,11 @@ impl Paint {
             // A darker shade of the helmet down its middle ridge.
             Paint::HelmetAccent => (kit(HELMET, 0.6), MAT_GLOSS),
             Paint::Lens => ([0.012, 0.014, 0.024], MAT_GLOSS),
+            Paint::Lips => ([0.52, 0.28, 0.21], MAT_SKIN),
+            // Where skin is thin and catches the sun: the nose and ears.
+            Paint::Flush => ([0.57, 0.325, 0.22], MAT_SKIN),
+            Paint::Strap => ([0.028, 0.028, 0.032], fabric),
+            Paint::Buckle => ([0.035, 0.035, 0.04], MAT_GLOSS),
         }
     }
 }
@@ -372,7 +381,11 @@ impl Sculpt {
         let mut w = 1.0;
         for i in 1..=4 {
             let h = 0.012 * i as f32;
-            occ += w * (h - self.dist(add(p, scale(n, h)))).max(0.0) / h;
+            // (From every group, whichever pass is being made: the chin
+            // shades the neck, the collar the chin.)
+            let q = add(p, scale(n, h));
+            let d = self.groups.iter().map(|g| g.dist(q).0).fold(FAR, f32::min);
+            occ += w * (h - d).max(0.0) / h;
             w *= 0.55;
         }
         (1.0 - 0.5 * occ).clamp(0.35, 1.0)
@@ -435,14 +448,14 @@ impl Sculpt {
 fn segments(j: &Joints) -> [(V3, V3, V3); BONES] {
     let side = j.body.right;
     let bike_side = j.bike.right;
-    let [hf, hu, _] = j.head_axes;
+    let [hf, hu, head_side] = j.head_axes;
     let toe = |k: usize| add(j.ball[k], scale(j.foot_fwd[k], 0.09));
     let mut s = [([0.0; 3], [0.0; 3], side); BONES];
     s[PELVIS] = (j.hips, j.spine(0.3), side);
     s[SPINE] = (j.spine(0.3), j.spine(0.62), side);
     s[CHEST] = (j.spine(0.62), j.shoulders, side);
     s[NECK] = (j.neck_base, sub(j.head, scale(hu, 0.05)), side);
-    s[HEAD] = (j.head, add(j.head, scale(hf, 0.1)), side);
+    s[HEAD] = (j.head, add(j.head, scale(hf, 0.1)), head_side);
     for k in 0..2 {
         s[THIGH[k]] = (j.hip[k], j.knee[k], side);
         s[SHIN[k]] = (j.knee[k], j.ankle[k], side);
@@ -705,6 +718,29 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         tp(),
         TORSO,
     ));
+    // The shoulder blades under the jersey, and what the rider carries in
+    // the back pockets: a rolled gilet in the middle, a phone and gels
+    // either side, each pushing the fabric out a little.
+    for s in [1.0f32, -1.0] {
+        add_part(part(
+            ell(at(0.8, 0.068, s * 0.072), torso_axes, [0.075, 0.026, 0.045]),
+            0.045,
+            tp(),
+            TORSO,
+        ));
+    }
+    for (side, r) in [
+        (0.0, [0.055, 0.03, 0.04]),
+        (0.1, [0.06, 0.022, 0.034]),
+        (-0.1, [0.045, 0.024, 0.032]),
+    ] {
+        add_part(part(
+            ell(at(0.245, 0.072, side), torso_axes, r),
+            0.03,
+            tp(),
+            TORSO,
+        ));
+    }
     // Glutes, in the shorts.
     for (k, s) in [1.0f32, -1.0].into_iter().enumerate() {
         add_part(part(
@@ -1138,65 +1174,96 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         parts: Vec::new(),
         cuts: Vec::new(),
         clips: Vec::new(),
-        fine: false,
+        fine: true,
     };
-    let hh = (h, hf, hu);
-    let skull_paint: Painter = Box::new(move |p| {
-        let (h, hf, hu) = hh;
+    // The face is painted from where a point lies on the head: lips,
+    // a flush of colour on the nose and ears, and short hair at
+    // the back below the helmet.
+    let hh = (h, hf, hu, z);
+    let face: std::sync::Arc<Painter> = std::sync::Arc::new(Box::new(move |p| {
+        let (h, hf, hu, z) = hh;
         let q = sub(p, h);
-        // Hair below the helmet at the back.
-        if dot(q, hf) < -0.045 && dot(q, hu) > -0.06 {
-            Paint::Hair
-        } else {
-            Paint::Skin
+        let (f, u, r) = (dot(q, hf), dot(q, hu), dot(q, z));
+        if f < -0.045 && u > -0.06 {
+            return Paint::Hair;
         }
-    });
-    head.parts.push(rigid(
-        ell(on(-0.01, 0.01, 0.0), hax, [0.098, 0.106, 0.077]),
-        0.03,
-        skull_paint,
-        HEAD,
-    ));
-    head.parts.push(rigid(
-        ell(on(0.036, -0.05, 0.0), hax, [0.07, 0.062, 0.062]),
-        0.035,
-        solid(Paint::Skin),
-        HEAD,
-    ));
-    head.parts.push(rigid(
-        ell(on(0.07, -0.088, 0.0), hax, [0.03, 0.028, 0.034]),
-        0.025,
-        solid(Paint::Skin),
-        HEAD,
-    ));
-    head.parts.push(rigid(
-        cone(
-            on(0.088, -0.004, 0.0),
-            on(0.101, -0.028, 0.0),
-            0.007,
-            0.0095,
-        ),
+        if f > 0.088 && (-0.067..-0.045).contains(&u) && r.abs() < 0.0165 - (u + 0.056).abs() * 0.35
+        {
+            return Paint::Lips;
+        }
+        let nose = len([f - 0.108, u + 0.03, r]);
+        let ear = r.abs() > 0.074 && (-0.04..0.025).contains(&f) && (-0.05..0.03).contains(&u);
+        if nose < 0.011 || ear {
+            return Paint::Flush;
+        }
+        Paint::Skin
+    }));
+    let skin = |fa: &std::sync::Arc<Painter>| -> Painter {
+        let fa = fa.clone();
+        Box::new(move |p| fa(p))
+    };
+    let mut ear_cuts = Vec::new();
+    let mut face_part = |shape: Shape, k: f32| head.parts.push(rigid(shape, k, skin(&face), HEAD));
+    // Skull, jaw and chin.
+    face_part(ell(on(-0.01, 0.01, 0.0), hax, [0.098, 0.106, 0.077]), 0.03);
+    face_part(ell(on(0.034, -0.05, 0.0), hax, [0.07, 0.062, 0.055]), 0.035);
+    face_part(
+        ell(on(0.07, -0.088, 0.0), hax, [0.028, 0.026, 0.031]),
+        0.022,
+    );
+    // The brow over the glasses.
+    face_part(ell(on(0.08, 0.03, 0.0), hax, [0.017, 0.013, 0.05]), 0.018);
+    // The nose: its bridge under the glasses, the tip, and the wings
+    // round the nostrils.
+    face_part(
+        cone(on(0.09, 0.012, 0.0), on(0.102, -0.022, 0.0), 0.0055, 0.0075),
         0.01,
-        solid(Paint::Skin),
-        HEAD,
-    ));
+    );
+    face_part(
+        ell(on(0.103, -0.028, 0.0), hax, [0.0105, 0.0095, 0.0105]),
+        0.008,
+    );
     for s in [1.0f32, -1.0] {
-        // Cheekbones.
-        head.parts.push(rigid(
+        face_part(
+            ell(on(0.094, -0.031, s * 0.0115), hax, [0.009, 0.0075, 0.0075]),
+            0.008,
+        );
+        // Cheekbones, and the angle of the jaw under each ear.
+        face_part(
             ell(on(0.062, -0.022, s * 0.042), hax, [0.03, 0.022, 0.026]),
             0.02,
-            solid(Paint::Skin),
-            HEAD,
-        ));
+        );
+        face_part(
+            ell(on(-0.012, -0.072, s * 0.046), hax, [0.03, 0.022, 0.018]),
+            0.025,
+        );
     }
+    // Lips.
+    face_part(
+        ell(on(0.098, -0.05, 0.0), hax, [0.009, 0.0065, 0.0165]),
+        0.008,
+    );
+    face_part(
+        ell(on(0.095, -0.061, 0.0), hax, [0.0085, 0.006, 0.0145]),
+        0.008,
+    );
     for s in [1.0f32, -1.0] {
-        head.parts.push(rigid(
+        // Ears, with a lobe, hollowed inside the rim.
+        face_part(
             ell(on(-0.008, -0.01, s * 0.078), hax, [0.026, 0.034, 0.012]),
             0.01,
-            solid(Paint::Skin),
-            HEAD,
+        );
+        face_part(
+            ell(on(-0.005, -0.038, s * 0.079), hax, [0.012, 0.011, 0.008]),
+            0.008,
+        );
+        ear_cuts.push(ell(
+            on(-0.002, -0.01, s * 0.094),
+            hax,
+            [0.014, 0.019, 0.009],
         ));
     }
+    head.cuts = ear_cuts;
     groups.push(head);
 
     // --- helmet: a shell with vents, the rim sloping down at the back ---
@@ -1204,13 +1271,13 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         parts: Vec::new(),
         cuts: Vec::new(),
         clips: Vec::new(),
-        fine: false,
+        fine: true,
     };
     // Long vents following the shell's curve from the brow to the back,
     // shorter towards the sides.
     let shell_c = on(-0.012, 0.036, 0.0);
     let shell_r = [0.143f32, 0.092, 0.104];
-    let vents: Vec<Shape> = [-0.066f32, -0.034, 0.0, 0.034, 0.066]
+    let vents: Vec<Shape> = [-0.084f32, -0.056, -0.028, 0.0, 0.028, 0.056, 0.084]
         .iter()
         .map(|&r| {
             let short = r.abs() * 0.9;
@@ -1220,7 +1287,7 @@ pub fn sculpt(j: &Joints) -> Sculpt {
                 outer: [shell_r[0] + 0.02, shell_r[1] + 0.02, shell_r[2] + 0.02],
                 inner: [shell_r[0] - 0.006, shell_r[1] - 0.006, shell_r[2] - 0.006],
                 side: r,
-                w: 0.0068 - r.abs() * 0.02,
+                w: 0.0062 - r.abs() * 0.018,
                 from: -0.075 + short,
                 to: 0.11 - short,
             }
@@ -1267,12 +1334,66 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     helmet.clips.push((on(0.0, -0.006, 0.0), rim_normal));
     groups.push(helmet);
 
+    // --- the helmet's straps and cradle --------------------------------
+    // Each side, a strap from the shell in front of the ear and one from
+    // behind it meet below the ear, then run under the jaw to the buckle
+    // beneath the chin; round the back of the head, the cradle and its
+    // dial. (Their own group: the shell's rim clip would cut them away.)
+    let mut straps = Group {
+        parts: Vec::new(),
+        cuts: Vec::new(),
+        clips: Vec::new(),
+        fine: true,
+    };
+    let strap = |a: V3, b: V3| rigid(cone(a, b, 0.0034, 0.0034), 0.004, solid(Paint::Strap), HEAD);
+    for s in [1.0f32, -1.0] {
+        let meet = on(0.0, -0.066, s * 0.068);
+        let under = on(0.03, -0.1, s * 0.046);
+        straps.parts.push(strap(on(0.04, 0.004, s * 0.085), meet));
+        straps.parts.push(strap(on(-0.075, -0.01, s * 0.075), meet));
+        straps.parts.push(strap(meet, under));
+        straps
+            .parts
+            .push(strap(under, on(0.052, -0.119, s * 0.012)));
+        // The cradle round the back of the head, below the hair line.
+        let low = on(-0.095, -0.042, s * 0.03);
+        straps.parts.push(rigid(
+            cone(on(-0.068, -0.024, s * 0.06), low, 0.0045, 0.005),
+            0.006,
+            solid(Paint::Strap),
+            HEAD,
+        ));
+        straps.parts.push(rigid(
+            cone(low, on(-0.103, -0.045, 0.0), 0.005, 0.005),
+            0.006,
+            solid(Paint::Strap),
+            HEAD,
+        ));
+    }
+    straps
+        .parts
+        .push(strap(on(0.052, -0.119, 0.012), on(0.052, -0.119, -0.012)));
+    // The buckle, and the cradle's dial.
+    straps.parts.push(rigid(
+        ell(on(0.054, -0.12, 0.008), hax, [0.009, 0.0055, 0.012]),
+        0.003,
+        solid(Paint::Buckle),
+        HEAD,
+    ));
+    straps.parts.push(rigid(
+        ell(on(-0.106, -0.044, 0.0), hax, [0.0065, 0.012, 0.016]),
+        0.004,
+        solid(Paint::Buckle),
+        HEAD,
+    ));
+    groups.push(straps);
+
     // --- sunglasses: a thin wraparound lens and arms to the ears --------
     let mut glasses = Group {
         parts: Vec::new(),
         cuts: Vec::new(),
         clips: Vec::new(),
-        fine: false,
+        fine: true,
     };
     let lens_c = on(-0.004, 0.006, 0.0);
     glasses.parts.push(rigid(
@@ -1380,6 +1501,15 @@ pub fn build(cell: f32) -> Skin {
         verts.extend(v);
         indices.extend(i.iter().map(|x| x + base));
     }
+    // ...and the head, helmet and glasses on one twice as fine, so the
+    // face, the vents and the straps keep their shape.
+    let h = rest.head;
+    let lo = [0, 1, 2].map(|a| h[a] - 0.2);
+    let hi = [0, 1, 2].map(|a| h[a] + 0.2);
+    let (v, i) = net(&sculpt, lo, hi, cell * 0.5);
+    let base = verts.len() as u32;
+    verts.extend(v);
+    indices.extend(i.iter().map(|x| x + base));
     sculpt.pass.set(None);
 
     let mut vertices = Vec::with_capacity(verts.len() * STRIDE);

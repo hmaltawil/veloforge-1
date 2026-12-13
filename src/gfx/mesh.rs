@@ -1508,6 +1508,29 @@ const SHOULDERS_ROCK: f32 = 0.12;
 /// as in any firm grip.
 pub const GRIP_SLANT: f32 = 0.35;
 
+/// Where the rider is looking at `time` seconds: how far the head tips
+/// down and turns right (radians). Every 9 to 23 seconds a glance: down
+/// at the computer, or over a shoulder, held a second or so; in between,
+/// eyes on the road.
+pub fn glance(time: f32) -> (f32, f32) {
+    // Glances come in a slot of 16 s each, at a time and of a kind each
+    // slot's own.
+    let slot = (time / 16.0).floor();
+    let hash = |k: f32| {
+        ((slot * 12.9898 + k * 78.233).sin() * 43758.547)
+            .fract()
+            .abs()
+    };
+    let at = time - slot * 16.0 - 2.0 - 7.0 * hash(1.0);
+    let hold = 0.9 + 0.8 * hash(2.0);
+    let on = smoothstep(0.0, 0.35, at) * (1.0 - smoothstep(hold, hold + 0.45, at));
+    match (hash(3.0) * 4.0) as u32 {
+        0 | 1 => (0.38 * on, 0.0),
+        2 => (0.05 * on, 0.5 * on),
+        _ => (0.05 * on, -0.5 * on),
+    }
+}
+
 /// The rider's pose for `p`.
 pub fn joints(p: &RiderPose) -> Joints {
     use std::f32::consts::{PI, TAU};
@@ -1672,11 +1695,22 @@ pub fn joints(p: &RiderPose) -> Joints {
         }
     }
 
-    // The head, held level to look up the road.
+    // The head, held level to look up the road; now and then the rider
+    // glances down at the computer or over a shoulder (not sprinting or
+    // tucked low, when the eyes stay on the road).
     let hd = pose3([0.13, 0.15], [0.13, 0.14], [0.16, 0.12], stand, tuck);
     let head = add(body.at(sc[0] + hd[0], sc[1] + hd[1], 0.0), lean);
-    let hf = norm(body.dir(1.0, 0.12, 0.0));
-    let hu = cross(body.right, hf);
+    let (down, turn) = glance(p.time);
+    let free = (1.0 - sprint) * (1.0 - tuck);
+    let pitch = 0.12f32.atan() - down * free;
+    let yaw = turn * free;
+    let hf = body.dir(
+        pitch.cos() * yaw.cos(),
+        pitch.sin(),
+        pitch.cos() * yaw.sin(),
+    );
+    let hr = body.dir(-yaw.sin(), 0.0, yaw.cos());
+    let hu = cross(hr, hf);
     Joints {
         body,
         bike,
@@ -1699,7 +1733,7 @@ pub fn joints(p: &RiderPose) -> Joints {
         hand_side,
         neck_base: add(shoulders, scale(back_dir, 0.02)),
         head,
-        head_axes: [hf, hu, body.right],
+        head_axes: [hf, hu, hr],
         chest,
     }
 }
@@ -1958,6 +1992,30 @@ impl Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn riders_glance_about_now_and_then() {
+        // Sampled over ten minutes: eyes on the road most of the time,
+        // glances down and to both sides, never further than the neck
+        // turns, and no jumps.
+        let (mut road, mut down, mut left, mut right) = (0, 0, 0, 0);
+        let mut last = glance(0.0);
+        for i in 1..60_000 {
+            let g = glance(i as f32 * 0.01);
+            assert!(g.0.abs() <= 0.4 && g.1.abs() <= 0.5, "{g:?}");
+            assert!((g.0 - last.0).abs() < 0.05 && (g.1 - last.1).abs() < 0.05);
+            last = g;
+            match g {
+                (d, t) if d < 0.01 && t.abs() < 0.01 => road += 1,
+                (d, _) if d > 0.3 => down += 1,
+                (_, t) if t > 0.4 => right += 1,
+                (_, t) if t < -0.4 => left += 1,
+                _ => {}
+            }
+        }
+        assert!(road > 50_000, "{road}");
+        assert!(down > 0 && left > 0 && right > 0, "{down} {left} {right}");
+    }
 
     /// The grass tuft pass (`GRASS_TUFT_VS`) leaves out tufts whose bounds
     /// are out of view: every tuft the renderer uses (and many more) must

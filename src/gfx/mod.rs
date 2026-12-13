@@ -1259,7 +1259,8 @@ impl GpuWorld {
                 stand: stance.stand,
                 tuck: stance.tuck,
                 effort: stance.effort,
-                time: (self.time % 3600.0) as f32,
+                // (Each rider breathes and looks about in their own time.)
+                time: ((self.time + i as f64 * 37.7) % 3600.0) as f32,
             };
             let joints = mesh::joints(&pose);
             match scene.bike {
