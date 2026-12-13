@@ -727,7 +727,7 @@ pub fn sculpt(j: &Joints) -> Sculpt {
                 let (x, y) = (dot(q, f), dot(q, n));
                 // The rim of the ankle opening, and a strap across the
                 // forefoot.
-                if (x < -0.1 && y > 0.072 + (x + 0.1) * -0.25)
+                if (x < -0.1 && y > 0.076)
                     || ((-0.012..0.006).contains(&(x + 0.02 * y)) && y > 0.03)
                 {
                     Paint::Dial
@@ -763,6 +763,12 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         shoes.parts.push(upper(
             ell(on(-0.135, 0.043, 0.0), ax, [0.037, 0.04, 0.032]),
             0.02,
+        ));
+        // The padded collar round the ankle, over where the sock is cut
+        // off (the sock goes on into the shoe; the foot is left out).
+        shoes.parts.push(upper(
+            ell(on(-0.136, 0.07, 0.0), ax, [0.088, 0.034, 0.046]),
+            0.012,
         ));
         shoes.parts.push(shoe(
             Shape::Box {
@@ -1489,7 +1495,10 @@ fn human_mesh(rest: &Joints, sculpt: &Sculpt) -> (Vec<Vert>, Vec<u32>) {
                 .map(|x| x.1)
                 .sum::<f32>()
         };
-        if h.part[i] == PART_BODY && (weight_of(FOOT, &bw) > 0.45 || weight_of(HAND, &bw) > 0.45) {
+        // The foot and hand are left out, in the shoe and the glove: the
+        // foot from low down the ankle, so the sock goes on into the
+        // shoe's collar and its cut edge stays hidden as the ankle bends.
+        if h.part[i] == PART_BODY && (weight_of(FOOT, &bw) > 0.75 || weight_of(HAND, &bw) > 0.45) {
             continue;
         }
         // What is left of a hand's weight goes to its forearm.
@@ -2537,6 +2546,64 @@ mod tests {
         let moved = transform(&m[f], [rest_toe[0], rest_toe[1], rest_toe[2], 1.0]);
         let want = segments(&posed)[f].1;
         assert!(len(sub([moved[0], moved[1], moved[2]], want)) < 1e-4);
+    }
+
+    #[test]
+    fn the_socks_end_inside_the_shoes() {
+        // Where the foot is left out, the sock's cut edge (the mesh's open
+        // edges round each ankle) must stay in the shoe, seated, standing
+        // and sprinting, all the way round the pedal stroke, or the inside
+        // of the sock shows above the heel.
+        let rest = joints(&rest_pose());
+        let sculpt = sculpt(&rest);
+        let (body, tris) = human_mesh(&rest, &sculpt);
+        let mut uses = std::collections::HashMap::new();
+        for t in tris.chunks(3) {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                *uses.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+        }
+        let mut edge: Vec<(usize, &Vert)> = Vec::new();
+        for ((a, b), n) in uses {
+            for i in [a, b] {
+                let v = &body[i as usize];
+                let foot = (0..2).find(|&k| {
+                    let q = sub(v.p, rest.ball[k]);
+                    len(q) < 0.25 && dot(q, rest.foot_up[k]) < 0.15
+                });
+                if let (1, Some(k)) = (n, foot) {
+                    edge.push((k, v));
+                }
+            }
+        }
+        assert!(edge.len() > 20, "{} edge vertices", edge.len());
+        let inverse = rest_inverse();
+        let mut worst = (f32::MIN, String::new());
+        for (stand, effort) in [(0.0f32, 1.0f32), (1.0, 1.0), (1.0, 1.8)] {
+            for step in 0..24 {
+                let mut p = rest_pose();
+                p.crank = step as f32 * std::f32::consts::TAU / 24.0;
+                p.stand = stand;
+                p.effort = effort;
+                let m = skinning(&inverse, &joints(&p));
+                for &(k, v) in &edge {
+                    let (q, _) = bent(&m, v.p, v.n, &v.bones, &v.weights);
+                    // Back into the shoe's own place at rest.
+                    let back = transform(&rigid_inverse(&m[FOOT[k]]), [q[0], q[1], q[2], 1.0]);
+                    let d = sculpt.dist([back[0], back[1], back[2]]);
+                    if d > worst.0 {
+                        worst = (d, format!("stand {stand} effort {effort} step {step}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            worst.0 < -0.002,
+            "the sock's edge is {:.4} m out of the shoe ({})",
+            worst.0,
+            worst.1
+        );
     }
 
     #[test]
