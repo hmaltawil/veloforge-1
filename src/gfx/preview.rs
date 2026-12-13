@@ -326,15 +326,7 @@ impl GlState {
             }
             if !self.programs.contains_key("preview_obj") {
                 let attribs = ["a_pos", "a_nrm", "a_col", "a_mat"];
-                let skinned = [
-                    "a_pos",
-                    "a_nrm",
-                    "a_col",
-                    "a_mat",
-                    "a_bones",
-                    "a_weights",
-                    "a_fold",
-                ];
+                let skinned = ["a_pos", "a_nrm", "a_col", "a_mat", "a_bones", "a_weights"];
                 if let Err(e) = self
                     .compile(
                         gl,

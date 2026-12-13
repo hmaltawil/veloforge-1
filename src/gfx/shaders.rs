@@ -1003,8 +1003,8 @@ void main() {
 /// tree's progress). `LOD_FADE` turns it on in the object shaders (only
 /// trees in the middle of a change need it: it costs the early depth test).
 pub const LOD_FADE: &str = "#define LOD_FADE\n";
-/// `OBJECT_FS` for the rider's body: creases in the kit, Lycra's sheen,
-/// skin's tone and sweat.
+/// `OBJECT_FS` for the rider's body: the shorts' sheen, skin's tone and
+/// sweat.
 pub const RIDER: &str = "#define RIDER\n";
 /// The terrain shader for the distant land (`FAR_LAND`).
 pub const FAR_LAND: &str = "#define FAR_LAND\n";
@@ -1265,7 +1265,6 @@ out vec4 frag;
 // The rider's body (`SKINNED_VS`): detail worked out from where a point
 // lies on the body at rest, so it moves with the body.
 in vec3 v_rest;
-in vec4 v_fold;
 float hash13(vec3 p) {
     p = fract(p * 0.1031);
     p += dot(p, p.zyx + 31.32);
@@ -1280,31 +1279,6 @@ float vnoise3(vec3 p) {
                mix(mix(hash13(i + vec3(0.0, 0.0, 1.0)), hash13(i + vec3(1.0, 0.0, 1.0)), u.x),
                    mix(hash13(i + vec3(0.0, 1.0, 1.0)), hash13(i + vec3(1.0, 1.0, 1.0)), u.x), u.y), u.z);
 }
-// Creases in the kit, as a height in metres: soft ridges running across
-// `v_fold`'s direction (round a limb, across the body), wandering and
-// coming and going, as deep as `v_fold.w` lets them; and the faint lumps
-// of fabric stretched over the body.
-float crease(vec3 r) {
-    float along = dot(r, v_fold.xyz);
-    float wander = vnoise3(r * 15.0) * 3.0 + vnoise3(r * 5.0) * 2.0;
-    float ridge = 1.0 - abs(sin(along * 80.0 + wander));
-    // Each crease runs a few centimetres and fades out.
-    float patchy = smoothstep(0.45, 0.8, vnoise3(r * 14.0 + 3.1));
-    return v_fold.w * ridge * ridge * patchy * 0.002
-        + vnoise3(r * 30.0) * 0.00025;
-}
-// The normal `n` bent to follow the height `h` over the surface (from how
-// both change across the pixel), by `amount`.
-vec3 bump(vec3 n, float h, float amount) {
-    vec3 dpx = dFdx(v_pos);
-    vec3 dpy = dFdy(v_pos);
-    vec3 r1 = cross(dpy, n);
-    vec3 r2 = cross(n, dpx);
-    float det = dot(dpx, r1);
-    vec3 g = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
-    vec3 b = abs(det) * n - g;
-    return dot(b, b) > 0.0 ? normalize(mix(n, normalize(b), amount)) : n;
-}
 #endif
 void main() {
 #ifdef LOD_FADE
@@ -1314,12 +1288,7 @@ void main() {
     vec3 view = normalize(u_cam - v_pos);
     vec3 col = v_col;
 #ifdef RIDER
-    // Creases in the kit, close enough to see (further off they would
-    // only shimmer); skin a little uneven in tone.
-    bool fabric = v_mat > 6.5 && v_mat < 7.5;
-    float near = 1.0 - smoothstep(5.0, 14.0, distance(u_cam, v_pos));
-    float creased = crease(v_rest);
-    n = bump(n, creased, fabric ? near : 0.0);
+    // Skin a little uneven in tone.
     if (v_mat > 5.5 && v_mat < 6.5) {
         col *= 0.92 + 0.16 * vnoise3(v_rest * 26.0);
     }
@@ -1355,15 +1324,15 @@ void main() {
         float rim = pow(1.0 - max(dot(view, n), 0.0), 2.5);
         lit += (u_sun_col * vis * max(dot(n, u_sun), 0.0) * 0.5 + ambient(n)) * rim * (0.08 + col * 0.5);
 #ifdef RIDER
-        // Lycra: a broad satin sheen where it catches the sun, with a
-        // sharper glint on top, plainest on dark shorts; and the sky
-        // along its edges.
-        vec3 hv = normalize(view + u_sun);
-        float ndh = max(dot(n, hv), 0.0);
-        float dark = 1.0 - smoothstep(0.05, 0.5, dot(col, vec3(0.333)));
-        lit += u_sun_col * vis * (0.03 + 0.15 * dark) * (pow(ndh, 14.0) + dark * 2.0 * pow(ndh, 80.0));
-        float fs = pow(1.0 - max(dot(view, n), 0.0), 4.0);
-        lit += sky_color(reflect(-view, n)) * fs * (0.04 + 0.08 * dark);
+        if (v_mat > 7.1) {
+            // The shorts' Lycra: a broad satin sheen where it catches the
+            // sun, a sharper glint on top, and the sky along its edges.
+            vec3 hv = normalize(view + u_sun);
+            float ndh = max(dot(n, hv), 0.0);
+            lit += u_sun_col * vis * 0.16 * (pow(ndh, 14.0) + 2.0 * pow(ndh, 80.0));
+            float fs = pow(1.0 - max(dot(view, n), 0.0), 4.0);
+            lit += sky_color(reflect(-view, n)) * fs * 0.1;
+        }
 #endif
     } else if (v_mat > 4.5) {
         // Leaves (see `FOLIAGE`).
@@ -1423,12 +1392,10 @@ in vec3 a_col;
 in float a_mat;
 in vec4 a_bones;
 in vec4 a_weights;
-in vec4 a_fold;
 uniform mat4 u_vp;
 uniform mat4 u_bones[17];
 uniform vec3 u_kit[5];
 out vec3 v_rest;
-out vec4 v_fold;
 out vec3 v_pos;
 out vec3 v_nrm;
 out vec3 v_col;
@@ -1448,7 +1415,6 @@ void main() {
     // Where the point is on the body at rest, so the detail drawn on it
     // stays put as the body moves.
     v_rest = a_pos;
-    v_fold = a_fold;
 #ifdef HAZE_OUT
     haze_out(v_pos);
 #endif

@@ -31,10 +31,12 @@ pub const HAND: [usize; 2] = [13, 16];
 /// Skin and fabric get their own shading in `OBJECT_FS`.
 pub const MAT_SKIN: f32 = 6.0;
 pub const MAT_FABRIC: f32 = 7.0;
+/// The shorts' Lycra: fabric with a satin sheen.
+pub const MAT_LYCRA: f32 = 7.25;
 
 /// Floats per vertex: position, normal, colour, material, four bone
-/// indices and four weights, and how the kit creases there (`folds`).
-pub const STRIDE: usize = 22;
+/// indices and four weights.
+pub const STRIDE: usize = 18;
 
 /// What a part of the body is covered in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,8 +112,8 @@ impl Paint {
             Paint::JerseyDark => (kit(JERSEY, 0.42), fabric),
             Paint::Accent => ([0.82, 0.82, 0.82], fabric),
             Paint::Zip => ([0.03, 0.03, 0.035], MAT_GLOSS),
-            Paint::Shorts => ([0.014, 0.014, 0.018], fabric),
-            Paint::Gripper => ([0.06, 0.06, 0.066], fabric),
+            Paint::Shorts => ([0.014, 0.014, 0.018], MAT_LYCRA),
+            Paint::Gripper => ([0.06, 0.06, 0.066], MAT_LYCRA),
             Paint::Sock => (kit(SOCKS, 1.0), fabric),
             Paint::Shoe => (kit(SHOES, 1.0), MAT_GLOSS),
             Paint::Sole => ([0.02, 0.02, 0.022], 0.0),
@@ -718,9 +720,8 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         tp(),
         TORSO,
     ));
-    // The shoulder blades under the jersey, and what the rider carries in
-    // the back pockets: a rolled gilet in the middle, a phone and gels
-    // either side, each pushing the fabric out a little.
+    // The shoulder blades under the jersey, and a rolled gilet in the
+    // middle back pocket pushing the fabric out a little.
     for s in [1.0f32, -1.0] {
         add_part(part(
             ell(at(0.8, 0.068, s * 0.072), torso_axes, [0.075, 0.026, 0.045]),
@@ -729,18 +730,12 @@ pub fn sculpt(j: &Joints) -> Sculpt {
             TORSO,
         ));
     }
-    for (side, r) in [
-        (0.0, [0.055, 0.03, 0.04]),
-        (0.1, [0.06, 0.022, 0.034]),
-        (-0.1, [0.045, 0.024, 0.032]),
-    ] {
-        add_part(part(
-            ell(at(0.245, 0.072, side), torso_axes, r),
-            0.03,
-            tp(),
-            TORSO,
-        ));
-    }
+    add_part(part(
+        ell(at(0.245, 0.068, 0.0), torso_axes, [0.05, 0.024, 0.036]),
+        0.03,
+        tp(),
+        TORSO,
+    ));
     // Glutes, in the shorts.
     for (k, s) in [1.0f32, -1.0].into_iter().enumerate() {
         add_part(part(
@@ -1512,7 +1507,6 @@ pub fn build(cell: f32) -> Skin {
     indices.extend(i.iter().map(|x| x + base));
     sculpt.pass.set(None);
 
-    let segs = segments(&rest);
     let mut vertices = Vec::with_capacity(verts.len() * STRIDE);
     for v in &verts {
         let (col, mat) = v.paint.look();
@@ -1527,43 +1521,8 @@ pub fn build(cell: f32) -> Skin {
         ]);
         vertices.extend_from_slice(&v.bones);
         vertices.extend_from_slice(&v.weights);
-        let (dir, amount) = folds(&rest, &segs, v);
-        vertices.extend_from_slice(&[dir[0], dir[1], dir[2], amount]);
     }
     Skin { vertices, indices }
-}
-
-/// How the kit creases at a vertex `v` of the body at rest: the way the
-/// creases run across (along the bone it follows, so they ring a limb and
-/// cross the body), and how deep, 0 (smooth, or not fabric) to 1. Fabric
-/// gathers where the body bends: round the joints, where a vertex follows
-/// two bones, and across the belly as the rider leans over the bar.
-fn folds(rest: &Joints, segs: &[(V3, V3, V3); BONES], v: &Vert) -> (V3, f32) {
-    let fabric = matches!(
-        v.paint,
-        Paint::Jersey | Paint::JerseyDark | Paint::Accent | Paint::Shorts
-    );
-    let (mut main, mut most) = (0, 0.0);
-    for (b, w) in v.bones.iter().zip(v.weights) {
-        if w > most {
-            (main, most) = (*b as usize, w);
-        }
-    }
-    let (a, c, _) = segs[main];
-    let dir = norm(sub(c, a));
-    if !fabric {
-        return (dir, 0.0);
-    }
-    let joint = smoothstep(0.97, 0.6, most);
-    let chord = sub(rest.shoulders, rest.pelvis);
-    let t = dot(sub(v.p, rest.pelvis), chord) / dot(chord, chord);
-    let front = -dot(sub(v.p, rest.spine(t.clamp(0.0, 1.0))), rest.arch);
-    let belly = if [PELVIS, SPINE].contains(&main) && front > 0.0 {
-        smoothstep(0.65, 0.2, t) * smoothstep(0.0, 0.04, front)
-    } else {
-        0.0
-    };
-    (dir, (joint + 0.8 * belly).min(1.0))
 }
 
 /// The surface of `sculpt` (its groups in the pass being made) inside the

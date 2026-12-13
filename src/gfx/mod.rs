@@ -2990,15 +2990,7 @@ impl GlState {
                 &[DEPTH_FS],
                 &object_attribs,
             )?;
-            let skinned_attribs = [
-                "a_pos",
-                "a_nrm",
-                "a_col",
-                "a_mat",
-                "a_bones",
-                "a_weights",
-                "a_fold",
-            ];
+            let skinned_attribs = ["a_pos", "a_nrm", "a_col", "a_mat", "a_bones", "a_weights"];
             self.compile(
                 gl,
                 "skinned",
@@ -4625,7 +4617,7 @@ impl GlState {
         unsafe {
             let mut b = Self::buffers(
                 gl,
-                &[(3, 0), (3, 3), (3, 6), (1, 9), (4, 10), (4, 14), (4, 18)],
+                &[(3, 0), (3, 3), (3, 6), (1, 9), (4, 10), (4, 14)],
                 body::STRIDE as i32,
                 &skin.vertices,
                 None,
