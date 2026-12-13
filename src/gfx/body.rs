@@ -5,9 +5,9 @@
 //! from standing into the riding pose with its own skin weights gathered
 //! onto our 17 bones, and the kit is painted on as it stands (sleeve hems,
 //! collar, zip, pockets, side panels, bib shorts and grippers, socks).
-//! The shoes, gloved hands, helmet and its straps are sculpted as signed
-//! distance fields and meshed with a surface net; the sunglasses are made
-//! directly. Each frame only the 17 bones move, following the pose in
+//! The shoes and gloved hands are sculpted as signed distance fields and
+//! meshed with a surface net; the helmet (fitted to the skull), its straps
+//! and the sunglasses are made directly. Each frame only the 17 bones move, following the pose in
 //! `mesh::joints`.
 
 use super::math::*;
@@ -58,7 +58,8 @@ pub enum Paint {
     Glove,
     Helmet,
     Vent,
-    HelmetAccent,
+    /// The helmet's foam, seen in its vents.
+    Liner,
     Lens,
     Lips,
     Strap,
@@ -126,8 +127,7 @@ impl Paint {
             Paint::Glove => (kit(GLOVES, 1.0), fabric),
             Paint::Helmet => (kit(HELMET, 1.0), MAT_GLOSS),
             Paint::Vent => ([0.02, 0.02, 0.024], 0.0),
-            // A darker shade of the helmet down its middle ridge.
-            Paint::HelmetAccent => (kit(HELMET, 0.6), MAT_GLOSS),
+            Paint::Liner => ([0.06, 0.06, 0.065], fabric),
             // Mirrored lenses with a cool blue tint, in a black frame.
             Paint::Lens => ([0.05, 0.08, 0.15], MAT_GLOSS),
             Paint::Frame => ([0.012, 0.012, 0.014], MAT_GLOSS),
@@ -165,20 +165,6 @@ enum Shape {
         half: V3,
         round: f32,
     },
-    /// A slot cut a few millimetres into an ellipsoidal shell: between the
-    /// ellipsoids `outer` and `inner` (same centre and axes), within `w`
-    /// of the plane `side` across, and from `from` to `to` along the first
-    /// axis.
-    Slot {
-        c: V3,
-        axes: [V3; 3],
-        outer: V3,
-        inner: V3,
-        side: f32,
-        w: f32,
-        from: f32,
-        to: f32,
-    },
 }
 
 /// The approximate distance to an ellipsoid with radii `r`, from `q` in
@@ -205,22 +191,6 @@ impl Shape {
                 len(sub(p, add(a, scale(ba, t)))) - (ra + (rb - ra) * t)
             }
             Shape::Ellipsoid { c, axes, r } => ellipsoid_dist(local(p, c, &axes), r),
-            Shape::Slot {
-                c,
-                axes,
-                outer,
-                inner,
-                side,
-                w,
-                from,
-                to,
-            } => {
-                let q = local(p, c, &axes);
-                let band = ellipsoid_dist(q, outer).max(-ellipsoid_dist(q, inner));
-                band.max((q[2] - side).abs() - w)
-                    .max(from - q[0])
-                    .max(q[0] - to)
-            }
             Shape::Box {
                 c,
                 axes,
@@ -253,7 +223,6 @@ impl Shape {
             }
             Shape::Ellipsoid { c, r, .. } => (c, r[0].max(r[1]).max(r[2])),
             Shape::Box { c, half, round, .. } => (c, len(half) + round),
-            Shape::Slot { c, outer, .. } => (c, outer[0].max(outer[1]).max(outer[2])),
         };
         let r = r + m;
         (
@@ -295,8 +264,6 @@ struct Part {
 /// helmet sits on the head, it does not melt into it).
 struct Group {
     parts: Vec<Part>,
-    /// Grooves cut into the group (helmet vents).
-    cuts: Vec<Shape>,
     /// Half-spaces the group is clipped to: keep where `dot(p - o, n) < 0`.
     clips: Vec<(V3, V3)>,
     /// Too finely shaped for the body's grid (the hands' fingers): made
@@ -326,9 +293,6 @@ impl Group {
                 nearest = (i, di.abs());
             }
         }
-        for c in &self.cuts {
-            d = d.max(-c.dist(p));
-        }
         for (o, n) in &self.clips {
             d = d.max(dot(sub(p, *o), *n));
         }
@@ -339,6 +303,8 @@ impl Group {
 /// The sculpture: its groups, and each bone's segment for weighting.
 pub struct Sculpt {
     groups: Vec<Group>,
+    /// Shapes made elsewhere that shade the body here (the helmet).
+    shade: Vec<Group>,
     bones: [(V3, V3); BONES],
     /// While the surface is made: only the fine groups (`Some(true)`), only
     /// the others (`Some(false)`), or all of them.
@@ -394,7 +360,9 @@ impl Sculpt {
             // (From every group, whichever pass is being made: the chin
             // shades the neck, the collar the chin.)
             let q = add(p, scale(n, h));
-            let d = self.groups.iter().map(|g| g.dist(q).0).fold(FAR, f32::min);
+            let d = (self.groups.iter().chain(&self.shade))
+                .map(|g| g.dist(q).0)
+                .fold(FAR, f32::min);
             occ += w * (h - d).max(0.0) / h;
             w *= 0.55;
         }
@@ -624,7 +592,6 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     let bike = j.bike;
     let mut hands = Group {
         parts: Vec::new(),
-        cuts: Vec::new(),
         clips: Vec::new(),
         fine: true,
     };
@@ -742,7 +709,6 @@ pub fn sculpt(j: &Joints) -> Sculpt {
     // --- shoes ---------------------------------------------------------
     let mut shoes = Group {
         parts: Vec::new(),
-        cuts: Vec::new(),
         clips: Vec::new(),
         fine: false,
     };
@@ -837,165 +803,34 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         add(h, add(scale(hf, f), add(scale(hu, u), scale(hr, r))))
     };
 
-    // --- helmet: a shell with vents, the rim sloping down at the back ---
+    // --- helmet ---------------------------------------------------------
+    // Made as a mesh of its own (see `helmet`); here only roughly, as it
+    // shades the head under it.
     let mut helmet = Group {
         parts: Vec::new(),
-        cuts: Vec::new(),
         clips: Vec::new(),
         fine: true,
     };
-    // A road helmet: longer than it is wide, coming low over the brow and
-    // the back of the skull, with a short tail. Vents in three rows each
-    // side of a solid middle ridge, following the shell's curve from the
-    // brow to the back; each row in three, as a road helmet's are: ports
-    // opening through the front edge, wide vents over the crown, exhausts
-    // at the back.
-    let shell_c = on(0.004, 0.022, 0.0);
-    let shell_r = [0.124f32, 0.102, 0.1].map(|x| x * HEAD_SCALE);
-    let vents: Vec<Shape> = [
-        (
-            0.022f32,
-            0.0062,
-            [(0.078f32, 0.135f32), (-0.025, 0.045), (-0.15, -0.075)],
-        ),
-        (
-            0.047,
-            0.0056,
-            [(0.072, 0.125), (-0.02, 0.04), (-0.135, -0.068)],
-        ),
-        (
-            0.07,
-            0.0044,
-            [(0.062, 0.105), (-0.012, 0.03), (-0.105, -0.058)],
-        ),
-    ]
-    .iter()
-    .flat_map(|&(r, w, spans)| {
-        [r, -r].into_iter().flat_map(move |r| {
-            spans.map(|(from, to)| Shape::Slot {
-                c: shell_c,
-                axes: hax,
-                outer: [shell_r[0] + 0.02, shell_r[1] + 0.02, shell_r[2] + 0.02],
-                inner: [shell_r[0] - 0.008, shell_r[1] - 0.008, shell_r[2] - 0.008],
-                side: r * HEAD_SCALE,
-                w: w * HEAD_SCALE,
-                from: from * HEAD_SCALE,
-                to: to * HEAD_SCALE,
-            })
-        })
-    })
-    .collect();
-    // Over each ear the rim arches up, clear of it.
-    let ears: Vec<Shape> = [1.0f32, -1.0]
-        .map(|s| {
-            ell(
-                on(-0.012, -0.004, s * 0.1),
-                hax,
-                [0.042, 0.04, 0.05].map(|x| x * HEAD_SCALE),
-            )
-        })
-        .to_vec();
-    let vv = vents.clone();
-    let ee = ears.clone();
-    let hz = (h, hf, hu, hr);
-    let helmet_paint: Painter = Box::new(move |p| {
-        if vv.iter().any(|v| v.dist(p) < 0.002) {
-            return Paint::Vent;
-        }
-        let (h, hf, hu, z) = hz;
-        let q = scale(sub(p, h), 1.0 / HEAD_SCALE);
-        if dot(q, z).abs() < 0.01 && dot(q, hu) > 0.08 && dot(q, hf) > -0.12 {
-            return Paint::HelmetAccent;
-        }
-        // A dark band along the rim, and round the arch over each ear.
-        let rim = RIM_UP + RIM_SLOPE * dot(q, hf);
-        if dot(q, hu) - rim < 0.0045 || ee.iter().any(|e| e.dist(p) < 0.0045) {
-            return Paint::Vent;
-        }
-        Paint::Helmet
-    });
-    let hp: std::sync::Arc<Painter> = std::sync::Arc::new(helmet_paint);
-    let shared = |hp: &std::sync::Arc<Painter>| -> Painter {
-        let hp = hp.clone();
-        Box::new(move |p| hp(p))
+    let shell = |c: V3, r: V3| {
+        rigid(
+            ell(c, hax, r.map(|x| x * HEAD_SCALE)),
+            0.03,
+            solid(Paint::Helmet),
+            HEAD,
+        )
     };
     helmet
         .parts
-        .push(rigid(ell(shell_c, hax, shell_r), 0.03, shared(&hp), HEAD));
-    // Fuller over the back of the head, drawn out into a short tail.
-    helmet.parts.push(rigid(
-        ell(
-            on(-0.07, 0.02, 0.0),
-            hax,
-            [0.046, 0.06, 0.072].map(|x| x * HEAD_SCALE),
-        ),
-        0.03,
-        shared(&hp),
-        HEAD,
-    ));
-    helmet.cuts = vents;
-    helmet.cuts.extend(ears);
-    // Keep the shell above its rim: dot(p - o, n) < 0 with n pointing down.
-    let rim_normal = norm(sub(scale(hf, RIM_SLOPE), hu));
-    helmet.clips.push((on(0.0, RIM_UP, 0.0), rim_normal));
-    groups.push(helmet);
-
-    // --- the helmet's straps and cradle --------------------------------
-    // Each side, a strap from the shell in front of the ear and one from
-    // behind it meet below the ear, then run under the jaw to the buckle
-    // beneath the chin; round the back of the head, the cradle and its
-    // dial. (Their own group: the shell's rim clip would cut them away.)
-    let mut straps = Group {
-        parts: Vec::new(),
-        cuts: Vec::new(),
-        clips: Vec::new(),
-        fine: true,
-    };
-    let strap = |a: V3, b: V3| rigid(cone(a, b, 0.0034, 0.0034), 0.004, solid(Paint::Strap), HEAD);
-    for s in [1.0f32, -1.0] {
-        let meet = on(0.0, -0.066, s * 0.068);
-        let under = on(0.03, -0.1, s * 0.046);
-        straps.parts.push(strap(on(0.034, 0.034, s * 0.09), meet));
-        straps.parts.push(strap(on(-0.07, 0.0, s * 0.083), meet));
-        straps.parts.push(strap(meet, under));
-        straps
-            .parts
-            .push(strap(under, on(0.052, -0.119, s * 0.012)));
-        // The cradle round the back of the head, on the hair line.
-        let low = on(-0.085, -0.042, s * 0.03);
-        straps.parts.push(rigid(
-            cone(on(-0.068, -0.024, s * 0.06), low, 0.0045, 0.005),
-            0.006,
-            solid(Paint::Strap),
-            HEAD,
-        ));
-        straps.parts.push(rigid(
-            cone(low, on(-0.088, -0.045, 0.0), 0.005, 0.005),
-            0.006,
-            solid(Paint::Strap),
-            HEAD,
-        ));
-    }
-    straps
+        .push(shell(on(-0.006, -0.005, 0.0), [0.13, 0.15, 0.11]));
+    helmet
         .parts
-        .push(strap(on(0.052, -0.119, 0.012), on(0.052, -0.119, -0.012)));
-    // The buckle, and the cradle's dial.
-    straps.parts.push(rigid(
-        ell(on(0.054, -0.12, 0.008), hax, [0.009, 0.0055, 0.012]),
-        0.003,
-        solid(Paint::Buckle),
-        HEAD,
-    ));
-    straps.parts.push(rigid(
-        ell(on(-0.091, -0.044, 0.0), hax, [0.0065, 0.012, 0.016]),
-        0.004,
-        solid(Paint::Buckle),
-        HEAD,
-    ));
-    groups.push(straps);
+        .push(shell(on(-0.07, 0.0, 0.0), [0.06, 0.07, 0.08]));
+    let rim_normal = norm(sub(scale(hf, 0.15), hu));
+    helmet.clips.push((on(0.0, 0.02, 0.0), rim_normal));
 
     Sculpt {
         groups,
+        shade: vec![helmet],
         bones: segments(j).map(|(a, b, _)| (a, b)),
         pass: std::cell::Cell::new(None),
     }
@@ -1005,13 +840,6 @@ pub fn sculpt(j: &Joints) -> Sculpt {
 /// and the face's paint are drawn round (in metres, from `Joints::head`):
 /// the body is MakeHuman's made 1.85 m tall.
 const HEAD_SCALE: f32 = 1.04;
-
-/// The helmet's rim, in the head's terms (`Joints::head`): its height
-/// over the middle of the head, and how much it rises for each metre
-/// forward (above the brow at the front, down to the base of the skull
-/// at the back).
-const RIM_UP: f32 = 0.021;
-const RIM_SLOPE: f32 = 0.15;
 
 /// The kit down a thigh (from the hip to the knee): the shorts, their leg
 /// gripper, then skin.
@@ -1572,8 +1400,15 @@ impl Face {
         // helmet hides most of it, the nape below is cropped short); not on
         // the ears.
         let temple = (0.012 + 1.5 * (f - 0.015).max(0.0)).min(0.085);
-        let hair =
-            u > 0.085 || (ar > 0.045 && u > temple) || (f < -0.04 && u > -0.03 + 0.25 * (f + 0.04));
+        // Short sideburns in front of each ear, and the hair cut round
+        // behind it.
+        let sideburn = ar > 0.062 && (0.002..0.018).contains(&f) && u > -0.02;
+        let behind_ear = ar > 0.05 && f < -0.028 && u > -0.025;
+        let hair = u > 0.085
+            || (ar > 0.045 && u > temple)
+            || (f < -0.04 && u > -0.03 + 0.25 * (f + 0.04))
+            || sideburn
+            || behind_ear;
         if hair && ar < 0.078 {
             return Paint::Hair;
         }
@@ -2050,6 +1885,15 @@ fn bridge(pos: &[V3], tris: &[[u32; 3]], cloth: &[bool]) -> Vec<V3> {
 }
 
 // ---------------------------------------------------------------------
+// The helmet
+
+/// The helmet, made as a mesh of its own. (Included rather than a module
+/// file, so the Model Lab, which builds this file on its own, finds it.)
+mod helmet {
+    include!("body/helmet.rs");
+}
+
+// ---------------------------------------------------------------------
 // Sunglasses
 
 /// Sport sunglasses, made directly rather than sculpted (a real lens is
@@ -2248,6 +2092,7 @@ pub fn build(cell: f32) -> Skin {
     let sculpt = sculpt(&rest);
     // The body and face...
     let (mut verts, mut indices) = human_mesh(&rest, &sculpt);
+    let helmet = helmet::helmet(&rest, &verts, &indices);
     let mut add = |(v, i): (Vec<Vert>, Vec<u32>)| {
         let base = verts.len() as u32;
         verts.extend(v);
@@ -2268,14 +2113,9 @@ pub fn build(cell: f32) -> Skin {
         let hi = [0, 1, 2].map(|a| w[a].max(g[a]) + 0.07);
         add(net(&sculpt, lo, hi, cell * 0.4));
     }
-    // ...and the helmet and its straps on one twice as fine, so the vents
-    // and the straps keep their shape...
-    let h = rest.head;
-    let lo = [0, 1, 2].map(|a| h[a] - 0.2);
-    let hi = [0, 1, 2].map(|a| h[a] + 0.2);
-    add(net(&sculpt, lo, hi, cell * 0.5));
     sculpt.pass.set(None);
-    // ...and the sunglasses.
+    // ...the helmet, fitted to the head, and the sunglasses.
+    add(helmet);
     add(glasses(&rest));
 
     let mut vertices = Vec::with_capacity(verts.len() * STRIDE);
