@@ -47,6 +47,8 @@ struct Lab {
     model: Vec<f32>,
     joints: Vec<f32>,
     card: Option<impostor::Atlas>,
+    /// How far through a breath, and the time it was worked out at.
+    breath: (f32, f32),
 }
 
 thread_local! {
@@ -58,6 +60,7 @@ thread_local! {
         model: Vec::new(),
         joints: Vec::new(),
         card: None,
+        breath: (0.0, 0.0),
     }) };
 }
 
@@ -150,7 +153,17 @@ pub extern "C" fn pose(
             tuck,
             effort,
             time,
+            #[cfg(lab_breath)]
+            breath: {
+                let (b, then) = l.breath;
+                let dt = (time - then).clamp(0.0, 0.5);
+                (b + dt * mesh::breaths_per_second(effort)).fract()
+            },
         };
+        #[cfg(lab_breath)]
+        {
+            l.breath = (p.breath, time);
+        }
         let j = mesh::joints(&p);
         l.bike = match BIKE.with(|b| b.get()) {
             #[cfg(lab_aero)]

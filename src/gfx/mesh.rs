@@ -12,6 +12,11 @@ pub const MAT_WINDOW: f32 = 1.0;
 pub const MAT_PAPER: f32 = 1.25;
 pub const MAT_LAMP: f32 = 2.0;
 pub const MAT_GLOSS: f32 = 3.0;
+/// A bike's lacquered paint: glossy, under a clear coat that mirrors the
+/// sky and the road.
+pub const MAT_PAINT: f32 = 2.9;
+/// Polished metal: glossy, mirroring the sky and ground tinted its colour.
+pub const MAT_METAL: f32 = 3.25;
 pub const MAT_REFLECTOR: f32 = 4.0;
 pub const MAT_LEAF: f32 = 5.0;
 /// Chimney smoke, which the object shader moves (see `OBJECT_VS`).
@@ -1366,8 +1371,18 @@ pub struct RiderPose {
     pub tuck: f32,
     /// Power as a share of FTP: harder work, deeper breaths.
     pub effort: f32,
-    /// Seconds, for breathing.
+    /// Seconds, for glancing about.
     pub time: f32,
+    /// How far through a breath the rider is (0 .. 1): kept by whoever
+    /// moves the rider on, a little further each frame at
+    /// `breaths_per_second`, so a change of effort changes only how fast
+    /// the breaths come.
+    pub breath: f32,
+}
+
+/// How fast a rider breathes at `effort` (× FTP).
+pub fn breaths_per_second(effort: f32) -> f32 {
+    0.25 + 0.2 * effort.clamp(0.0, 2.0)
 }
 
 /// Two-bone IK: the joint between `a` and `c` with bone lengths `l1`, `l2`,
@@ -1386,11 +1401,40 @@ fn ik(a: V3, c: V3, l1: f32, l2: f32, hint: V3) -> V3 {
 /// hub is 0.5 m behind it).
 const FRONT_HUB: f32 = 0.57;
 
-/// Bone lengths, in metres.
-const THIGH: f32 = 0.41;
-const SHIN: f32 = 0.40;
-const UPPER_ARM: f32 = 0.29;
-const FOREARM: f32 = 0.255;
+/// The rider's measurements, in metres: those of the body they are drawn
+/// with (`body.rs`, from MakeHuman's), so that it bends where its joints
+/// are. Bone lengths (hip to knee, knee to ankle, shoulder to elbow, elbow
+/// to wrist), half the width between the hip joints and between the
+/// shoulder joints, from between the hips to between the shoulders, and
+/// from there (`Joints::shoulders`) to the middle of the head.
+pub const THIGH: f32 = 0.437;
+pub const SHIN: f32 = 0.455;
+pub const UPPER_ARM: f32 = 0.2634;
+pub const FOREARM: f32 = 0.2795;
+pub const HIP_HALF: f32 = 0.1126;
+pub const SHOULDER_HALF: f32 = 0.1949;
+pub const TORSO: f32 = 0.5356;
+pub const HEAD_ABOVE: f32 = 0.2146;
+/// Where the shoulder joints are from `Joints::shoulders` (forward, up).
+pub const SHOULDER_AT: [f32; 2] = [0.01, -0.029];
+/// How near the shoulders the head is riding, against `HEAD_ABOVE`: the
+/// neck bends back to look up the road and the shoulders reach forward
+/// round it, so the head sits a little lower between them than standing.
+pub const NECK_IN: f32 = 0.9;
+/// How far the back bows riding, out from the line between the pelvis and
+/// the shoulders at its middle, in metres: a rider's lower back rounds
+/// (standing up, it is hollow), so it rises steeply off the saddle and
+/// runs flatter over the shoulder blades.
+pub const BACK_ROUND: f32 = 0.09;
+
+/// How far the hips go with the bike as it rocks under a standing rider
+/// (the share of the bike's own movement at their height).
+const HIPS_ROCK: f32 = 0.8;
+
+/// Where the hips are sprinting out of the saddle (forward, up, in the
+/// body's terms): back over the nose of the saddle, and a little lower
+/// than climbing out of it.
+const SPRINT_HIPS: [f32; 2] = [-0.08, 1.07];
 
 /// Mix of three poses: seated, standing (`stand`) and tucked (`tuck`).
 fn pose3(
@@ -1428,9 +1472,6 @@ pub struct Joints {
     pub pelvis: V3,
     pub arch_ctrl: V3,
     pub shoulders: V3,
-    /// Along the back (pelvis to shoulders), and out of it.
-    pub back_dir: V3,
-    pub arch: V3,
     pub shoulder: [V3; 2],
     pub elbow: [V3; 2],
     pub wrist: [V3; 2],
@@ -1468,38 +1509,51 @@ struct Grip {
     bar: V3,
 }
 
+/// Where the bars sit from where they are drawn (forward, up, in the
+/// bike's terms): up the steerer on a stack of spacers, under a stem 5 cm
+/// shorter, so the hoods are about level with the saddle and nearer it.
+/// That is how a fitted rider's bike is set up, and how riders are seen
+/// side-on: sitting up, the back about 40 degrees above level, the arms
+/// nearly straight and the head up over the shoulders.
+pub const BAR_SHIFT: [f32; 2] = [-0.05, 0.06];
+
+/// `p` (on the bars, in the bike's terms) moved with them (`BAR_SHIFT`).
+pub const fn on_bars(p: V3) -> V3 {
+    [p[0] + BAR_SHIFT[0], p[1] + BAR_SHIFT[1], p[2]]
+}
+
 /// On the brake hoods: the fingers curl over the front of the hood and
 /// round the top of the brake lever, which run across the hand; index
 /// finger on the inside by the thumb, the back of the hand up and turned
 /// out a little.
 const GRIP_HOODS: Grip = Grip {
-    at: [0.607, 0.884, 0.2],
+    at: on_bars([0.607, 0.884, 0.2]),
     bar: [-0.2, -0.32, 0.93],
 };
 /// On the tops, either side of the stem: the bar runs across the hand,
 /// index finger towards the stem.
 const GRIP_TOPS: Grip = Grip {
-    at: [0.497, 0.864, 0.11],
+    at: on_bars([0.497, 0.864, 0.11]),
     bar: [0.0, 0.0, 1.0],
 };
 /// In the drops, tucked: round the hook of the drop, where it curves down
 /// and back across the hand, index finger at the top (the forearms lie
 /// low, and stay in line with the hands).
 const GRIP_HOOK: Grip = Grip {
-    at: [0.598, 0.764, 0.208],
+    at: on_bars([0.598, 0.764, 0.208]),
     bar: [-0.62, -0.78, 0.0],
 };
 /// In the drops, sprinting out of the saddle: along the bottom of the
 /// drop, index finger in front (the arms come down to it from above).
 const GRIP_DROPS: Grip = Grip {
-    at: [0.565, 0.744, 0.21],
+    at: on_bars([0.565, 0.744, 0.21]),
     bar: [-1.0, -0.1, 0.0],
 };
 /// From the wrist to the middle of the bar in the fist.
 pub const HAND_REACH: f32 = 0.058;
 /// The furthest the bar comes from a shoulder, as a share of the whole
 /// arm (shoulder to the bar in the fist): the elbows always keep a bend.
-const REACH_MOST: f32 = 0.94;
+const REACH_MOST: f32 = 0.975;
 /// How far the shoulders go with the bike as it rocks under a standing
 /// rider (the share of the bike's own movement at their height).
 const SHOULDERS_ROCK: f32 = 0.12;
@@ -1507,6 +1561,45 @@ const SHOULDERS_ROCK: f32 = 0.12;
 /// the hand): from the base of the index finger to the heel of the hand,
 /// as in any firm grip.
 pub const GRIP_SLANT: f32 = 0.35;
+
+/// Where the rider is looking at `time` seconds: how far the head tips
+/// down and turns right (radians). Every 9 to 23 seconds a glance: down
+/// at the computer, or over a shoulder, held a second or so; in between,
+/// eyes on the road.
+pub fn glance(time: f32) -> (f32, f32) {
+    // Glances come in a slot of 16 s each, at a time and of a kind each
+    // slot's own.
+    let slot = (time / 16.0).floor();
+    let hash = |k: f32| {
+        ((slot * 12.9898 + k * 78.233).sin() * 43758.547)
+            .fract()
+            .abs()
+    };
+    let at = time - slot * 16.0 - 2.0 - 7.0 * hash(1.0);
+    let hold = 0.9 + 0.8 * hash(2.0);
+    let on = smoothstep(0.0, 0.35, at) * (1.0 - smoothstep(hold, hold + 0.45, at));
+    match (hash(3.0) * 4.0) as u32 {
+        0 | 1 => (0.38 * on, 0.0),
+        2 => (0.05 * on, 0.5 * on),
+        _ => (0.05 * on, -0.5 * on),
+    }
+}
+
+/// The point `ra` from `a` and `rb` from `b` (in a plane), on the upper
+/// side of the line from `a` to `b`; if none, the nearest to both.
+fn reach_point(a: [f32; 2], ra: f32, b: [f32; 2], rb: f32) -> [f32; 2] {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let d = (dx * dx + dy * dy).sqrt().max(1e-4);
+    let (ux, uy) = (dx / d, dy / d);
+    if d >= ra + rb {
+        return [a[0] + ux * ra, a[1] + uy * ra];
+    }
+    let x = ((d * d + ra * ra - rb * rb) / (2.0 * d)).clamp(-ra, ra);
+    let h = (ra * ra - x * x).max(0.0).sqrt();
+    // Square to the line, on its upper side.
+    let (px, py) = if ux >= 0.0 { (-uy, ux) } else { (uy, -ux) };
+    [a[0] + ux * x + px * h, a[1] + uy * x + py * h]
+}
 
 /// The rider's pose for `p`.
 pub fn joints(p: &RiderPose) -> Joints {
@@ -1526,7 +1619,12 @@ pub fn joints(p: &RiderPose) -> Joints {
 
     // Feet on the pedals. Ankling as measured on riders: the heel is
     // lowest through the downstroke (about 105 degrees) and the toes point
-    // furthest down on the upstroke (about 285 degrees).
+    // furthest down on the upstroke (about 285 degrees). Seated, the ankle
+    // (knee, ankle, ball of the foot) opens to about 120 degrees at the
+    // bottom of the stroke, as in fitted riders (116 on average, give or
+    // take 7: Holliday and Swart, 2021). Out of the saddle the knees come
+    // far forward over the pedals, and riders pedal more on their toes:
+    // the ankle bends up no more than about 26 degrees at the top.
     let mut ball = [[0.0; 3]; 2];
     let mut ankle = [[0.0; 3]; 2];
     let mut foot_fwd = [[0.0; 3]; 2];
@@ -1534,7 +1632,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         let th = p.crank + if side > 0.0 { 0.0 } else { PI };
         let spindle = bike.at(-0.02 + 0.17 * th.sin(), 0.28 + 0.17 * th.cos(), side * 0.1);
-        let toe_down = (0.3 - 0.25 * (th - 1.83).cos()) * (1.0 - 0.3 * stand);
+        let toe_down = (0.3 - 0.25 * (th - 1.83).cos()) * (1.0 + 1.2 * stand);
         let f = bike.dir(toe_down.cos(), -toe_down.sin(), 0.0);
         let n = bike.dir(toe_down.sin(), toe_down.cos(), 0.0);
         ball[k] = add(spindle, scale(n, 0.012));
@@ -1547,19 +1645,54 @@ pub fn joints(p: &RiderPose) -> Joints {
     // swaying towards the pedal being pushed; the straightening leg's hip
     // dips a little.
     let push = p.crank.sin();
-    let hc = pose3([-0.19, 1.02], [-0.02, 1.06], [-0.19, 1.01], stand, tuck);
-    let hips = body.at(hc[0], hc[1], (0.006 + 0.012 * stand) * push);
+    // Working hard seated, a rider slides forward onto the nose of the
+    // saddle and gets lower over the bar.
+    let seated = 1.0 - stand;
+    let hard = smoothstep(0.85, 1.35, p.effort) * seated * (1.0 - tuck);
+    let hc = pose3([-0.245, 1.075], [-0.02, 1.092], [-0.235, 1.07], stand, tuck);
+    // Sprinting out of the saddle, the hips go back over the nose of the
+    // saddle and the body down low over the drops.
+    let sprint = stand * smoothstep(1.3, 1.6, p.effort);
+    let hc = [
+        hc[0] + (SPRINT_HIPS[0] - hc[0]) * sprint,
+        hc[1] + (SPRINT_HIPS[1] - hc[1]) * sprint,
+    ];
+    let hips2 = [hc[0] + 0.018 * hard, hc[1]];
+    let hips = body.at(hips2[0], hips2[1], (0.006 + 0.012 * stand) * push);
+    // Out of the saddle the hips go most of the way with the bike as it
+    // rocks, the saddle and top tube staying between the thighs; the
+    // shoulders stay steadier (`SHOULDERS_ROCK`).
+    let hips = add(
+        hips,
+        scale(
+            sub(
+                bike.at(hips2[0], hips2[1], 0.0),
+                body.at(hips2[0], hips2[1], 0.0),
+            ),
+            HIPS_ROCK,
+        ),
+    );
     let dip = 0.01 * p.crank.cos();
     let mut hip = [[0.0; 3]; 2];
     let mut knee = [[0.0; 3]; 2];
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-        hip[k] = add(hips, body.dir(0.0, side * dip, side * 0.09));
+        hip[k] = add(hips, body.dir(0.0, side * dip, side * HIP_HALF));
         knee[k] = ik(
             hip[k],
             ankle[k],
             THIGH,
             SHIN,
-            add(body.fwd, scale(body.right, side * 0.1)),
+            // The knees track a little out over the top of the stroke and
+            // in as they push down, as riders' do.
+            add(
+                body.fwd,
+                scale(
+                    body.right,
+                    side * (0.1
+                        + 0.1 * stand
+                        + 0.07 * (p.crank + if side > 0.0 { 0.0 } else { PI }).cos()),
+                ),
+            ),
         );
     }
 
@@ -1568,7 +1701,6 @@ pub fn joints(p: &RiderPose) -> Joints {
     // effort, the hoods otherwise; blended, so they move between them.
     let grade = p.fwd[1] * 100.0;
     // (`tuck` is none when standing, so the two kinds of drops never mix.)
-    let sprint = stand * smoothstep(1.3, 1.6, p.effort);
     let drops = tuck + sprint;
     let tops = (1.0 - stand)
         * (1.0 - drops)
@@ -1581,6 +1713,16 @@ pub fn joints(p: &RiderPose) -> Joints {
         (tuck, GRIP_HOOK),
         (sprint, GRIP_DROPS),
     ];
+    // How far the elbows bend (the angle inside each), by where the hands
+    // are: about 40 degrees from straight on the hoods and a little less
+    // on the tops, relaxed as riders hold them riding (bike fits measure
+    // 20 to 30 degrees, but holding still); most in the drops, and more
+    // the harder the rider works; more standing on the hoods, high over
+    // the bar.
+    let elbow_angle =
+        (hoods * (137.0 - 29.0 * stand) + tops * 142.0 + tuck * 105.0 + sprint * 88.0
+            - 10.0 * hard)
+            .to_radians();
 
     // Where each hand holds the bar, in the bike's terms (the right hand's;
     // the left's mirrored), and the way the bar runs through it.
@@ -1601,10 +1743,28 @@ pub fn joints(p: &RiderPose) -> Joints {
     // The back arches from the pelvis to the shoulders; the chest breathes,
     // deeper and faster the harder the effort. Sprinting, the chest drops
     // low over the drops.
-    let sc = pose3([0.2, 1.36], [0.33, 1.44], [0.29, 1.2], stand, tuck);
-    let sc = [sc[0] + 0.03 * sprint, sc[1] - 0.15 * sprint];
+    // The shoulders go where the torso, swinging forward from the hips,
+    // and the arms, bent as they are, reach the hands on the bar: the one
+    // point both lengths reach (in the bike's side view).
+    let mut at = [0.0f32; 3];
+    for (w, g) in held {
+        at = add(at, scale(g.at, w));
+    }
+    let hand = HAND_REACH + FOREARM;
+    let arm =
+        (UPPER_ARM * UPPER_ARM + hand * hand - 2.0 * UPPER_ARM * hand * elbow_angle.cos()).sqrt();
+    let across = (SHOULDER_HALF - at[2]).abs();
+    let arm = (arm * arm - across * across).max(0.0).sqrt();
+    let s = reach_point(hips2, TORSO, [at[0], at[1]], arm);
+    let sc = [s[0] - SHOULDER_AT[0], s[1] - SHOULDER_AT[1]];
     let steady = body.at(sc[0], sc[1], 0.0);
-    let mut shoulders = body.at(sc[0], sc[1], -0.008 * push);
+    // The upper body works with the legs: each push down pulls on the
+    // bar, so the shoulders sway against it and dip a little twice a turn
+    // of the cranks, the elbows giving; more the harder the effort.
+    let work = (0.35 + 0.65 * smoothstep(0.5, 1.4, p.effort)) * seated * (1.0 - tuck);
+    let sway = -(0.006 + 0.01 * work) * push;
+    let bob = -0.007 * work * (2.0 * p.crank).cos().mul_add(0.5, 0.5);
+    let mut shoulders = body.at(sc[0], sc[1] + bob, sway);
     // Out of the saddle the upper body goes a little way with the bike as
     // it rocks; the rider stays over the bike.
     shoulders = add(
@@ -1616,7 +1776,12 @@ pub fn joints(p: &RiderPose) -> Joints {
     // under a standing rider (or the hands go to the drops) the bar can
     // move further off than the arms reach: the shoulders then lean
     // towards it, as a rider's do, rather than the arms stretching.
-    let shoulder_at = |c: V3, side: f32| add(c, body.dir(0.01, -0.028, side * 0.168));
+    let shoulder_at = |c: V3, side: f32| {
+        add(
+            c,
+            body.dir(SHOULDER_AT[0], SHOULDER_AT[1], side * SHOULDER_HALF),
+        )
+    };
     let reach_most = REACH_MOST * (UPPER_ARM + FOREARM + HAND_REACH);
     for _ in 0..6 {
         let mut pull = [0.0f32; 3];
@@ -1637,9 +1802,8 @@ pub fn joints(p: &RiderPose) -> Joints {
     let pelvis = add(hips, body.dir(-0.02, 0.0, 0.0));
     let back_dir = norm(sub(shoulders, pelvis));
     let arch = norm(cross(body.right, back_dir));
-    let arch_ctrl = add(lerp(pelvis, shoulders, 0.5), scale(arch, 0.06));
-    let rate = 0.25 + 0.2 * p.effort.clamp(0.0, 2.0);
-    let chest = 1.0 + (0.012 + 0.012 * p.effort.clamp(0.0, 2.0)) * (p.time * rate * TAU).sin();
+    let arch_ctrl = add(lerp(pelvis, shoulders, 0.5), scale(arch, BACK_ROUND));
+    let chest = 1.0 + (0.012 + 0.012 * p.effort.clamp(0.0, 2.0)) * (p.breath * TAU).sin();
 
     // Arms, to the hands on the bar.
     let mut shoulder = [[0.0; 3]; 2];
@@ -1666,17 +1830,47 @@ pub fn joints(p: &RiderPose) -> Joints {
                 wrist[k],
                 UPPER_ARM,
                 FOREARM,
-                body.dir(-0.4 + 0.25 * tuck, -0.6, side * 0.25),
+                // (tucked in along the sides sprinting, back past the knees)
+                body.dir(
+                    -0.4 + 0.25 * tuck - 0.3 * sprint,
+                    -0.6,
+                    side * (0.25 - 0.15 * sprint),
+                ),
             );
             forearm = norm(sub(wrist[k], elbow[k]));
         }
     }
 
-    // The head, held level to look up the road.
-    let hd = pose3([0.13, 0.15], [0.13, 0.14], [0.16, 0.12], stand, tuck);
+    // The head, tipped a little down, the eyes looking up the road; now
+    // and then the rider glances down at the computer or over a shoulder
+    // (not sprinting or tucked low, when the eyes stay on the road). It is
+    // up over the shoulders, the neck rising forward from the collar about
+    // as steeply as the back (about 38 degrees above level from the
+    // shoulders seated, higher standing, lower tucked), and a little nearer
+    // them than standing up straight (`NECK_IN`).
+    let hd = pose3([0.6, 0.8], [0.55, 0.83], [0.78, 0.62], stand, tuck);
+    // Sprinting, it is down low between the hunched shoulders, over the
+    // bar.
+    let hd = [
+        hd[0] + (0.78 - hd[0]) * sprint,
+        hd[1] + (0.49 - hd[1]) * sprint,
+    ];
+    let hd = {
+        let l = (hd[0] * hd[0] + hd[1] * hd[1]).sqrt() / (NECK_IN - 0.06 * sprint);
+        [hd[0] * HEAD_ABOVE / l, hd[1] * HEAD_ABOVE / l]
+    };
     let head = add(body.at(sc[0] + hd[0], sc[1] + hd[1], 0.0), lean);
-    let hf = norm(body.dir(1.0, 0.12, 0.0));
-    let hu = cross(body.right, hf);
+    let (down, turn) = glance(p.time);
+    let free = (1.0 - sprint) * (1.0 - tuck);
+    let pitch = -0.05f32.atan() - down * free;
+    let yaw = turn * free;
+    let hf = body.dir(
+        pitch.cos() * yaw.cos(),
+        pitch.sin(),
+        pitch.cos() * yaw.sin(),
+    );
+    let hr = body.dir(-yaw.sin(), 0.0, yaw.cos());
+    let hu = cross(hr, hf);
     Joints {
         body,
         bike,
@@ -1690,8 +1884,6 @@ pub fn joints(p: &RiderPose) -> Joints {
         pelvis,
         arch_ctrl,
         shoulders,
-        back_dir,
-        arch,
         shoulder,
         elbow,
         wrist,
@@ -1699,7 +1891,7 @@ pub fn joints(p: &RiderPose) -> Joints {
         hand_side,
         neck_base: add(shoulders, scale(back_dir, 0.02)),
         head,
-        head_axes: [hf, hu, body.right],
+        head_axes: [hf, hu, hr],
         chest,
     }
 }
@@ -1779,10 +1971,10 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
             frame,
         );
     }
-    // Seat post and saddle.
+    // Seat post and saddle (its top 0.98 m up, as the aero bike's).
     m.tube(
         seat_top,
-        at(-0.19, 0.89, 0.0),
+        at(-0.206, 0.945, 0.0),
         0.013,
         0.013,
         6,
@@ -1790,7 +1982,7 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
     );
     m.mat = MAT_MATT;
     m.ellipsoid_in(
-        at(-0.2, 0.905, 0.0),
+        at(-0.216, 0.96, 0.0),
         bike.axes(),
         [0.13, 0.02, 0.065],
         3,
@@ -1799,11 +1991,15 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
     );
     // Stem and drop handlebar with hoods.
     m.mat = MAT_GLOSS;
-    let spacer = add(head_top, scale(bike.up, 0.015));
+    let bar = |x: f32, y: f32, z: f32| {
+        let [x, y, z] = on_bars([x, y, z]);
+        at(x, y, z)
+    };
+    let spacer = add(head_top, scale(bike.up, 0.015 + BAR_SHIFT[1]));
     m.tube(head_top, spacer, 0.018, 0.018, 7, [0.02, 0.02, 0.022]);
     m.tube(
         spacer,
-        at(0.5, 0.86, 0.0),
+        bar(0.5, 0.86, 0.0),
         0.014,
         0.014,
         6,
@@ -1812,20 +2008,34 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
     m.mat = MAT_MATT;
     let tape = [0.02, 0.02, 0.022];
     m.tube(
-        at(0.5, 0.86, -0.2),
-        at(0.5, 0.86, 0.2),
+        bar(0.5, 0.86, -0.2),
+        bar(0.5, 0.86, 0.2),
         0.012,
         0.012,
         6,
         tape,
     );
     for z in [-0.2f32, 0.2] {
-        m.tube(at(0.5, 0.86, z), at(0.585, 0.855, z), 0.012, 0.012, 6, tape);
-        m.tube(at(0.585, 0.855, z), at(0.6, 0.78, z), 0.012, 0.012, 6, tape);
-        m.tube(at(0.6, 0.78, z), at(0.53, 0.73, z), 0.012, 0.012, 6, tape);
         m.tube(
-            at(0.575, 0.855, z),
-            at(0.606, 0.9, z),
+            bar(0.5, 0.86, z),
+            bar(0.585, 0.855, z),
+            0.012,
+            0.012,
+            6,
+            tape,
+        );
+        m.tube(
+            bar(0.585, 0.855, z),
+            bar(0.6, 0.78, z),
+            0.012,
+            0.012,
+            6,
+            tape,
+        );
+        m.tube(bar(0.6, 0.78, z), bar(0.53, 0.73, z), 0.012, 0.012, 6, tape);
+        m.tube(
+            bar(0.575, 0.855, z),
+            bar(0.606, 0.9, z),
             0.017,
             0.011,
             6,
@@ -1865,7 +2075,7 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
         [0.9, 0.03, 0.02],
     );
     m.cuboid_at(
-        at(0.53, 0.84, 0.0),
+        bar(0.53, 0.84, 0.0),
         &bike,
         [0.015, 0.014, 0.02],
         [0.9, 0.85, 0.7],
@@ -1959,6 +2169,30 @@ impl Mesh {
 mod tests {
     use super::*;
 
+    #[test]
+    fn riders_glance_about_now_and_then() {
+        // Sampled over ten minutes: eyes on the road most of the time,
+        // glances down and to both sides, never further than the neck
+        // turns, and no jumps.
+        let (mut road, mut down, mut left, mut right) = (0, 0, 0, 0);
+        let mut last = glance(0.0);
+        for i in 1..60_000 {
+            let g = glance(i as f32 * 0.01);
+            assert!(g.0.abs() <= 0.4 && g.1.abs() <= 0.5, "{g:?}");
+            assert!((g.0 - last.0).abs() < 0.05 && (g.1 - last.1).abs() < 0.05);
+            last = g;
+            match g {
+                (d, t) if d < 0.01 && t.abs() < 0.01 => road += 1,
+                (d, _) if d > 0.3 => down += 1,
+                (_, t) if t > 0.4 => right += 1,
+                (_, t) if t < -0.4 => left += 1,
+                _ => {}
+            }
+        }
+        assert!(road > 50_000, "{road}");
+        assert!(down > 0 && left > 0 && right > 0, "{down} {left} {right}");
+    }
+
     /// The grass tuft pass (`GRASS_TUFT_VS`) leaves out tufts whose bounds
     /// are out of view: every tuft the renderer uses (and many more) must
     /// reach no further than 0.8 sideways and 1.9 up.
@@ -2015,12 +2249,14 @@ mod tests {
             tuck: 0.0,
             effort: 1.0,
             time: 3.0,
+            breath: 0.25,
         };
         let j = joints(&pose);
         let r = bike(&pose, &j);
         assert!(r.v.iter().all(|v| v.is_finite()));
-        // The rider's head is about 1.5 m up: with the helmet, about 1.6 m.
-        assert!((1.38..1.55).contains(&j.head[1]), "{:?}", j.head);
+        // The rider's head is about 1.55 m up, sitting up over the bar:
+        // with the helmet, about 1.65 m.
+        assert!((1.48..1.62).contains(&j.head[1]), "{:?}", j.head);
     }
 
     #[test]
@@ -2046,6 +2282,7 @@ mod tests {
             tuck,
             effort: 1.0,
             time: 0.0,
+            breath: 0.0,
         }
     }
 

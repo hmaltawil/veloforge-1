@@ -16,7 +16,9 @@
 //! metres, the ground under the bottom bracket at the origin.
 
 use super::math::*;
-use super::mesh::{Frame, Joints, Mesh, RiderPose, MAT_GLOSS, MAT_LAMP, MAT_MATT};
+use super::mesh::{
+    Frame, Joints, Mesh, RiderPose, BAR_SHIFT, MAT_GLOSS, MAT_LAMP, MAT_MATT, MAT_METAL, MAT_PAINT,
+};
 use std::f32::consts::{PI, TAU};
 
 /// The hubs' height and where they are along the bike (as the classic
@@ -391,7 +393,19 @@ pub fn aero_bike(p: &RiderPose, j: &Joints, paint: V3, far: bool) -> Mesh {
     pedals(&mut b, p.crank, j);
     bottle_cap(&mut b, p.jersey);
     b.m.mat = MAT_MATT;
+    polish(&mut b.m);
     b.m
+}
+
+/// Make the bare metal parts (`STEEL` and `SILVER`: chainrings, cassette,
+/// rotors, chain, bolts) polished metal.
+fn polish(m: &mut Mesh) {
+    for v in m.v.as_chunks_mut::<10>().0 {
+        let c = [v[6], v[7], v[8]];
+        if c == STEEL || c == SILVER {
+            v[9] = MAT_METAL;
+        }
+    }
 }
 
 /// The bottle's colour unless the rider chooses another.
@@ -437,6 +451,7 @@ impl Pieces {
         };
         let take = |b: &mut Builder| {
             b.m.mat = MAT_MATT;
+            polish(&mut b.m);
             std::mem::take(&mut b.m)
         };
         still(&mut b, paint, bottle);
@@ -621,8 +636,19 @@ fn wheel(b: &mut Builder, x: f32, wheel: f32) {
     }
 }
 
+/// The top tube, from the head tube down to the seat tube (points, and
+/// their half depth and width).
+fn top_tube() -> [Station; 3] {
+    let head = steer(0.822);
+    [
+        ([head[0], head[1], 0.0], 0.025, 0.018),
+        ([0.12, 0.8, 0.0], 0.022, 0.017),
+        ([-0.15, 0.776, 0.0], 0.02, 0.016),
+    ]
+}
+
 fn frame(b: &mut Builder, paint: V3) {
-    b.m.mat = MAT_GLOSS;
+    b.m.mat = MAT_PAINT;
     let at = |y: f32, z: f32| {
         let s = steer(y);
         [s[0], s[1], z]
@@ -667,11 +693,7 @@ fn frame(b: &mut Builder, paint: V3) {
     // Top tube, sloping down to the seat tube.
     let seat_top = [-0.165, 0.775, 0.0];
     b.tube(
-        &[
-            (at(0.822, 0.0), 0.025, 0.018),
-            ([0.12, 0.8, 0.0], 0.022, 0.017),
-            ([-0.15, 0.776, 0.0], 0.02, 0.016),
-        ],
+        &top_tube(),
         Shape::Boxy(2.6),
         UP,
         RIGHT,
@@ -797,11 +819,17 @@ fn frame(b: &mut Builder, paint: V3) {
     }
 }
 
+/// How far up the seat post the saddle is raised from where it once was
+/// (along the post), for our rider (1.85 m tall, 0.89 m from hip joint to
+/// ankle): the knee opens to about 145 degrees at the bottom of the
+/// stroke, as a fitted rider's does.
+const SADDLE_UP: f32 = 0.0574;
+
 fn seat(b: &mut Builder) {
     b.m.mat = MAT_GLOSS;
     // An aero seat post, along the seat tube.
     let post_dir = norm([-0.145, 0.495, 0.0]);
-    let top = add([-0.165, 0.775, 0.0], scale(post_dir, 0.105));
+    let top = add([-0.165, 0.775, 0.0], scale(post_dir, 0.105 + SADDLE_UP));
     b.tube(
         &[([-0.163, 0.765, 0.0], 0.022, 0.015), (top, 0.02, 0.014)],
         Shape::Aero,
@@ -828,10 +856,10 @@ fn seat(b: &mut Builder) {
         b.tube(
             &curve(
                 &[
-                    ([-0.275, 0.905, side * 0.03], 0.0035, 0.0035),
-                    ([-0.24, 0.891, side * 0.024], 0.0035, 0.0035),
-                    ([-0.14, 0.893, side * 0.018], 0.0035, 0.0035),
-                    ([-0.105, 0.905, side * 0.014], 0.0035, 0.0035),
+                    ([-0.291, 0.960, side * 0.03], 0.0035, 0.0035),
+                    ([-0.256, 0.946, side * 0.024], 0.0035, 0.0035),
+                    ([-0.156, 0.948, side * 0.018], 0.0035, 0.0035),
+                    ([-0.121, 0.960, side * 0.014], 0.0035, 0.0035),
                 ],
                 3,
             ),
@@ -843,18 +871,18 @@ fn seat(b: &mut Builder) {
             (false, false),
         );
     }
-    // A short-nosed race saddle, its top where the classic bike's is.
+    // A short-nosed race saddle, its top 0.98 m up (as the classic bike's).
     b.m.mat = MAT_MATT;
     let slices: [(f32, f32, f32, f32); 8] = [
         // x, top, half width, half thickness
-        (-0.302, 0.914, 0.034, 0.006),
-        (-0.296, 0.921, 0.058, 0.011),
-        (-0.275, 0.925, 0.071, 0.013),
-        (-0.235, 0.925, 0.068, 0.013),
-        (-0.19, 0.923, 0.046, 0.012),
-        (-0.14, 0.922, 0.03, 0.011),
-        (-0.1, 0.92, 0.024, 0.01),
-        (-0.082, 0.913, 0.016, 0.006),
+        (-0.319, 0.969, 0.034, 0.006),
+        (-0.312, 0.976, 0.058, 0.011),
+        (-0.291, 0.980, 0.071, 0.013),
+        (-0.251, 0.980, 0.068, 0.013),
+        (-0.206, 0.978, 0.046, 0.012),
+        (-0.156, 0.977, 0.03, 0.011),
+        (-0.116, 0.975, 0.024, 0.01),
+        (-0.098, 0.968, 0.016, 0.006),
     ];
     let stations: Vec<Station> = slices
         .iter()
@@ -874,8 +902,8 @@ fn seat(b: &mut Builder) {
 fn cockpit(b: &mut Builder) {
     b.m.mat = MAT_GLOSS;
     let head_top = steer(0.848);
-    let cap = steer(0.872);
-    // Spacers and the top cap.
+    let cap = steer(0.872 + BAR_SHIFT[1]);
+    // Spacers and the top cap, the bars on top (`BAR_SHIFT`).
     b.tube(
         &[
             ([head_top[0], head_top[1], 0.0], 0.019, 0.017),
@@ -888,11 +916,52 @@ fn cockpit(b: &mut Builder) {
         CARBON,
         (false, true),
     );
-    // The one-piece bar and stem: the stem forward from the steerer...
-    let stem = steer(0.862);
+    let frame = b.f;
+    b.f.pos = frame.at(BAR_SHIFT[0], BAR_SHIFT[1], 0.0);
+    bars(b);
+    b.f = frame;
+    if b.far {
+        return;
+    }
+    // A rear light on the seat post.
+    b.m.mat = MAT_GLOSS;
     b.tube(
         &[
-            ([stem[0] - 0.012, 0.862, 0.0], 0.018, 0.02),
+            ([-0.205, 0.825, 0.0], 0.008, 0.011),
+            ([-0.21, 0.795, 0.0], 0.008, 0.011),
+        ],
+        Shape::Boxy(4.0),
+        FWD,
+        RIGHT,
+        8,
+        CARBON,
+        (true, true),
+    );
+    b.m.mat = MAT_LAMP;
+    b.tube(
+        &[
+            ([-0.2145, 0.823, 0.0], 0.0015, 0.008),
+            ([-0.2185, 0.797, 0.0], 0.0015, 0.008),
+        ],
+        Shape::Boxy(4.0),
+        FWD,
+        RIGHT,
+        8,
+        [0.95, 0.03, 0.02],
+        (true, true),
+    );
+    b.m.mat = MAT_MATT;
+}
+
+/// The bars and stem, the hoods and levers, the computer and the front
+/// light, in their own terms: `cockpit` moves them up the steerer, and the
+/// stem reaches back to it from the bar.
+fn bars(b: &mut Builder) {
+    // The one-piece bar and stem: the stem forward from the steerer...
+    let stem = steer(0.862 + BAR_SHIFT[1]);
+    b.tube(
+        &[
+            ([stem[0] - BAR_SHIFT[0] - 0.012, 0.862, 0.0], 0.018, 0.02),
             ([0.44, 0.863, 0.0], 0.016, 0.018),
             ([0.5, 0.864, 0.0], 0.014, 0.016),
         ],
@@ -1041,33 +1110,6 @@ fn cockpit(b: &mut Builder) {
     );
     b.m.mat = MAT_LAMP;
     b.ring_facing_forward([0.6005, 0.848, 0.0], 0.0095, [0.95, 0.9, 0.78]);
-    // A rear light on the seat post.
-    b.m.mat = MAT_GLOSS;
-    b.tube(
-        &[
-            ([-0.205, 0.825, 0.0], 0.008, 0.011),
-            ([-0.21, 0.795, 0.0], 0.008, 0.011),
-        ],
-        Shape::Boxy(4.0),
-        FWD,
-        RIGHT,
-        8,
-        CARBON,
-        (true, true),
-    );
-    b.m.mat = MAT_LAMP;
-    b.tube(
-        &[
-            ([-0.2145, 0.823, 0.0], 0.0015, 0.008),
-            ([-0.2185, 0.797, 0.0], 0.0015, 0.008),
-        ],
-        Shape::Boxy(4.0),
-        FWD,
-        RIGHT,
-        8,
-        [0.95, 0.03, 0.02],
-        (true, true),
-    );
     b.m.mat = MAT_MATT;
 }
 
@@ -1546,7 +1588,7 @@ fn bottle(b: &mut Builder, colour: V3) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::mesh::{joints, VERTEX_STRIDE};
+    use super::super::mesh::{joints, on_bars, VERTEX_STRIDE};
     use super::*;
 
     fn pose(crank: f32, stand: f32) -> RiderPose {
@@ -1562,6 +1604,7 @@ mod tests {
             tuck: 0.0,
             effort: 1.0,
             time: 0.0,
+            breath: 0.0,
         }
     }
 
@@ -1598,10 +1641,10 @@ mod tests {
         // The saddle's top is where the classic bike's is.
         let saddle = v
             .iter()
-            .filter(|(q, _)| (q[0] + 0.21).abs() < 0.02 && q[2].abs() < 0.02 && q[1] > 0.86)
+            .filter(|(q, _)| (q[0] + 0.226).abs() < 0.02 && q[2].abs() < 0.02 && q[1] > 0.9)
             .map(|(q, _)| q[1])
             .fold(f32::MIN, f32::max);
-        assert!((saddle - 0.925).abs() < 0.006, "saddle top {saddle}");
+        assert!((saddle - 0.98).abs() < 0.006, "saddle top {saddle}");
         // Each hand's grip is on its hood.
         for g in j.grip {
             let near = v
@@ -1651,6 +1694,7 @@ mod tests {
                     tuck: 0.0,
                     effort: 1.2,
                     time: 0.0,
+                    breath: 0.0,
                 };
                 let j = joints(&p);
                 let built = aero_bike(&p, &j, paint, far).v;
@@ -1745,6 +1789,7 @@ mod tests {
                 .map(|&(q, d, w)| ([q[0], q[1], side * q[2]], d, w))
                 .collect();
             for (q, d, w) in curve(&lever, 6) {
+                let q = on_bars(q);
                 let at = j.bike.at(q[0], q[1], q[2]);
                 let gap = body.dist(at) - d.max(w);
                 if gap < worst.0 {
@@ -1755,6 +1800,69 @@ mod tests {
         assert!(
             worst.0 > 0.0,
             "a hand is {:.1} mm into a brake lever at {:?}",
+            -worst.0 * 1000.0,
+            worst.1
+        );
+    }
+
+    /// The legs stay either side of the top tube, seated, climbing out of
+    /// the saddle, sprinting (the bike rocking under the rider) and tucked,
+    /// all the way round the pedals: no vertex of the body, bent by its
+    /// bones as the graphics card bends it, is inside the tube.
+    #[test]
+    fn the_top_tube_stays_between_the_legs() {
+        use super::super::body::{bent, build, rest_inverse, skinning, STRIDE};
+        let skin = build(0.03);
+        let rest = rest_inverse();
+        let tube: Vec<Station> = curve(&top_tube(), 8);
+        let mut worst = (f32::MAX, String::new());
+        for (stand, tuck, effort) in [
+            (0.0f32, 0.0f32, 1.0f32),
+            (1.0, 0.0, 1.0),
+            (1.0, 0.0, 1.45),
+            (1.0, 0.0, 1.8),
+            (0.0, 1.0, 0.2),
+        ] {
+            for step in 0..24 {
+                let mut p = pose(step as f32 * TAU / 24.0, stand);
+                p.tuck = tuck;
+                p.effort = effort;
+                let j = joints(&p);
+                let m = skinning(&rest, &j);
+                let f = j.bike;
+                for v in skin.vertices.chunks(STRIDE) {
+                    let (q, _) = bent(
+                        &m,
+                        [v[0], v[1], v[2]],
+                        [v[3], v[4], v[5]],
+                        &v[10..14],
+                        &v[14..18],
+                    );
+                    // In the bike's terms.
+                    let d = sub(q, f.pos);
+                    let b = [dot(d, f.fwd), dot(d, f.up), dot(d, f.right)];
+                    for w in tube.windows(2) {
+                        let ((a, da, wa), (c, _, _)) = (w[0], w[1]);
+                        if !(c[0]..=a[0]).contains(&b[0]) {
+                            continue;
+                        }
+                        let t = (b[0] - a[0]) / (c[0] - a[0]);
+                        let y = a[1] + (c[1] - a[1]) * t;
+                        let inside = 1.0 - ((b[1] - y) / da).hypot(b[2] / wa);
+                        let gap = -inside * wa;
+                        if gap < worst.0 {
+                            worst = (
+                                gap,
+                                format!("stand {stand} tuck {tuck} effort {effort} step {step}"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            worst.0 > 0.0,
+            "a leg is {:.0} mm into the top tube ({})",
             -worst.0 * 1000.0,
             worst.1
         );
