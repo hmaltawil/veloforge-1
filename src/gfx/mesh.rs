@@ -1714,11 +1714,13 @@ pub fn joints(p: &RiderPose) -> Joints {
         (sprint, GRIP_DROPS),
     ];
     // How far the elbows bend (the angle inside each), by where the hands
-    // are: a little on the hoods and the tops, the arms nearly straight
-    // and the back sitting up; most in the drops, and more the harder the
-    // rider works; more standing on the hoods, high over the bar.
+    // are: about 40 degrees from straight on the hoods and a little less
+    // on the tops, relaxed as riders hold them riding (bike fits measure
+    // 20 to 30 degrees, but holding still); most in the drops, and more
+    // the harder the rider works; more standing on the hoods, high over
+    // the bar.
     let elbow_angle =
-        (hoods * (150.0 - 42.0 * stand) + tops * 155.0 + tuck * 105.0 + sprint * 88.0
+        (hoods * (137.0 - 29.0 * stand) + tops * 142.0 + tuck * 105.0 + sprint * 88.0
             - 10.0 * hard)
             .to_radians();
 
