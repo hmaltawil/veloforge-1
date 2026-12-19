@@ -4,6 +4,8 @@
 
 A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer control, structured workouts, training plans and a 3D world to ride in. Everything runs on your computer, with no account and no subscription.
 
+[![Download VeloForge](https://img.shields.io/github/v/release/hmaltawil/veloforge-1?label=Download&style=for-the-badge&color=2ea043)](https://github.com/hmaltawil/veloforge-1/releases/latest)
+
 ![A sweet spot workout on the Col Loop climb](docs/ride-workout.png)
 
 ## What it does
