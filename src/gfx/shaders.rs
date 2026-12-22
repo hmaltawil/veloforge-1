@@ -1315,7 +1315,7 @@ in vec4 a_bones;
 in vec4 a_weights;
 in vec2 a_kind;
 uniform mat4 u_vp;
-uniform mat4 u_bones[17];
+uniform mat4 u_bones[49];
 uniform vec3 u_slots[12];
 out vec3 v_pos;
 out vec3 v_nrm;
@@ -1435,7 +1435,7 @@ void main() {
         // shadow (light scattered under the skin).
         float wrap = max((ndl + 0.25) / 1.25, 0.0);
         float edge = max(0.0, 1.0 - abs(ndl + 0.05) * 2.4);
-        lit = matt * (sun * (vec3(wrap) * vec3(0.98, 0.94, 0.92) + vec3(0.30, 0.07, 0.03) * edge)
+        lit = matt * (sun * (vec3(wrap) * vec3(0.98, 0.94, 0.92) + vec3(0.13, 0.05, 0.03) * edge)
             + ambient(n) * mix(vec3(ao), sqrt(vec3(ao)) * vec3(1.05, 0.98, 0.95), 0.5));
     } else {
         lit = matt * (sun * max(ndl, 0.0) + ambient(n) * ao);

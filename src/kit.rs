@@ -27,22 +27,17 @@ impl Default for Worn {
     }
 }
 
-/// The colours a bike is painted in (sRGB), each chosen on its own. The
-/// fork's is on a panel of the seat tube as well; the bottle's cap is the
-/// jersey's colour.
+/// The colours chosen for a bike (sRGB): its frame's, which the rest of its
+/// paint goes with (`figure::bike_slots`), and the bottle's.
 #[derive(Debug, Clone, Copy)]
 pub struct Bike {
     pub frame: [u8; 3],
-    pub top_tube: [u8; 3],
-    pub fork: [u8; 3],
     pub bottle: [u8; 3],
 }
 
 /// The usual bike, until riders choose their own.
 pub const USUAL_BIKE: Bike = Bike {
     frame: [236, 237, 240],
-    top_tube: [18, 114, 210],
-    fork: [255, 100, 22],
     bottle: [58, 60, 65],
 };
 

@@ -9,6 +9,7 @@ rider's own colours come in when drawn, by slot (`figure.rs`, rider_slots):
 the jersey's two colours, dark and light; gloves, socks, shoes, shorts; the
 helmet, its rear band, the lens, the hair.
 """
+import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,7 @@ import numpy as np
 import pyfqmr
 from scipy.spatial import cKDTree
 
+import grips
 import human as H
 from atlas import Surface, build, plain, srgb
 from brushes import mix, noise, smooth, words
@@ -29,15 +31,6 @@ KIT_SET, GEAR_SET, HEAD_SET = 0, 1, 2
 JERSEY, SECOND, DARK, LIGHT = range(4)
 GLOVES, SOCKS, SHOES, SHORTS = range(4)
 HELMET, BAND, TINT, HAIR = range(4)
-
-# How the hands close on the hoods (`human.py`): each finger's joints
-# (degrees) and how far it is spread, the thumb's (axis and degrees), and
-# where the hand is. Worked out from the distance to the hood, the lever and
-# the bar of `bike.py`: the pads of the fingers, the thumb and the palm lie
-# on them, and nothing goes more than about a millimetre in.
-CURLS = {2: (48, 73, 34, 0), 3: (45, 65, 33, 0), 4: (57, 57, 36, 0), 5: (45, 37, 32, 1)}
-THUMB = [(-0.114, -0.461, 0.86, 16.8), (-0.553, -0.868, -0.072, 25.9), (-0.553, -0.868, -0.072, 26.6)]
-HAND_AT = (-0.0235, -0.0063, 0.0037, 17.6, 66.9, -7.8)
 
 
 # --- a fine surface to read from ------------------------------------------------
@@ -158,7 +151,7 @@ def skinned(name, src, mesh, faces, paint, detail=None, rim=0.0, **kw):
     if rim:
         parts.append(edge)
     for q in parts:
-        q.bones, q.weights = four(src.of(q.pos, src.m["w"], q.nrm if q is part else None))
+        q.bones, q.weights = four(src.of(q.pos, src.m["all"], q.nrm if q is part else None))
     return parts
 
 
@@ -185,19 +178,22 @@ class Figure:
     """The body riding, finer than MakeHuman's, and where its parts are."""
 
     def __init__(self):
-        b = H.ride(H.standing(), CURLS, THUMB, HAND_AT)
+        # (the hands closed on the hoods: `grips.py`)
+        with open(os.path.join(H.HERE, "grips.json")) as g:
+            grip = json.load(g)
+        b = H.ride(H.standing(), grips.Hand().fingers(np.array(grip["bend"])), np.array(grip["hand"]))
         self.joint, self.b = b.joint, b
         body = ~b.eyeball[b.face].any(1)
         face, corner = b.face[body], b.uv[b.corner[body]]
         self.eyes = [b.pos[b.eyeball & (b.stand[:, 2] * s > 0)].mean(0) for s in (1, -1)]
-        extra = np.hstack([b.stand, b.w])
+        extra = np.hstack([b.stand, b.w, b.all])
         pos, quads, extra = H.subdivide(b.pos, face, extra)
         c = np.concatenate([np.stack([corner[:, k], corner[:, [k, (k + 1) % 4]].mean(1), corner.mean(1),
                                       corner[:, [k, (k + 3) % 4]].mean(1)], 1) for k in range(4)])
         tri = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
         cor = np.concatenate([c[:, [0, 1, 2]], c[:, [0, 2, 3]]])
         good = (tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])
-        at = {"q": slice(0, 3), "w": slice(3, 3 + H.BONES)}
+        at = {"q": slice(0, 3), "w": slice(3, 3 + H.BONES), "all": slice(3 + H.BONES, None)}
         self.mesh = H.Mesh(pos, tri[good], extra, at).keep(np.ones(good.sum(), bool))
         r = H.pose()
         self.rest = r
@@ -294,7 +290,8 @@ def skin_parts(f, arm, leg, collar):
         uv = src.texture(p, way)
         g = H.look_up(bumps, uv[:, 0], uv[:, 1])
         w = src.of(p, m["w"], way)
-        deep = np.where(w[:, H.HEAD] + w[:, H.NECK] > 0.5, 0.35, 1.5)[:, None]
+        deep = np.where(w[:, H.HEAD] + w[:, H.NECK] > 0.5, 0.35, 1.5)
+        deep = mix(deep, 0.6, w[:, list(H.HAND)].sum(1))[:, None]
         return unit(n + (a * g[:, :1] + b * g[:, 1:2]) * deep)
 
     from atlas import to_linear
@@ -327,9 +324,9 @@ def skin_parts(f, arm, leg, collar):
         mask = np.zeros((len(p), 4))
         return Surface(c, rough, 0.0, mask, height * (1 - hair) + height2)
 
-    def region(field, faces, name, density):
+    def region(field, faces, name, density, **kw):
         got = m.cut(field)
-        return skinned(name, src, got, faces, paint, normal, density=density, kind=SKIN)
+        return skinned(name, src, got, faces, paint, normal, density=density, kind=SKIN, **kw)
     k = 0.35 if FAST else 1.0
     out = []
     gap = 0.018      # how far the skin goes on under the cloth
@@ -338,7 +335,8 @@ def skin_parts(f, arm, leg, collar):
     away = lambda x: np.where(x < -0.5, 1.0, x)
     out += region(np.maximum(-collar - gap, np.where(arm > leg, 1, -1) * 0 - 1), int(9000 * k), "head", 1.9)
     out += region(np.maximum(-arm - gap, hand), int(2600 * k), "forearms", 0.95)
-    out += region(-hand, int(6400 * k), "hands", 1.35)
+    # (their fingers open and close: little of the shade between them stays)
+    out += region(-hand, int(6400 * k), "hands", 1.35, open=0.65)
     shin = np.max([f.limb(q, w, "lowerleg01", "foot", [H.SHIN[i], H.FOOT[i]], i) for i in (0, 1)], 0)
     sock = (shin - SOCK_TOP) * 0.44
     out += region(np.maximum(-leg - gap, sock - gap), int(3200 * k), "legs", 0.95)
@@ -415,7 +413,7 @@ def gloves(f):
         return Surface(np.ones((k, 3)) * (0.9 + 0.2 * g - 0.3 * hem)[:, None], np.full(k, 0.8), 0.0, mask,
                        0.0002 * g - 0.0005 * smooth(0.0012, 0, np.abs(e + 0.0045)))
     # (They cast no shade on the hands: those are mostly bare.)
-    return skinned("gloves", src, fine.cut(past), 900 if FAST else 2600, paint, rim=0.0016, occlude=False, density=0.55, kind=GLOVE, slots=GEAR_SET)
+    return skinned("gloves", src, fine.cut(past), 900 if FAST else 2600, paint, rim=0.0016, occlude=False, open=0.65, density=0.55, kind=GLOVE, slots=GEAR_SET)
 
 
 # --- the race suit ------------------------------------------------------------------

@@ -2,6 +2,7 @@
 //! material); negative colour components mark parts tinted per instance.
 //! Materials are listed at `OBJECT_FS` in `shaders.rs`.
 
+use super::hands;
 use super::math::*;
 
 pub const VERTEX_STRIDE: usize = 10;
@@ -1472,6 +1473,9 @@ pub struct Joints {
     /// right hand; mirrored for the left): with the wrist and grip it lays
     /// the hand on the bar it holds.
     pub hand_side: [V3; 2],
+    /// How far each joint of the right hand's fingers is turned, in the
+    /// hand's frame (`hands.rs`); the left's mirror them.
+    pub fingers: [V3; 15],
     pub neck_base: V3,
     pub head: V3,
     /// The head's forward, up and right.
@@ -1489,15 +1493,16 @@ impl Joints {
     }
 }
 
-/// A way of holding the bar, in the bike's terms for the right hand: the
-/// middle of its fist, the way the hand reaches from the wrist, and its
-/// sideways direction (index finger towards little finger). A hand stays
+/// A way of holding the bar (`hands.rs`), in the bike's terms for the right
+/// hand: the middle of its fist, the way the hand reaches from the wrist,
+/// its sideways direction (index finger towards little finger), and how far
+/// each finger joint is turned from the hand as it is modelled. A hand stays
 /// as it is on the bar, its fingers closed round it, and the wrist gives.
-#[derive(Clone, Copy)]
-struct Grip {
-    at: V3,
-    reach: V3,
-    side: V3,
+pub struct Grip {
+    pub at: V3,
+    pub reach: V3,
+    pub side: V3,
+    pub turns: [V3; 15],
 }
 
 /// Where the bars sit from where they are drawn (forward, up, in the
@@ -1513,39 +1518,6 @@ pub const fn on_bars(p: V3) -> V3 {
     [p[0] + BAR_SHIFT[0], p[1] + BAR_SHIFT[1], p[2]]
 }
 
-// Each of these lays the hand of `tools/figures/rider.py`, closed as it is,
-// on the bars of `bike.py`: the palm and the pads of the fingers a few
-// millimetres off at most, and nothing inside the bar.
-
-/// On the brake hoods, as the hand is modelled: the palm along the hood, the
-/// thumb round its inside, two fingers over the lever and two under it.
-const GRIP_HOODS: Grip = Grip {
-    at: on_bars([0.607, 0.884, 0.2]),
-    reach: [0.8373, -0.4299, -0.3379],
-    side: [0.0935, -0.4963, 0.8631],
-};
-/// On the tops, either side of the stem: the bar runs across the hand,
-/// index finger towards the stem.
-const GRIP_TOPS: Grip = Grip {
-    at: on_bars([0.4734, 0.8801, 0.1098]),
-    reach: [0.6060, -0.7375, -0.2981],
-    side: [0.7033, 0.3217, 0.6340],
-};
-/// In the drops, tucked: round the hook of the drop, where it curves down
-/// and back across the hand, index finger at the top (the forearms lie
-/// low, and stay in line with the hands).
-const GRIP_HOOK: Grip = Grip {
-    at: on_bars([0.5738, 0.7926, 0.2036]),
-    reach: [0.8120, -0.5328, -0.2383],
-    side: [-0.1826, -0.6198, 0.7632],
-};
-/// In the drops, sprinting out of the saddle: along the bottom of the
-/// drop, index finger in front (the arms come down to it from above).
-const GRIP_DROPS: Grip = Grip {
-    at: on_bars([0.5643, 0.7833, 0.2031]),
-    reach: [0.6844, -0.7028, -0.1943],
-    side: [-0.3502, -0.5505, 0.7578],
-};
 /// From the wrist to the middle of the bar in the fist.
 pub const HAND_REACH: f32 = 0.058;
 /// The furthest the bar comes from a shoulder, as a share of the whole
@@ -1700,19 +1672,18 @@ pub fn joints(p: &RiderPose) -> Joints {
         * (1.0 - smoothstep(0.75, 0.95, p.effort));
     let hoods = (1.0 - drops - tops).max(0.0);
     let held = [
-        (hoods, GRIP_HOODS),
-        (tops, GRIP_TOPS),
-        (tuck, GRIP_HOOK),
-        (sprint, GRIP_DROPS),
+        (hoods, &hands::HOODS),
+        (tops, &hands::TOPS),
+        (tuck, &hands::HOOK),
+        (sprint, &hands::DROPS),
     ];
-    // How far the elbows bend (the angle inside each), by where the hands
-    // are: about 40 degrees from straight on the hoods and a little less
-    // on the tops, relaxed as riders hold them riding (bike fits measure
-    // 20 to 30 degrees, but holding still); most in the drops, and more
-    // the harder the rider works; more standing on the hoods, high over
-    // the bar.
+    // How far the elbows bend (the angle inside each, with the hand in line
+    // with the forearm), by where the hands are: relaxed on the hoods, as
+    // riders hold them riding, and a little less on the tops; most in the
+    // drops, and more the harder the rider works; more standing on the
+    // hoods, high over the bar.
     let elbow_angle =
-        (hoods * (137.0 - 29.0 * stand) + tops * 142.0 + tuck * 105.0 + sprint * 88.0
+        (hoods * (126.0 - 21.0 * stand) + tops * 137.0 + tuck * 108.0 + sprint * 92.0
             - 10.0 * hard)
             .to_radians();
 
@@ -1732,6 +1703,11 @@ pub fn joints(p: &RiderPose) -> Joints {
         wrist[k] = sub(grip[k], scale(norm(mix(|g| g.reach)), HAND_REACH));
         hand_side[k] = scale(norm(mix(|g| g.side)), side);
     }
+
+    let fingers = std::array::from_fn(|i| {
+        held.iter()
+            .fold([0.0; 3], |sum, (w, g)| add(sum, scale(g.turns[i], *w)))
+    });
 
     // The back arches from the pelvis to the shoulders; the chest breathes,
     // deeper and faster the harder the effort. Sprinting, the chest drops
@@ -1865,6 +1841,7 @@ pub fn joints(p: &RiderPose) -> Joints {
         wrist,
         grip,
         hand_side,
+        fingers,
         neck_base: add(shoulders, scale(back_dir, 0.02)),
         head,
         head_axes: [hf, hu, hr],

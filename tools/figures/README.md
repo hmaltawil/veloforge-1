@@ -26,6 +26,10 @@ poses (`--pose steady|low|stand|sprint`), kit (`--kit`) and level of detail
 - `human.py`: MakeHuman's body as a lean racer, bent into the riding pose
   with its hands closed on the hoods.
 - `rider.py`: the rider: skin, suit, helmet, glasses, shoes, socks, gloves.
+- `grips.py`: how the hands hold the bars: lays the hand on the bar for each
+  hold and closes its fingers round it, into `grips.json` (read by `rider.py`)
+  and `src/gfx/hands.rs` (read by the app). Run it after changing the bars or
+  the arms, then write `poses.json` and make the rider again.
 - `poses.json`: the app's bones at rest and in a few poses, so that the
   models fit them. After changing the rest pose or the skeleton in
   `src/gfx/mesh.rs` or `body.rs`, write it again and make the rider again:

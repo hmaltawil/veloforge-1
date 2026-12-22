@@ -5,10 +5,17 @@
 //! `tools/figures/rider.py`, which reads that pose from
 //! `tools/figures/poses.json` (written by `figure.rs`'s `write_poses`).
 
+use super::hands;
 use super::math::*;
 use super::mesh::{joints, Joints, RiderPose};
 
 pub const BONES: usize = 17;
+/// The bones of the fingers, after those: per hand (right, then left) three
+/// a finger from its root, thumb to little finger.
+pub const FINGERS: usize = 30;
+/// Last, each forearm's lower end, which turns over with its hand.
+pub const TWIST: usize = BONES + FINGERS;
+pub const ALL_BONES: usize = TWIST + 2;
 pub const PELVIS: usize = 0;
 pub const SPINE: usize = 1;
 pub const CHEST: usize = 2;
@@ -137,13 +144,73 @@ pub fn rest_inverse() -> [M4; BONES] {
     frames(&joints(&rest_pose())).map(|m| rigid_inverse(&m))
 }
 
+/// A turn by `turn` (its axis, as long as its angle) about the point `o`,
+/// in the right hand's frame; or its mirror image, in the left's (which has
+/// its sideways the other way).
+fn turn_at(o: V3, turn: V3, left: bool) -> M4 {
+    let (o, turn) = if left {
+        ([o[0], o[1], -o[2]], [-turn[0], -turn[1], turn[2]])
+    } else {
+        (o, turn)
+    };
+    let angle = len(turn);
+    let axis = scale(turn, 1.0 / angle.max(1e-6));
+    let (s, c) = angle.sin_cos();
+    let mut m = [0.0; 16];
+    for i in 0..3 {
+        let mut e = [0.0; 3];
+        e[i] = 1.0;
+        let col = add(
+            add(scale(e, c), scale(cross(axis, e), s)),
+            scale(axis, axis[i] * (1.0 - c)),
+        );
+        m[4 * i..4 * i + 3].copy_from_slice(&col);
+    }
+    let moved = transform(&m, [o[0], o[1], o[2], 0.0]);
+    for i in 0..3 {
+        m[12 + i] = o[i] - moved[i];
+    }
+    m[15] = 1.0;
+    m
+}
+
+/// How far `b` is turned from `a`, about the direction `axis` of what both
+/// move.
+fn turn_about(a: &M4, b: &M4, axis: V3) -> f32 {
+    let col = |m: &M4, i: usize| norm([m[4 * i], m[4 * i + 1], m[4 * i + 2]]);
+    let d = |i: usize, j: usize| dot(col(a, i), col(b, j));
+    let skew = [d(2, 1) - d(1, 2), d(0, 2) - d(2, 0), d(1, 0) - d(0, 1)];
+    2.0 * dot(skew, axis).atan2(1.0 + d(0, 0) + d(1, 1) + d(2, 2))
+}
+
+/// A turn by `a` about x.
+fn turn_x(a: f32) -> M4 {
+    let (s, c) = a.sin_cos();
+    [
+        1.0, 0.0, 0.0, 0.0, 0.0, c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ]
+}
+
 /// The matrices that bend the rider into the pose `j`: each bone's
 /// frame now, after the inverse of its frame at rest.
-pub fn skinning(rest_inverse: &[M4; BONES], j: &Joints) -> [M4; BONES] {
+pub fn skinning(rest_inverse: &[M4; BONES], j: &Joints) -> [M4; ALL_BONES] {
     let now = frames(j);
-    let mut out = [[0.0; 16]; BONES];
+    let mut out = [[0.0; 16]; ALL_BONES];
     for b in 0..BONES {
         out[b] = mul(&now[b], &rest_inverse[b]);
+    }
+    for (k, hand) in HAND.into_iter().enumerate() {
+        for finger in 0..5 {
+            let mut m = now[hand];
+            for i in 3 * finger..3 * finger + 3 {
+                m = mul(&m, &turn_at(hands::PIVOTS[i], j.fingers[i], k == 1));
+                out[BONES + 15 * k + i] = mul(&m, &rest_inverse[hand]);
+            }
+        }
+        let arm = FOREARM[k];
+        let rest = &rest_inverse[arm];
+        let twist = turn_about(&out[arm], &out[hand], norm([rest[0], rest[4], rest[8]]));
+        out[TWIST + k] = mul(&mul(&now[arm], &turn_x(twist)), rest);
     }
     out
 }

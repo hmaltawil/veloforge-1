@@ -20,6 +20,10 @@ mod fields;
 #[cfg(lab_figures)]
 #[path = "../../../src/gfx/figure.rs"]
 mod figure;
+// How the hands hold the bars (build.sh sets lab_hands when the code has it).
+#[cfg(lab_hands)]
+#[path = "../../../src/gfx/hands.rs"]
+mod hands;
 #[path = "../../../src/gfx/impostor.rs"]
 mod impostor;
 // The Japanese scenery's trees and buildings (build.sh sets lab_japanese
@@ -130,15 +134,13 @@ pub extern "C" fn figure_len(which: usize, part: usize) -> u32 {
 }
 
 /// Choose the colours (0xRRGGBB): the jersey, the helmet, the bike's
-/// frame, top tube, fork and bottle; and whether gloves are worn.
+/// frame and bottle; and whether gloves are worn.
 #[cfg(lab_figures)]
 #[no_mangle]
 pub extern "C" fn set_colours(
     jersey: u32,
     helmet: u32,
     frame: u32,
-    top_tube: u32,
-    fork: u32,
     bottle: u32,
     gloves: u32,
 ) {
@@ -153,8 +155,6 @@ pub extern "C" fn set_colours(
     let rider = figure::rider_slots(&figure::Kit::new(jersey, &worn));
     let bike = kit::Bike {
         frame: rgb(frame),
-        top_tube: rgb(top_tube),
-        fork: rgb(fork),
         bottle: rgb(bottle),
     };
     let bike = figure::bike_slots(&bike, jersey);
@@ -168,7 +168,7 @@ pub extern "C" fn slots_ptr() -> *const f32 {
 }
 
 /// Pose the rider and the bike. `lean` and `grade` are in degrees.
-/// Afterwards `bones_ptr` holds the bones of the rider (17) and the bike
+/// Afterwards `bones_ptr` holds the bones of the rider (49) and the bike
 /// (6).
 #[cfg(lab_figures)]
 #[no_mangle]

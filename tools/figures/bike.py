@@ -41,6 +41,7 @@ PLAIN, LACQUER, LAMP, LENS = 0, 3, 4, 5
 BLACK = srgb("17181a")
 RUBBER = srgb("1b1b1d")
 ALLOY = srgb("8e9299")
+WHITE = np.array([0.86, 0.87, 0.89])
 STEEL = srgb("a9acb2")
 
 
@@ -141,9 +142,10 @@ def frame():
         patch = smooth(-e, e, s_seat - 0.405) * (1 - behind) * (x < -0.05)
         patch *= 1 - blue
         mask[:, ACCENT] = blue
-        mask[:, FLAME] = patch
-        fade = smooth(0.415, 0.505, s_seat)
-        base = np.where(patch[:, None] > 0.5, (0.74 + 0.26 * fade)[:, None], base)
+        # (white above, a haze of the slot's colour rising into it)
+        haze = 1 - smooth(0.408, 0.500, s_seat)
+        mask[:, FLAME] = patch * haze
+        bare = patch * (1 - haze)
         # The name, up the down tube, and small on the stays.
         side = np.sign(z)
         rel = t.p[:, :2] - DOWN0
@@ -167,8 +169,8 @@ def frame():
         rest = 1 - np.clip(ink, 0, 1)
         mask[:, ACCENT] *= rest
         mask[:, FLAME] *= rest
-        mask[:, MAIN] = np.clip(rest - mask[:, ACCENT] - mask[:, FLAME], 0, 1)
-        base = mix(base, np.ones(3) * 0.10, tone)
+        mask[:, MAIN] = np.clip(rest - mask[:, ACCENT] - mask[:, FLAME] - bare * rest, 0, 1)
+        base = mix(mix(base, WHITE, bare), np.ones(3) * 0.10, tone)
         return Surface(base, rough, 0.0, mask)
 
     return solid("frame", f, (REAR_X - 0.05, 0.22, 0), (0.45, 0.875, 0.08), 0.0022 if FAST else 0.0012,
@@ -217,11 +219,10 @@ def fork():
         s = (t.p[:, :2] - np.array([0.418, 0.700])) @ unit(np.array([0.566, 0.350]) - np.array([0.418, 0.700]))
         w = smooth(-0.0004, 0.0004, s - 0.038)
         mask = np.zeros((len(x), 4))
-        mask[:, FLAME], mask[:, MAIN] = w, 1 - w
-        fade = 1 - smooth(0.05, 0.36, s)
-        # (it deepens towards the hub: the same for any colour)
-        shade = np.repeat((0.70 + 0.30 * fade)[:, None], 3, 1)
-        return Surface(mix(np.ones((len(x), 3)), shade, w), np.full(len(x), 0.20), 0.0, mask)
+        # White, a haze of the slot's colour coming up it from the hub.
+        haze = smooth(0.07, 0.35, s) * w
+        mask[:, FLAME], mask[:, MAIN] = haze, 1 - w
+        return Surface(mix(np.ones((len(x), 3)), WHITE, w - haze), np.full(len(x), 0.20), 0.0, mask)
 
     return solid("fork", f, (0.36, 0.30, 0), (0.62, 0.77, 0.075), 0.002 if FAST else 0.0011, 4200, paint,
                  symmetric=True, bone=STILL, slots=FRAME_SET, kind=LACQUER)
@@ -321,12 +322,40 @@ def saddle():
 
 # --- bars -------------------------------------------------------------------------
 
+# What the hands hold (the right side's; `grips.py` fits the hand to it):
+# the tape's path, from the tops to the end of the drop; the lever and the
+# shift paddle behind it; and the hood.
+TAPE = [(0.4455, 0.9242, 0.098, 0.0120, 0.0215), (0.4482, 0.9238, 0.130, 0.0128, 0.0170), (0.4590, 0.9225, 0.176, 0.0137, 0.0140),
+    (0.4830, 0.9210, 0.1945, 0.0137, 0.0137), (0.5170, 0.9185, 0.1990, 0.0137, 0.0137), (0.5430, 0.9100, 0.2010, 0.0137, 0.0137),
+    (0.5575, 0.8900, 0.2025, 0.0136, 0.0136), (0.5600, 0.8640, 0.2045, 0.0136, 0.0136), (0.5520, 0.8330, 0.2070, 0.0136, 0.0136),
+    (0.5290, 0.8080, 0.2090, 0.0136, 0.0136), (0.4970, 0.7980, 0.2100, 0.0136, 0.0136), (0.4620, 0.7965, 0.2100, 0.0136, 0.0136)]
+LEVER = [(0.5955, 0.9240, 0.1992, 0.0075, 0.0070), (0.6045, 0.9020, 0.1995, 0.0100, 0.0062), (0.6085, 0.8740, 0.2005, 0.0110, 0.0050),
+    (0.6045, 0.8450, 0.2025, 0.0098, 0.0045), (0.5955, 0.8200, 0.2045, 0.0080, 0.0042), (0.5890, 0.8080, 0.2055, 0.0048, 0.0036)]
+PADDLE = [(0.5900, 0.9080, 0.2010, 0.0070, 0.0030), (0.5930, 0.8800, 0.2035, 0.0105, 0.0026), (0.5905, 0.8560, 0.2045, 0.0070, 0.0022)]
+
+
+def hood_shape():
+    """The hood the hand rests on: from the bar out to a tall horn in front."""
+    body = Tube([(0.5180, 0.9135, 0.1990, 0.0150, 0.0142), (0.5420, 0.9235, 0.1992, 0.0175, 0.0152), (0.5680, 0.9320, 0.1992, 0.0185, 0.0150),
+                 (0.5865, 0.9450, 0.1985, 0.0200, 0.0146), (0.5960, 0.9640, 0.1978, 0.0190, 0.0140), (0.6004, 0.9815, 0.1971, 0.0160, 0.0125),
+                 (0.6014, 0.9875, 0.1969, 0.0105, 0.0085)],
+                lead=(0, 1, 0), square=2.3, ends=0.008)
+    chin = Tube([(0.562, 0.927, 0.1992, 0.013, 0.0110), (0.589, 0.923, 0.1992, 0.014, 0.0105), (0.600, 0.915, 0.1992, 0.009, 0.0085)], lead=(0, 1, 0), square=2.6)
+
+    return lambda q: smin(body(q), chin(q), 0.012)
+
+
+def flat_bar():
+    """The bar between the stem and the tape."""
+    return Tube([(0.4430, 0.9245, 0.0, 0.0245, 0.0098), (0.4435, 0.9245, 0.055, 0.0238, 0.0095), (0.4460, 0.9242, 0.100, 0.0205, 0.0105),
+                (0.4490, 0.9238, 0.135, 0.0150, 0.0112)], lead=(1, 0, 0), square=2.2)
+
+
 def cockpit():
     s0, s1 = steer(0.905), steer(0.946)
     clamp = Tube([st(steer(0.904), 0, 0.0245, 0.0200), st(steer(0.943), 0, 0.0235, 0.0195)], lead=(1, 0, 0), tail=0.95, square=2.8, ends=0.003)
     stem = Tube([(0.343, 0.9255, 0, 0.0165, 0.0190), (0.395, 0.9255, 0, 0.0145, 0.0165), (0.440, 0.9245, 0, 0.0115, 0.0180)], lead=(0, 1, 0), square=2.8)
-    bar = Tube([(0.4430, 0.9245, 0.0, 0.0245, 0.0098), (0.4435, 0.9245, 0.055, 0.0238, 0.0095), (0.4460, 0.9242, 0.100, 0.0205, 0.0105),
-                (0.4490, 0.9238, 0.135, 0.0150, 0.0112)], lead=(1, 0, 0), square=2.2)
+    bar = flat_bar()
 
     def f(q):
         a = np.abs(q[:, 2])
@@ -353,11 +382,6 @@ def cockpit():
     parts += bolts([((*(steer(y) - np.array([0.0232, 0.0])), 0.0), back, 0.8) for y in (0.915, 0.932)])
 
     # The tape: wound round from the tops to the ends of the drops.
-    path = [(0.4455, 0.9242, 0.098, 0.0120, 0.0215), (0.4482, 0.9238, 0.130, 0.0128, 0.0170), (0.4590, 0.9225, 0.176, 0.0137, 0.0140),
-            (0.4830, 0.9210, 0.1945, 0.0137, 0.0137), (0.5170, 0.9185, 0.1990, 0.0137, 0.0137), (0.5430, 0.9100, 0.2010, 0.0137, 0.0137),
-            (0.5575, 0.8900, 0.2025, 0.0136, 0.0136), (0.5600, 0.8640, 0.2045, 0.0136, 0.0136), (0.5520, 0.8330, 0.2070, 0.0136, 0.0136),
-            (0.5290, 0.8080, 0.2090, 0.0136, 0.0136), (0.4970, 0.7980, 0.2100, 0.0136, 0.0136), (0.4620, 0.7965, 0.2100, 0.0136, 0.0136)]
-
     def tape(t):
         s, a = t.l[:, 0], t.l[:, 1]
         turn = (s / 0.021 + a) % 1.0
@@ -370,22 +394,12 @@ def cockpit():
         mark = words("VF", (turn - 0.55) * 0.021 * 0 + (a - 0.0) * 0.08 - 0.012, (turn - 0.55) * 0.021, 0.0075, 1.3, 0.2) * (k % 2 == 0)
         return Surface(mix(base, srgb("060607"), mark), 0.66 - 0.35 * mark, 0.0, None, 0.0007 * ridge + 0.00010 * g + 0.00025 * wrinkle)
 
-    t0 = sweep("tape", path, 14, 44, tape, lead=(0, 1, 0), density=0.95, caps=(True, False))
-    end = np.array(path[-1][:3])
+    t0 = sweep("tape", TAPE, 14, 44, tape, lead=(0, 1, 0), density=0.95, caps=(True, False))
+    end = np.array(TAPE[-1][:3])
     plug = lathe("plug", [(0.0001, 0.0035), (0.0095, 0.0035), (0.0130, 0.0018), (0.0136, -0.001)], 14, plain(srgb("0b0b0c"), 0.25), density=0.6)
     m = np.eye(4)
     m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = [0, 0, 1], [0, 1, 0], [-1, 0, 0], end
     plug.moved(m)
-
-    # The hood the hand rests on: from the bar out to a tall horn in front.
-    body = Tube([(0.5180, 0.9135, 0.1990, 0.0150, 0.0142), (0.5420, 0.9235, 0.1992, 0.0175, 0.0152), (0.5680, 0.9320, 0.1992, 0.0185, 0.0150),
-                 (0.5865, 0.9450, 0.1985, 0.0200, 0.0146), (0.5960, 0.9640, 0.1978, 0.0190, 0.0140), (0.6004, 0.9815, 0.1971, 0.0160, 0.0125),
-                 (0.6014, 0.9875, 0.1969, 0.0105, 0.0085)],
-                lead=(0, 1, 0), square=2.3, ends=0.008)
-    chin = Tube([(0.562, 0.927, 0.1992, 0.013, 0.0110), (0.589, 0.923, 0.1992, 0.014, 0.0105), (0.600, 0.915, 0.1992, 0.009, 0.0085)], lead=(0, 1, 0), square=2.6)
-
-    def hood_f(q):
-        return smin(body(q), chin(q), 0.012)
 
     def hood_paint(t):
         x, y, z = t.p.T
@@ -394,11 +408,10 @@ def cockpit():
         lines = 0.5 + 0.5 * np.cos((x * 0.55 + y * 0.83) * TAU / 0.0032)
         return Surface(srgb("1c1d1f") * (0.85 + 0.3 * g)[:, None], np.full(len(x), 0.68), 0.0, None, 0.00008 * g + 0.0003 * lines * grip)
 
-    hood = solid("hood", hood_f, (0.50, 0.885, 0.175), (0.625, 1.0, 0.223), 0.0014 if FAST else 0.0008, 1700, hood_paint, density=0.9)
-    lever = sweep("lever", [(0.5955, 0.9240, 0.1992, 0.0075, 0.0070), (0.6045, 0.9020, 0.1995, 0.0100, 0.0062), (0.6085, 0.8740, 0.2005, 0.0110, 0.0050),
-                            (0.6045, 0.8450, 0.2025, 0.0098, 0.0045), (0.5955, 0.8200, 0.2045, 0.0080, 0.0042), (0.5890, 0.8080, 0.2055, 0.0048, 0.0036)],
+    hood = solid("hood", hood_shape(), (0.50, 0.885, 0.175), (0.625, 1.0, 0.223), 0.0014 if FAST else 0.0008, 1700, hood_paint, density=0.9)
+    lever = sweep("lever", LEVER,
                   14, 16, plain(srgb("0e0f11"), 0.26), lead=(1, 0, 0), square=2.5, density=0.7)
-    paddle = sweep("paddle", [(0.5900, 0.9080, 0.2010, 0.0070, 0.0030), (0.5930, 0.8800, 0.2035, 0.0105, 0.0026), (0.5905, 0.8560, 0.2045, 0.0070, 0.0022)],
+    paddle = sweep("paddle", PADDLE,
                    8, 7, plain(srgb("131417"), 0.4), lead=(1, 0, 0), square=3.0, density=0.5)
     both = np.diag([1.0, 1.0, -1.0, 1.0])
     for p in (t0, plug, hood, lever, paddle):

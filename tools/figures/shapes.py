@@ -38,6 +38,7 @@ class Part:
     copy_bones: list = None    # a bone for each copy, if they differ
     true_nrm: Callable = None  # (points, normals) -> the exact normals there
     occlude: bool = True       # casts ambient shade on the others
+    open: float = 0.0          # how much of the ambient shade on it to leave out
     bones: np.ndarray = None   # (n, 4) and weights, for skinned parts
     weights: np.ndarray = None
 

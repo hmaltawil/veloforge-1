@@ -225,8 +225,11 @@ pub fn bike_bones(p: &RiderPose, j: &Joints) -> [M4; BIKE_BONES] {
     ]
 }
 
-/// The bike's colours, and its bottle's cap (linear). The name on the frame
-/// and the bottle is black or white, whichever reads.
+/// The bike's colours, and its bottle's cap (linear), from the one chosen
+/// for the frame: the top tube is a deep shade of it, and it is the haze that
+/// the white fork and seat tube run into. On a white frame neither would
+/// show, so the paler it is the more they turn to blue and orange. The name
+/// on the frame and the bottle is black or white, whichever reads.
 pub fn bike_slots(bike: &crate::kit::Bike, cap: V3) -> Slots {
     let s = |c: [u8; 3]| srgb(c[0], c[1], c[2]);
     let ink = |c: V3| {
@@ -236,16 +239,15 @@ pub fn bike_slots(bike: &crate::kit::Bike, cap: V3) -> Slots {
             [0.80, 0.80, 0.80]
         }
     };
-    let (frame, top, fork, bottle) = (
-        s(bike.frame),
-        s(bike.top_tube),
-        s(bike.fork),
-        s(bike.bottle),
-    );
+    let (frame, bottle) = (s(bike.frame), s(bike.bottle));
+    // (as strong as its weakest part: a yellow or a pink is not pale)
+    let pale = smoothstep(0.35, 0.80, frame[0].min(frame[1]).min(frame[2]));
+    let top = lerp(scale(frame, 0.3), [0.007, 0.168, 0.644], pale);
+    let haze = lerp(frame, [1.0, 0.127, 0.007], pale);
     [
         frame,
         top,
-        fork,
+        haze,
         ink(frame),
         bottle,
         cap,
@@ -439,7 +441,7 @@ mod tests {
         assert!(tris[2] < 10_000, "{tris:?}");
         for i in 0..f.vertices.len() / STRIDE {
             let b = bound(&f, i);
-            assert!(b.iter().all(|&(k, _)| k < super::super::body::BONES));
+            assert!(b.iter().all(|&(k, _)| k < super::super::body::ALL_BONES));
             let sum: f32 = b.iter().map(|w| w.1).sum();
             assert!((sum - 1.0).abs() < 1e-4);
             assert!(f.vertices[i * STRIDE + 36] < 3, "no such group of slots");

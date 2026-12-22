@@ -170,8 +170,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
         <div class="row"><label for="jersey">Jersey</label><input id="jersey" type="color" value="#e8204e"><output></output></div>
         <div class="row"><label for="helmet">Helmet</label><input id="helmet" type="color" value="#4d5055"><output></output></div>
         <div class="row"><label for="paint">Frame</label><input id="paint" type="color" value="#ecedf0"><output></output></div>
-        <div class="row"><label for="toptube">Top tube</label><input id="toptube" type="color" value="#1272d2"><output></output></div>
-        <div class="row"><label for="fork">Fork</label><input id="fork" type="color" value="#ff6416"><output></output></div>
         <div class="row"><label for="bottle">Bottle</label><input id="bottle" type="color" value="#3a3c41"><output></output></div>
       </section>
       <section style="margin-top:18px">
@@ -457,7 +455,7 @@ function figure(which) {
     return { value: t };
   };
   const uniforms = {
-    u_bones: { value: new Float32Array(17 * 16) }, u_slots: { value: new Float32Array(36) },
+    u_bones: { value: new Float32Array(49 * 16) }, u_slots: { value: new Float32Array(36) },
     u_fig_colour: map(4, true), u_fig_surface: map(5, false), u_fig_mask: map(6, false),
   };
   const vs = FIG_HEAD + APP.FIGURE_VS.replace("uniform mat4 u_vp;", "");
@@ -466,7 +464,7 @@ function figure(which) {
   mesh.customDepthMaterial = make(FIG_DEPTH);
   mesh.frustumCulled = false; mesh.castShadow = true;
   rig.add(mesh);
-  return { mesh, lods, uniforms, first: which ? 17 * 16 : 0, bones: which ? 6 : 17, slots: which ? 36 : 0 };
+  return { mesh, lods, uniforms, first: which ? 49 * 16 : 0, bones: which ? 6 : 49, slots: which ? 36 : 0 };
 }
 let bootMs = 0;
 function setDetail(k) {
@@ -507,7 +505,7 @@ const P = { cad: 88, crank: 90, stand: 0, tuck: 0, lean: 0, grade: 0, effort: 1 
 let time = 0;
 const hex = (id) => parseInt($(id).value.slice(1), 16);
 function setColours() {
-  wasm.set_colours(hex("jersey"), hex("helmet"), hex("paint"), hex("toptube"), hex("fork"), hex("bottle"), $("gloves").checked ? 1 : 0);
+  wasm.set_colours(hex("jersey"), hex("helmet"), hex("paint"), hex("bottle"), $("gloves").checked ? 1 : 0);
   for (const f of [riderFig, raceFig]) f.uniforms.u_slots.value.set(f32(wasm.slots_ptr() + 4 * f.slots, 36));
 }
 function posePose() {
@@ -548,7 +546,7 @@ for (const k of Object.keys(P)) {
 }
 function setVal(k, v) { P[k] = v; $(k).value = v; $(`${k}-o`).textContent = fmt[k](v); }
 $("detail").addEventListener("change", (e) => setDetail(+e.target.value));
-for (const id of ["jersey", "helmet", "paint", "toptube", "fork", "bottle", "gloves"]) $(id).addEventListener("input", setColours);
+for (const id of ["jersey", "helmet", "paint", "bottle", "gloves"]) $(id).addEventListener("input", setColours);
 $("wire").addEventListener("change", (e) => { for (const m of [riderFig.mesh.material, raceFig.mesh.material]) m.wireframe = e.target.checked; });
 for (const id of ["showbike", "showbody"]) $(id).addEventListener("change", showParts);
 $("bones").addEventListener("change", (e) => { if (!e.target.checked) jointDots.clear(); });

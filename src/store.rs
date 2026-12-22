@@ -23,9 +23,6 @@ pub struct Settings {
     pub jersey: [u8; 3],
     /// Your bike's frame colour.
     pub bike_colour: [u8; 3],
-    pub top_tube_colour: [u8; 3],
-    /// The fork, and the panel of the seat tube that matches it.
-    pub fork_colour: [u8; 3],
     /// The rest of the kit: helmet, gloves, socks and shoes.
     pub helmet_colour: [u8; 3],
     pub glove_colour: [u8; 3],
@@ -185,18 +182,7 @@ impl Settings {
     pub fn bike(&self) -> crate::kit::Bike {
         crate::kit::Bike {
             frame: self.bike_colour,
-            top_tube: self.top_tube_colour,
-            fork: self.fork_colour,
             bottle: self.bottle_colour,
-        }
-    }
-
-    /// Colours that go with a frame chosen before the top tube and the
-    /// fork had their own: a darker shade of it, and white.
-    fn match_frame(&mut self) {
-        if self.bike_colour != crate::kit::USUAL_BIKE.frame {
-            self.top_tube_colour = self.bike_colour.map(|c| (c as f32 * 0.6) as u8);
-            self.fork_colour = crate::kit::USUAL_BIKE.frame;
         }
     }
 
@@ -235,8 +221,6 @@ impl Default for Settings {
             auto_start: false,
             jersey: crate::kit::USUAL[0],
             bike_colour: crate::kit::USUAL_BIKE.frame,
-            top_tube_colour: crate::kit::USUAL_BIKE.top_tube,
-            fork_colour: crate::kit::USUAL_BIKE.fork,
             helmet_colour: crate::kit::USUAL[1],
             glove_colour: crate::kit::USUAL[2],
             gloves: false,
@@ -396,9 +380,6 @@ impl Store {
             }
         };
         store.settings.renew_kit();
-        if !text.contains("\"fork_colour\"") {
-            store.settings.match_frame();
-        }
         store
     }
 
@@ -472,26 +453,6 @@ mod tests {
     /// Saved settings from before the separate graphics settings keep their
     /// level; changing one part shows Custom, and matching a level again
     /// names it.
-    /// A frame painted before the top tube and fork had colours of their
-    /// own gets ones that go with it; once saved, they stay as chosen.
-    #[test]
-    fn an_old_bike_gets_a_matching_top_tube_and_fork() {
-        let dir = std::env::temp_dir().join(format!("veloforge-bike-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("state.json");
-        std::fs::write(&path, r#"{"settings":{"bike_colour":[10,20,200]}}"#).unwrap();
-        let mut store = Store::load(&path);
-        assert_eq!(store.settings.top_tube_colour, [6, 12, 120]);
-        assert_eq!(store.settings.fork_colour, crate::kit::USUAL_BIKE.frame);
-        store.settings.fork_colour = [1, 2, 3];
-        std::fs::write(&path, serde_json::to_string(&store).unwrap()).unwrap();
-        assert_eq!(Store::load(&path).settings.fork_colour, [1, 2, 3]);
-        std::fs::write(&path, "{}").unwrap();
-        let usual = Store::load(&path).settings.bike();
-        assert_eq!(usual.fork, crate::kit::USUAL_BIKE.fork);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
     #[test]
     fn graphics_follow_the_level_until_set_on_their_own() {
         use crate::gfx::{Graphics, Quality};

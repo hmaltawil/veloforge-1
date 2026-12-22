@@ -213,7 +213,9 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/figure.rs`: the rider and the race bike, textured models read from
   `assets/figures` and bent by bones on the graphics card (`FIGURE_VS`,
   `FIGURE_FS`), and the colours they are painted in; `src/gfx/body.rs` is
-  the rider's skeleton, `joints` in `mesh.rs` the pose.
+  the rider's skeleton (fingers too), `joints` in `mesh.rs` the pose, and
+  `src/gfx/hands.rs` how the hands hold the bars (written by
+  `tools/figures/grips.py`).
   The models are made by the Python scripts in `tools/figures` (see its
   README; it renders them in Blender too): change those, not the files
 - `src/gfx/preview.rs`: Settings' preview of your rider and bike on their

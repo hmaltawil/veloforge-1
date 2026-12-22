@@ -286,34 +286,14 @@ def turn_about(o, axis, a):
     return m
 
 
-def close_hands(b, curls, thumb):
-    """The fingers closed round the brake hoods: each joint bent by its
-    angle (degrees), still on the standing body."""
-    n = len(FINGERS)
-    mats = [np.eye(4)] * BONES
-    for side, s in ((0, "R"), (1, "L")):
-        sign = 1 - 2 * side
-        # Bent about the line of the knuckles, towards the palm.
-        k = lambda f, j: b.joint[f"finger{f}-{j}.{s}____head"]
-        across = unit(k(5, 1) - k(2, 1))
-        for f in range(1, 6):
-            m = np.eye(4)
-            for j in range(1, 4):
-                if f == 1:
-                    axis, a = np.array(thumb[j - 1][:3], float), thumb[j - 1][3]
-                    # (given in the hand's own: along it, out of its back, across)
-                    along = unit(k(3, 1) - b.joint[f"wrist.{s}____head"])
-                    back = np.cross(across, along) * sign
-                    axis = axis[0] * along + axis[1] * back + axis[2] * across
-                    m = m @ turn_about(k(f, j), axis * sign, np.radians(a))
-                else:
-                    a, spread = curls[f][j - 1], curls[f][3] if j == 1 else 0
-                    along = unit(k(f, 2) - k(f, 1))
-                    back = np.cross(across, along) * sign
-                    m = m @ turn_about(k(f, j), back, np.radians(spread) * sign) @ turn_about(k(f, j), across * sign, np.radians(-a))
-                mats = mats + [m]
-    moved = np.einsum("kij,nj->nki", np.array(mats)[:, :3, :3], b.stand) + np.array(mats)[None, :, :3, 3]
+def close_hands(b, fingers):
+    """The fingers closed as `fingers` moves the right hand's (`grips.py`),
+    and the left's the same way, still on the standing body."""
+    mirror = np.diag([1.0, 1, -1, 1])
+    mats = np.concatenate([[np.eye(4)] * BONES, fingers, mirror @ fingers @ mirror])
+    moved = np.einsum("kij,nj->nki", mats[:, :3, :3], b.stand) + mats[None, :, :3, 3]
     out = (b.w[:, :, None] * moved).sum(1)
+    n = len(FINGERS)
     w = b.w[:, :BONES].copy()
     for side in range(2):
         w[:, HAND[side]] += b.w[:, BONES + side * n:BONES + (side + 1) * n].sum(1)
@@ -365,10 +345,12 @@ def mush(rest, bent, tri, rounds=24):
     return c + np.einsum("nij,ni->nj", fc, local)
 
 
-def ride(b, curls, thumb, hand_at):
-    """The body bent into the riding pose (`b.pos`)."""
+def ride(b, fingers, hand):
+    """The body bent into the riding pose (`b.pos`), its fingers closed by
+    `fingers` and its hands lying in their frames as `hand` lays the right."""
+    mirror = np.diag([1.0, 1, -1, 1])
     r = pose()
-    stand, w = close_hands(b, curls, thumb)
+    stand, w = close_hands(b, fingers)
     seg = stand_segments(b)
     ln = rest_lengths(r)
     mats, stretched = [], np.zeros_like(stand)
@@ -378,11 +360,13 @@ def ride(b, curls, thumb, hand_at):
         now = r["frames"][i].copy()
         now[:3, :3] = now[:3, :3] / np.linalg.norm(now[:3, :3], axis=0)
         k = 1.0 if i == HEAD or i in HAND else ln[i] / np.linalg.norm(c - a)
-        if i in HAND:
-            now = hand_frame(now, HAND.index(i), hand_at)
         q = (stand - bind[:3, 3]) @ bind[:3, :3]
         stretched += w[:, i:i + 1] * ((q * [k, 1, 1]) @ bind[:3, :3].T + bind[:3, 3])
-        mats.append(now @ np.linalg.inv(bind))
+        lay = now @ np.linalg.inv(bind)
+        if i in HAND:
+            lay = r["frames"][HAND[0]] @ hand
+            lay = mirror @ lay @ mirror if i == HAND[1] else lay
+        mats.append(lay)
     b.hand_mats = [mats[h] for h in HAND]
     bent = carry(stretched, w, mats)
     tri = triangles(b.face)
@@ -390,27 +374,16 @@ def ride(b, curls, thumb, hand_at):
     # The hands and head only turned: they stay exactly as they were.
     keep = np.clip(w[:, list(HAND) + [HEAD]].sum(1) * 2 - 1, 0, 1)[:, None]
     b.pos = soft * (1 - keep) + bent * keep
-    b.w = w
+    # Each forearm's lower end turns over with its hand (body.rs, TWIST).
+    twist = np.zeros((len(stand), 2))
+    for k in range(2):
+        a, c = r["elbow"][k], r["wrist"][k]
+        s = np.clip((b.pos - a) @ (c - a) / ((c - a) @ (c - a)), 0, 1)
+        twist[:, k] = b.w[:, FOREARM[k]] * s
+        b.w[:, FOREARM[k]] -= twist[:, k]
+    b.w, b.all = w, np.hstack([b.w, twist])
     b.tri = tri
     return b
-
-
-def hand_frame(m, k, at):
-    """The hand's frame on the hood: `at` moves it (forward, up, outward)
-    and turns it (degrees: nose down, rolled inward, toed in)."""
-    from scipy.spatial.transform import Rotation
-    side = 1 - 2 * k
-    out = m.copy()
-    nose, roll, toe = np.radians(at[3:])
-    # z, right: nose down is a turn about -z.
-    turn = (Rotation.from_rotvec([0, side * toe, 0]) * Rotation.from_rotvec([0, 0, -nose])
-            * Rotation.from_rotvec([side * roll, 0, 0])).as_matrix()
-    # From level: along forward, across (index to little finger) outward.
-    x, z = np.array([1.0, 0, 0]), np.array([0, 0, 1.0])
-    out[:3, 0], out[:3, 2] = turn @ x, turn @ z
-    out[:3, 1] = np.cross(out[:3, 2], out[:3, 0])
-    out[:3, 3] += [at[0], at[1], side * at[2]]
-    return out
 
 
 # --- finer, and cut ------------------------------------------------------------

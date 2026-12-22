@@ -355,7 +355,7 @@ def ambient(parts, size, k, reach, rays=96):
             hit = scene.run((pos + n * 0.0006).astype(np.float32), d.astype(np.float32),
                             dists=np.full(len(pos), reach, np.float32), query="OCCLUDED")
             seen += np.asarray(hit) < 0
-        out[yy, xx] = seen / rays
+        out[yy, xx] = seen / rays * (1 - p.open) + p.open
         have[yy, xx] = True
     near = ndimage.distance_transform_edt(~have, return_distances=False, return_indices=True)
     out = ndimage.gaussian_filter(out[near[0], near[1]], 0.7)

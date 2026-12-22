@@ -7,12 +7,12 @@
 //! Falls back to the software view in `world.rs` if anything goes wrong
 //! (see [`GpuWorld::error`]).
 
-// The aero road bike.
 mod body;
 mod buildings;
 mod fields;
 mod figure;
 mod flora;
+mod hands;
 mod impostor;
 mod japanese;
 mod lettering;
