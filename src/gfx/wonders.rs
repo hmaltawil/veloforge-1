@@ -340,22 +340,55 @@ mod tests {
         assert!(count(FALL, MODELS) > 8);
     }
 
-    /// Nothing solid stands on the road or hangs low over it, but the rings
-    /// it runs through.
+    /// Nothing solid stands on any stretch of road or hangs low over one, but
+    /// the rings the road runs through, on routes of every kind; and their
+    /// feet are clear of other stretches that pass close by.
     #[test]
     fn the_road_is_clear() {
-        let (geo, w) = wonders();
-        for w in w.iter().filter(|w| w.model < SOLID && w.model != GATE) {
-            let near = geo.nearest(w.at[0], w.at[2]);
-            let road = geo.route.at(near.d).ele;
-            let ok = match w.model {
-                m if m < SPIRE => {
-                    w.at[1] - 1.8 * w.scale[1] as f64 > road + 20.0 || near.dist > 200.0
+        use crate::routegen::{Hills, RandomRoute};
+        let mut routes = vec![wonders().0.route.clone()];
+        for shape in crate::route::Shape::ALL {
+            for (seed, km) in [(1, 5), (2, 15), (3, 15), (4, 30)] {
+                let r = RandomRoute {
+                    seed,
+                    scenery: Scenery::Otherworld,
+                    km,
+                    hills: Hills::Hilly,
+                    shape,
                 }
-                m if m < GATE => near.dist > 8.0 + 0.24 * w.scale[0] as f64,
-                _ => near.dist > (ow::GREAT_RADIUS * w.scale[0]) as f64,
-            };
-            assert!(ok, "{w:?}, {:.0} m from the road", near.dist);
+                .route();
+                routes.extend([r.reversed(), r]);
+            }
+        }
+        // The Alpe's hairpins, close above one another.
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/alpe_d_huez.gpx");
+        let xml = std::fs::read_to_string(path).unwrap();
+        let mut alpe = crate::route::parse_gpx(&xml, "alpe", "Alpe").unwrap();
+        alpe.scenery = Some(Scenery::Otherworld);
+        routes.push(alpe.to_route());
+        for r in routes {
+            let geo = RouteGeo::new(&r);
+            assert!(geo.wonders.iter().any(|w| w.model == GATE), "{}", r.name);
+            for w in geo.wonders.iter().filter(|w| w.model < SOLID) {
+                let (s, c) = (-w.rot as f64).sin_cos();
+                for p in r.points() {
+                    let (dx, dz) = (p.x - w.at[0], p.z - w.at[2]);
+                    let off = dx.hypot(dz);
+                    let ok = match w.model {
+                        m if m < SPIRE => {
+                            off > 1.3 * w.scale[0] as f64
+                                || w.at[1] - 1.2 * w.scale[1] as f64 > p.ele + 15.0
+                        }
+                        m if m < GATE => off > 4.0 + 0.24 * w.scale[0] as f64,
+                        GATE => {
+                            let (across, along) = (dx * c - dz * s, dx * s + dz * c);
+                            along.abs() > 3.0 || !(4.5..15.0).contains(&across.abs())
+                        }
+                        _ => off > (ow::GREAT_RADIUS * w.scale[0]) as f64,
+                    };
+                    assert!(ok, "{}: {w:?}, {off:.0} m from the road", r.name);
+                }
+            }
         }
     }
 }

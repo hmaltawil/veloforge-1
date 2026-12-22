@@ -1692,8 +1692,7 @@ impl GpuWorld {
 
         let look = look(route.scenery, scene.sky);
         // How the world answers you: as you turn the pedals, as hard as you
-        // push,
-        // easing off when you stop.
+        // push, easing off when you stop.
         let you = scene.riders.first();
         let effort = you.map_or(0.0, |r| if r.pedalling { r.effort } else { 0.0 });
         self.pulse += (effort - self.pulse) * (1.0 - (-dt as f32 * 1.2).exp());
@@ -1845,7 +1844,12 @@ impl GpuWorld {
             let block = first + k as f64;
             let seed = terrain_hash(block as i64, 11, route.seed);
             let part = |n: u32| ((seed >> (8 * n)) & 255) as f32 / 255.0;
-            let c = route.at((block + 0.5) * stretch);
+            let middle = (block + 0.5) * stretch;
+            let c = route.at(middle);
+            // Over the highest of the road they circle, should it climb.
+            let over = (-6..=6)
+                .map(|k| route.at(middle + 45.0 * k as f64).ele)
+                .fold(c.ele, f64::max);
             let turn = if seed & 1 == 0 { 1.0f32 } else { -1.0 };
             for (calf, l) in [(0.0f32, 46.0 + 22.0 * part(1)), (1.0, 19.0)] {
                 let (rx, rz) = (150.0 + 80.0 * part(2), 95.0 + 60.0 * part(3));
@@ -1860,7 +1864,7 @@ impl GpuWorld {
                         a.sin() * (rz + calf * 16.0),
                     ]
                 };
-                let centre = rp(c.x, c.ele, c.z);
+                let centre = rp(c.x, over, c.z);
                 let (p, q) = (at(a), at(a + turn * 0.02));
                 let fwd = norm(sub(q, p));
                 let right = norm(cross(fwd, [0.0, 1.0, 0.0]));

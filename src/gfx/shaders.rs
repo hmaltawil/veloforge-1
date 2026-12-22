@@ -494,7 +494,8 @@ void main() {
         float rise = smoothstep(0.0, 0.2, d.y);
         if (u_stars > 0.0) {
             // The Milky Way: a faint, dusty band of light across the sky.
-            float band = exp(-pow(dot(d, normalize(vec3(0.5, 0.45, -0.74))) * 4.0, 2.0));
+            float off = dot(d, normalize(vec3(0.5, 0.45, -0.74))) * 4.0;
+            float band = exp(-off * off);
             float dust = fbm_hash(vec2(atan(d.x, d.z) * 6.0, d.y * 9.0));
             c += vec3(0.5, 0.56, 0.75) * band * (0.35 + 0.9 * dust * dust) * 0.035 * u_stars * rise;
             float st = star_layer(d, 150.0, 0.982) * 1.6 + star_layer(d, 310.0, 0.975 - 0.02 * band) * 0.55;

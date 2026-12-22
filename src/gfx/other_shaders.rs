@@ -1,7 +1,7 @@
 //! Otherworld's GLSL: its sky (the ringed planet, its moons, nebula and
 //! aurora), its ground and its road; and what the shared shaders
 //! (`shaders.rs`) use of it where `OTHERWORLD` is defined. Its programs are
-//! compiled only when that scenery is first ridden (`GlState::otherworld`),
+//! compiled only when that scenery is first ridden (`GlState::enter_world`),
 //! so the others' shaders stay as they are.
 
 /// Before every one of its shaders.
@@ -28,9 +28,8 @@ uniform float u_planet_lum;
 const vec3 GLOW = vec3(0.09, 0.8, 0.74);
 const vec3 EMBER = vec3(1.0, 0.42, 0.09);
 
-// Rings of light running out from the rider, one for every three turns
-// of the pedals (slow enough never to flicker), fading over some thirty
-// metres.
+// Rings of light running out from the rider, one for every three turns of
+// the pedals (slow enough never to flicker), fading over some thirty metres.
 float pulse_wave(vec3 p) {
     float d = length(p.xz - u_rider.xz);
     if (d > 70.0) return 0.0;
@@ -39,9 +38,8 @@ float pulse_wave(vec3 p) {
     return u_pulse.z * exp(-d / 15.0) * (0.03 + ring) * smoothstep(0.6, 2.4, d);
 }
 
-// Banded stone: layers of cream, rose, plum and rust, each its own
-// thickness, bending a little across the land;
-// `y` is how far up through them.
+// Banded stone: layers of cream, rose, plum and rust, each its own thickness,
+// bending a little across the land; `y` is how far up through them.
 vec3 stone_layers(float y, float soft) {
     float a = vnoise(vec2(y, 1.7));
     float b = vnoise(vec2(y * 3.1, 8.3));
@@ -195,7 +193,8 @@ void main() {
         if (u_stars > 0.0) {
             // A nebula right across the sky, rose and blue-green, dark
             // lanes of dust through it.
-            float band = exp(-pow(dot(d, normalize(vec3(0.62, 0.5, 0.4))) * 2.3, 2.0));
+            float off = dot(d, normalize(vec3(0.62, 0.5, 0.4))) * 2.3;
+            float band = exp(-off * off);
             vec2 q = vec2(atan(d.x, d.z) * 1.6, d.y * 3.2);
             float gas = fbm(q * 1.7 + 3.0);
             float dust = fbm3(q * 3.1 + gas * 1.4 + 11.0);
@@ -471,14 +470,17 @@ void main() {
         mirror = mix(mirror, pl.rgb, 0.5 * pl.a);
         lit = mix(lit, mirror, fres * paved * (0.5 + 0.4 * u_wet) * (1.0 - 0.5 * joint));
         vec3 hv3 = normalize(view + u_sun);
-        lit += u_sun_col * vis * pow(max(dot(nr, hv3), 0.0), 380.0) * fres * 6.0 * paved;
+        // (The sun's own glare: none where cloud or fog hides it.)
+        float seen = 1.0 - smoothstep(0.55, 0.85, u_clouds);
+        lit += u_sun_col * vis * seen * pow(max(dot(nr, hv3), 0.0), 380.0) * fres * 6.0 * paved;
     }
     // After dark the quartz carries light, and sparks of it run on ahead
     // of the rider.
     float ahead = v - u_rider_d;
     vec3 pc = u_pulse_col;
     if (inlaid > 0.0) {
-        float spark = pow(fract(ahead / 34.0 - u_time * 0.55), 14.0);
+        float run = fract(ahead / 34.0 - u_time * 0.55);
+        float spark = pow(run, 14.0) * (1.0 - smoothstep(0.975, 1.0, run));
         spark *= smoothstep(-6.0, 4.0, ahead) * (1.0 - smoothstep(60.0, 220.0, ahead));
         float flow = 0.7 + 0.3 * sin(v * 0.12 - u_time * 1.4);
         lit += mix(GLOW, pc, exp(-abs(ahead) / 45.0)) * inlaid * u_life * (0.62 * flow + 2.6 * spark);
