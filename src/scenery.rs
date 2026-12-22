@@ -10,6 +10,7 @@
 
 use crate::gfx::mountains;
 use crate::route::Scenery;
+use crate::sound::{Caller, Sounds};
 use std::ops::Range;
 
 /// Everything that makes one scenery.
@@ -44,6 +45,8 @@ pub struct Spec {
     /// (`gfx/other_shaders.rs`), and the great things that stand and hang
     /// along its roads (`gfx/wonders.rs`).
     pub otherworld: bool,
+    /// What it sounds like as you ride (its water too, by `water`).
+    pub sounds: Sounds,
     pub routes: RouteStyle,
     /// The simple 3D view (no detailed graphics).
     pub simple: Simple,
@@ -287,6 +290,31 @@ const HILLS: Spec = Spec {
         grass: [[0.036, 0.09, 0.02], [0.08, 0.15, 0.036], [0.16, 0.16, 0.06]],
     },
     otherworld: false,
+    sounds: Sounds {
+        leaves: 0.8,
+        brook: 0.0,
+        hum: false,
+        callers: [
+            &[
+                (Caller::Blackbird, 16.0),
+                (Caller::Chaffinch, 13.0),
+                (Caller::GreatTit, 15.0),
+                (Caller::Skylark, 19.0),
+                (Caller::Cuckoo, 75.0),
+                (Caller::WoodPigeon, 40.0),
+            ],
+            &[
+                (Caller::Blackbird, 9.0),
+                (Caller::WoodPigeon, 30.0),
+                (Caller::Cricket, 9.0),
+            ],
+            &[
+                (Caller::Cricket, 5.0),
+                (Caller::Cricket, 7.0),
+                (Caller::Owl, 45.0),
+            ],
+        ],
+    },
     routes: RouteStyle {
         names: (
             &[
@@ -367,6 +395,32 @@ const LAKE: Spec = Spec {
         ],
     },
     otherworld: false,
+    sounds: Sounds {
+        leaves: 0.6,
+        brook: 0.0,
+        hum: false,
+        callers: [
+            &[
+                (Caller::Duck, 22.0),
+                (Caller::Blackbird, 17.0),
+                (Caller::Chaffinch, 16.0),
+                (Caller::GreatTit, 18.0),
+                (Caller::Cuckoo, 80.0),
+                (Caller::WoodPigeon, 45.0),
+            ],
+            &[
+                (Caller::Duck, 30.0),
+                (Caller::Blackbird, 11.0),
+                (Caller::Frogs, 16.0),
+                (Caller::Cricket, 12.0),
+            ],
+            &[
+                (Caller::Frogs, 9.0),
+                (Caller::Cricket, 7.0),
+                (Caller::Owl, 50.0),
+            ],
+        ],
+    },
     routes: RouteStyle {
         names: (
             &[
@@ -446,6 +500,29 @@ const ALPINE: Spec = Spec {
         ],
     },
     otherworld: false,
+    sounds: Sounds {
+        leaves: 0.9,
+        brook: 0.8,
+        hum: false,
+        callers: [
+            &[
+                (Caller::Cowbells, 13.0),
+                (Caller::Chaffinch, 24.0),
+                (Caller::GreatTit, 26.0),
+                (Caller::Cuckoo, 85.0),
+            ],
+            &[
+                (Caller::Cowbells, 18.0),
+                (Caller::Blackbird, 18.0),
+                (Caller::Cricket, 14.0),
+            ],
+            &[
+                (Caller::Owl, 40.0),
+                (Caller::Cricket, 12.0),
+                (Caller::Cowbells, 60.0),
+            ],
+        ],
+    },
     routes: RouteStyle {
         names: (
             &[
@@ -525,6 +602,25 @@ const COAST: Spec = Spec {
         ],
     },
     otherworld: false,
+    sounds: Sounds {
+        leaves: 0.35,
+        brook: 0.0,
+        hum: false,
+        callers: [
+            &[
+                (Caller::Gull, 12.0),
+                (Caller::Gull, 27.0),
+                (Caller::Skylark, 35.0),
+                (Caller::Chaffinch, 38.0),
+            ],
+            &[
+                (Caller::Gull, 22.0),
+                (Caller::Blackbird, 28.0),
+                (Caller::Cricket, 12.0),
+            ],
+            &[(Caller::Cricket, 7.0), (Caller::Owl, 80.0)],
+        ],
+    },
     routes: RouteStyle {
         names: (
             &[
@@ -608,6 +704,32 @@ const JAPAN: Spec = Spec {
         ],
     },
     otherworld: false,
+    sounds: Sounds {
+        leaves: 0.6,
+        brook: 0.35,
+        hum: false,
+        callers: [
+            &[
+                (Caller::BushWarbler, 15.0),
+                (Caller::GreatTit, 20.0),
+                (Caller::WoodPigeon, 50.0),
+                (Caller::Skylark, 45.0),
+                (Caller::TempleBell, 150.0),
+            ],
+            &[
+                (Caller::EveningCicada, 8.0),
+                (Caller::EveningCicada, 13.0),
+                (Caller::BushWarbler, 40.0),
+                (Caller::TempleBell, 70.0),
+            ],
+            &[
+                (Caller::BellCricket, 7.0),
+                (Caller::Cricket, 11.0),
+                (Caller::Frogs, 10.0),
+                (Caller::Owl, 70.0),
+            ],
+        ],
+    },
     routes: RouteStyle {
         names: (
             &[
@@ -684,6 +806,16 @@ const OTHERWORLD: Spec = Spec {
         ],
     },
     otherworld: true,
+    sounds: Sounds {
+        leaves: 0.15,
+        brook: 0.0,
+        hum: true,
+        callers: [
+            &[(Caller::BellTree, 13.0), (Caller::Leviathan, 42.0)],
+            &[(Caller::BellTree, 12.0), (Caller::Leviathan, 36.0)],
+            &[(Caller::BellTree, 9.0), (Caller::Leviathan, 32.0)],
+        ],
+    },
     routes: RouteStyle {
         names: (
             &[

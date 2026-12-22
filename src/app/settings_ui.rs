@@ -3,6 +3,7 @@
 //! explanation where one is needed, and the control on the right).
 
 use super::*;
+use crate::sound::{ChainSound, TyreSound};
 use crate::store::HrBasis;
 use crate::units::Units;
 
@@ -1101,11 +1102,70 @@ impl App {
     }
 
     fn settings_sound(&mut self, ui: &mut egui::Ui) {
-        let player = self.sound.player();
+        let problem = self.sound.problem();
+        let listening = self.ride_sound.listening();
         let s = &mut self.store.settings;
         let mut changed = false;
-        let mut test = false;
-        let mut volume = None;
+        let (mut test, mut listen) = (false, false);
+        let slider = |ui: &mut egui::Ui, v: &mut f32, least: f32| {
+            ui.add(
+                egui::Slider::new(v, least..=1.0)
+                    .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+            )
+            .changed()
+        };
+        card(ui, "The ride", |ui| {
+            changed |= row(
+                ui,
+                "Ride sounds",
+                "The road and the land around you, as you ride through them. M switches them on \
+                 and off during a ride.",
+                |ui| checkbox(ui, &mut s.ride_sounds, "Play the sounds of the ride").changed(),
+            );
+            changed |= row(
+                ui,
+                "Wind",
+                "The air past your ears, louder the faster you ride and softer behind another \
+                 rider.",
+                |ui| slider(ui, &mut s.wind_volume, 0.0),
+            );
+            changed |= row(
+                ui,
+                "Chain",
+                "The chain at your cadence, and the freewheel when you coast.",
+                |ui| slider(ui, &mut s.chain_volume, 0.0),
+            );
+            changed |= row(ui, "Chain sound", "", |ui| {
+                let options = ChainSound::ALL.map(|c| (c, c.label(), c.hint()));
+                segmented(ui, &mut s.chain_sound, &options)
+            });
+            changed |= row(
+                ui,
+                "Tyres and gears",
+                "The tyres on the road, and gear changes.",
+                |ui| slider(ui, &mut s.bike_volume, 0.0),
+            );
+            changed |= row(ui, "Tyre sound", "", |ui| {
+                let options = TyreSound::ALL.map(|t| (t, t.label(), t.hint()));
+                segmented(ui, &mut s.tyre_sound, &options)
+            });
+            changed |= row(
+                ui,
+                "The land",
+                "Birds, insects, water, rain and bells: each scenery has its own, by day, at \
+                 sunset and at night.",
+                |ui| slider(ui, &mut s.land_volume, 0.0),
+            );
+            row(ui, "", "", |ui| {
+                listen = ui
+                    .add_enabled(
+                        s.ride_sounds,
+                        egui::Button::new(if listening { "Stop" } else { "Listen" }),
+                    )
+                    .on_hover_text("A few seconds of your route, with a stretch of coasting")
+                    .clicked();
+            });
+        });
         card(ui, "Audio cues", |ui| {
             changed |= row(
                 ui,
@@ -1114,36 +1174,30 @@ impl App {
                  the trainer disconnects.",
                 |ui| checkbox(ui, &mut s.sounds, "Play audio cues").changed(),
             );
-            row(ui, "Volume", "", |ui| {
+            changed |= row(ui, "Volume", "", |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut s.volume, 0.05..=1.0)
-                                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
-                        )
-                        .changed()
-                    {
-                        volume = Some(s.volume);
-                    }
+                    let changed = slider(ui, &mut s.volume, 0.05);
                     test = ui.button("Test").clicked();
-                });
-                if player.is_none() {
-                    ui.colored_label(
-                        Color32::from_rgb(240, 150, 80),
-                        crate::sound::install_hint(),
-                    );
-                }
+                    changed
+                })
+                .inner
             });
         });
-        if let Some(v) = volume {
-            self.sound.set_volume(v);
-            changed = true;
+        if let Some(why) = problem {
+            ui.colored_label(
+                Color32::from_rgb(240, 150, 80),
+                format!("No sound: {why}. {}", crate::sound::install_hint()),
+            );
+        }
+        if changed {
+            self.sound.set_volume(self.store.settings.volume);
+            self.mark_dirty();
         }
         if test {
             self.sound.play(Cue::Done);
         }
-        if changed {
-            self.mark_dirty();
+        if listen {
+            self.ride_sound.listen(!listening);
         }
     }
 

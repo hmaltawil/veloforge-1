@@ -772,6 +772,8 @@ pub struct GpuWorld {
     /// How far its next ring of light has got (0 to 1), and the cranks' angle
     /// it was worked out from.
     rings: f32,
+    /// How many have set out so far (each is heard too).
+    pub rings_sent: u32,
     crank: f32,
     /// Frames drawn since the route's first land arrived (see
     /// [`GpuWorld::land_ready`]).
@@ -808,6 +810,7 @@ impl Default for GpuWorld {
             wonders: Default::default(),
             pulse: 0.0,
             rings: 0.0,
+            rings_sent: 0,
             crank: 0.0,
             land_frames: 0,
         }
@@ -976,7 +979,7 @@ fn terrain_hash(a: i64, b: i64, seed: u64) -> u64 {
 
 /// Which side of the route its inside is on: +1 right of the direction of
 /// travel, -1 left (where a lake lies, if the route circles one).
-fn inside_of(route: &Route) -> f64 {
+pub fn inside_of(route: &Route) -> f64 {
     let area: f64 = route
         .points()
         .windows(2)
@@ -992,6 +995,8 @@ fn inside_of(route: &Route) -> f64 {
 fn wrap_angle(a: f64) -> f64 {
     (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
 }
+
+pub use wonders::gates;
 
 impl GpuWorld {
     /// Why the GPU renderer gave up, if it did.
@@ -1696,7 +1701,11 @@ impl GpuWorld {
             // cranks ease level when coasting: that sends none.)
             let turned = (r.crank - self.crank).rem_euclid(std::f32::consts::TAU);
             if r.pedalling && turned < std::f32::consts::PI {
-                self.rings = (self.rings + turned / (3.0 * std::f32::consts::TAU)).fract();
+                self.rings += turned / (3.0 * std::f32::consts::TAU);
+                if self.rings >= 1.0 {
+                    self.rings = self.rings.fract();
+                    self.rings_sent = self.rings_sent.wrapping_add(1);
+                }
             }
             self.crank = r.crank;
         }

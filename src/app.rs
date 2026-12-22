@@ -36,6 +36,7 @@ mod postcard;
 mod progress_screen;
 mod recording;
 mod ride_screen;
+mod ride_sound;
 mod segments;
 mod settings_ui;
 mod sync;
@@ -275,6 +276,7 @@ pub struct App {
     calib: Option<CalibUi>,
     details: Option<RideDetails>,
     sound: Sound,
+    ride_sound: ride_sound::RideSound,
     gpu: GpuWorld,
     /// The window has a depth buffer, so the GPU view can run.
     gpu_capable: bool,
@@ -423,7 +425,7 @@ impl App {
         }
         cc.egui_ctx
             .set_zoom_factor(store.settings.ui_scale.clamp(0.5, 3.0));
-        let sound = Sound::new(paths.data.join("sounds"), store.settings.volume);
+        let sound = Sound::new(&paths.data.join("sounds"), store.settings.volume);
         let dev = devices::spawn(cc.egui_ctx.clone());
         let s = &store.settings;
         dev.send(Cmd::SetMass(s.rider_kg + s.bike_kg));
@@ -479,6 +481,7 @@ impl App {
             calib: None,
             details: None,
             sound,
+            ride_sound: Default::default(),
             gpu: GpuWorld::default(),
             gpu_capable: depth_buffer && cc.gl.is_some(),
             gpu_reported: false,
@@ -1438,6 +1441,7 @@ impl eframe::App for App {
         self.pump_events();
         self.auto_start();
         self.tick_ride();
+        self.hear_ride(ctx);
         // The land for the next ride is built while it is chosen (on Home,
         // say), so the 3D view has it sooner.
         let s = &self.store.settings;
@@ -1559,7 +1563,7 @@ impl App {
         // would start a ride nobody can see).
         if self.tab == Tab::Ride && !self.dialog_open() && !ctx.egui_wants_keyboard_input() {
             // Consume the keys so a focused button is not activated as well.
-            let (space, up, down, v, n, c, f) = ctx.input_mut(|i| {
+            let (space, up, down, v, n, c, f, m) = ctx.input_mut(|i| {
                 let none = egui::Modifiers::NONE;
                 (
                     i.consume_key(none, egui::Key::Space),
@@ -1569,12 +1573,16 @@ impl App {
                     i.consume_key(none, egui::Key::N),
                     i.consume_key(none, egui::Key::C),
                     i.consume_key(none, egui::Key::F),
+                    i.consume_key(none, egui::Key::M),
                 )
             });
             // F: the frame rate counter on or off.
             if f {
                 self.store.settings.show_fps = !self.store.settings.show_fps;
                 self.mark_dirty();
+            }
+            if m {
+                self.mute_ride();
             }
             // Shifting: + (or =, the same key without Shift) or ], and - or [;
             // the number pad's + and - too.
