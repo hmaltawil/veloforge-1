@@ -69,4 +69,5 @@ assets = [
     ["packaging/icons/veloforge-256.png", "usr/share/icons/hicolor/256x256/apps/veloforge.png", "644"],
     ["packaging/icons/veloforge.svg", "usr/share/icons/hicolor/scalable/apps/veloforge.svg", "644"],
     ["README.md", "usr/share/doc/veloforge/", "644"],
+    ["packaging/THIRD-PARTY.txt", "usr/share/doc/veloforge/", "644"],
 ]

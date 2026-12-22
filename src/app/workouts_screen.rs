@@ -56,6 +56,7 @@ impl App {
                                     cadence: None,
                                 },
                             ],
+                            notes: Vec::new(),
                         });
                         self.selected_workout = Some(id);
                         self.editing = true;
@@ -184,12 +185,9 @@ impl App {
                         ui.label(RichText::new("Schedule on").color(theme::TEXT_DIM));
                         date_picker(ui, &mut self.schedule_date);
                         if ui.button("Add to calendar").clicked() {
-                            self.store.plan.push(PlannedWorkout {
-                                date: self.schedule_date,
-                                workout_id: id.clone(),
-                                done: false,
-                                skipped: false,
-                            });
+                            self.store
+                                .plan
+                                .push(PlannedWorkout::new(self.schedule_date, id.clone()));
                             self.mark_dirty();
                             self.notify(format!(
                                 "Scheduled {} on {}",
@@ -380,8 +378,17 @@ impl App {
             .chars()
             .map(|c| if c.is_alphanumeric() { c } else { '_' })
             .collect();
-        let path = dir.join(format!("{}.zwo", slug.trim_matches('_')));
-        match crate::disk::write(&path, crate::workout::to_zwo(w).as_bytes()) {
+        let slug = slug.trim_matches('_');
+        let zwo = crate::workout::to_zwo(w);
+        // Never over another file: "Name.zwo", then "Name (2).zwo".
+        let path = (1..100)
+            .map(|n| match n {
+                1 => dir.join(format!("{slug}.zwo")),
+                n => dir.join(format!("{slug} ({n}).zwo")),
+            })
+            .find(|p| std::fs::read(p).map_or(!p.exists(), |old| old == zwo.as_bytes()))
+            .unwrap_or_else(|| dir.join(format!("{slug}-{}.zwo", Local::now().timestamp())));
+        match crate::disk::write(&path, zwo.as_bytes()) {
             Ok(()) => {
                 self.log_line(format!("Exported {} to {}", w.name, path.display()));
                 self.notify(format!("Saved {}", path.display()));

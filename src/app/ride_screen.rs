@@ -262,9 +262,9 @@ impl App {
                     random = ui
                         .selectable_label(false, "+ New random route")
                         .on_hover_text(format!(
-                            "{}, {} km, {} (change these in Settings → Routes)",
+                            "{}, {}, {} (change these in Settings → Routes)",
                             r.scenery.label(),
-                            r.km,
+                            units.fmt_distance(r.km as f64 * 1000.0, 0),
                             r.hills.label().to_lowercase()
                         ))
                         .clicked();
@@ -280,14 +280,16 @@ impl App {
         }
         let current = &self.routes[self.route_idx];
         let mut reversed = current.is_reversed();
-        let turn = ui.toggle_value(&mut reversed, "Reverse").on_hover_text(
-            if current.shape() == route::Shape::Loop {
+        // Framed also while it is off, so it reads as a button.
+        let turn = ui
+            .add(egui::Button::selectable(reversed, "Reverse").frame_when_inactive(true))
+            .on_hover_text(if current.shape() == route::Shape::Loop {
                 "Ride the loop the other way round"
             } else {
                 "Ride from the finish back to the start"
-            },
-        );
-        if turn.changed() {
+            });
+        if turn.clicked() {
+            reversed = !reversed;
             let base = current.base_id().to_string();
             self.choose_route(if reversed {
                 format!("{base}{}", route::REVERSED)
@@ -1396,11 +1398,13 @@ impl App {
                 Color32::from_rgb(240, 200, 90),
             );
         } else if self.ride.state == ride::State::Paused {
+            // Between the top of the row and its captions, however short it is.
+            let above = h2 * 0.28 - 7.0;
             painter.text(
-                panel.center_top() + Vec2::new(0.0, 10.0),
-                Align2::CENTER_TOP,
+                panel.center_top() + Vec2::new(0.0, above / 2.0),
+                Align2::CENTER_CENTER,
                 "PAUSED",
-                FontId::proportional(18.0),
+                FontId::proportional((above * 0.66).clamp(12.0, 18.0)),
                 Color32::from_rgb(240, 200, 90),
             );
         }
@@ -1539,6 +1543,30 @@ impl App {
             .map(|s| s.hr.filter(|h| *h > 0.0))
             .collect();
         charts::live_chart(painter, chart, &p, &target, &hr, ftp, 600, theme::CARD);
+
+        // What the workout says at this moment, across the top of the chart.
+        let note = match (&self.ride.workout, self.ride.mode) {
+            (Some(w), Mode::Workout) => w.note_at(t),
+            _ => None,
+        };
+        if let Some(note) = note {
+            let width = (chart.width() - 60.0).min(760.0);
+            let mut job = egui::text::LayoutJob::simple(
+                note.to_string(),
+                theme::semibold(18.0),
+                hud::NOTE,
+                width,
+            );
+            job.halign = egui::Align::Center;
+            job.wrap.max_rows = 3;
+            let g = painter.layout_job(job);
+            let card = Rect::from_center_size(
+                Pos2::new(chart.center().x, chart.top() + 32.0 + g.size().y / 2.0),
+                g.size() + Vec2::new(36.0, 20.0),
+            );
+            painter.rect_filled(card, CornerRadius::same(10), theme::CARD_HI);
+            painter.galley(Pos2::new(card.center().x, card.top() + 10.0), g, hud::NOTE);
+        }
         self.trainer_warning(painter, Self::banner_rect(rect, false));
     }
 }

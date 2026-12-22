@@ -7,6 +7,7 @@ enum RowAction {
     None,
     Open,
     Upload,
+    UploadStrava,
     ShowFile,
     Delete,
 }
@@ -14,7 +15,8 @@ enum RowAction {
 impl App {
     pub(super) fn history_tab(&mut self, ui: &mut egui::Ui) {
         let mut open: Option<usize> = None;
-        let mut upload: Option<(String, String)> = None;
+        let mut upload: Option<String> = None;
+        let mut strava: Option<String> = None;
         let mut delete = None;
         let mut show_file = None;
         ui.add_space(4.0);
@@ -51,18 +53,40 @@ impl App {
         }
         let units = self.store.settings.units;
         let icu = self.icu_creds.is_set();
+        let order = self.find_bar(ui);
+        if order.is_empty() {
+            ui.add_space(30.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("No rides found").size(18.0));
+                ui.label(
+                    RichText::new("Nothing fits this search. Clear shows every ride again.")
+                        .color(theme::TEXT_DIM),
+                );
+            });
+            return;
+        }
+        // How many rides each month has, found or not.
+        let month_of = |i: usize| {
+            let d = self.store.history[i].start;
+            (d.year(), d.month())
+        };
+        let mut in_month: BTreeMap<(i32, u32), usize> = BTreeMap::new();
+        for i in 0..self.store.history.len() {
+            *in_month.entry(month_of(i)).or_default() += 1;
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 // Clear of the scroll bar floating over the right edge.
                 ui.set_max_width(ui.available_width() - 14.0);
                 let wide = ui.available_width() > 1150.0;
+                // Room for where each ride was uploaded, if any is.
+                let uploads = icu
+                    || self.strava_creds.is_connected()
+                    || (self.store.history.iter())
+                        .any(|h| h.icu_id.is_some() || h.strava_id.is_some());
                 // Newest first, a card for each month.
-                let order: Vec<usize> = (0..self.store.history.len()).rev().collect();
-                for month in order.chunk_by(|&a, &b| {
-                    let (x, y) = (&self.store.history[a].start, &self.store.history[b].start);
-                    (x.year(), x.month()) == (y.year(), y.month())
-                }) {
+                for month in order.chunk_by(|&a, &b| month_of(a) == month_of(b)) {
                     let first = &self.store.history[month[0]];
                     let secs: f32 = month.iter().map(|&i| self.store.history[i].secs).sum();
                     let km: f64 = month
@@ -80,11 +104,8 @@ impl App {
                         let dot = || RichText::new("  ·  ").color(theme::TEXT_FAINT);
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new(match month.len() {
-                                1 => "1 ride".to_string(),
-                                n => format!("{n} rides"),
-                            })
-                            .color(theme::TEXT_FAINT),
+                            RichText::new(count_of(month.len(), in_month[&month_of(month[0])]))
+                                .color(theme::TEXT_FAINT),
                         );
                         ui.label(dot());
                         ui.label(RichText::new(text::total(secs)).color(theme::measure::TIME));
@@ -118,11 +139,10 @@ impl App {
                                     );
                                 }
                                 let h = &self.store.history[i];
-                                match self.history_row(ui, h, wide, icu) {
+                                match self.history_row(ui, h, wide, icu, uploads) {
                                     RowAction::Open => open = Some(i),
-                                    RowAction::Upload => {
-                                        upload = Some((h.file.clone(), h.name.clone()))
-                                    }
+                                    RowAction::Upload => upload = Some(h.file.clone()),
+                                    RowAction::UploadStrava => strava = Some(h.file.clone()),
                                     RowAction::ShowFile => show_file = Some(h.file.clone()),
                                     RowAction::Delete => delete = Some(i),
                                     RowAction::None => {}
@@ -133,11 +153,7 @@ impl App {
                 }
             });
         if let Some(i) = open {
-            let summary = self.store.history[i].clone();
-            let activity = std::fs::read_to_string(&summary.file)
-                .map_err(|e| format!("Could not open {}: {e}", summary.file))
-                .and_then(|x| crate::activity::parse_tcx(&x).map_err(|e| e.to_string()));
-            self.details = Some(RideDetails { summary, activity });
+            self.open_ride(self.store.history[i].clone());
         }
         if let Some(file) = show_file {
             let dir = Path::new(&file)
@@ -149,9 +165,64 @@ impl App {
         if let Some(i) = delete {
             self.modal = Some(Modal::ConfirmDelete(i));
         }
-        if let Some((file, name)) = upload {
-            self.icu_upload(file, name);
+        if let Some(file) = upload {
+            self.icu_upload(&file);
         }
+        if let Some(file) = strava {
+            self.strava_upload(&file);
+        }
+    }
+
+    /// The row to find rides with, and the rides it finds, newest first (as
+    /// places in the store's history).
+    fn find_bar(&mut self, ui: &mut egui::Ui) -> Vec<usize> {
+        let history = &self.store.history;
+        let order = self.history_find.rides(
+            history,
+            text::today(),
+            |h| self.route_ridden(h),
+            |id| self.workout_category(id).map(Category::label),
+        );
+        let years: std::collections::BTreeSet<i32> =
+            history.iter().map(|h| h.start.year()).collect();
+        let years: Vec<i32> = years.into_iter().rev().collect();
+        let secs: f32 = order.iter().map(|&i| history[i].secs).sum();
+        let km: f64 = order.iter().map(|&i| history[i].distance_m).sum();
+        let mut count = count_of(order.len(), history.len());
+        if !order.is_empty() && ui.available_width() > 1150.0 {
+            count += &format!(
+                "  ·  {}  ·  {}",
+                text::total(secs),
+                self.store.settings.units.fmt_distance(km, 0)
+            );
+        }
+        self.history_find.bar(ui, &years, &count);
+        ui.add_space(12.0);
+        order
+    }
+
+    /// The name of the route a ride was on, without its length, if the
+    /// route is still there.
+    fn route_ridden(&self, h: &Summary) -> Option<String> {
+        let id = h.route_id.as_deref()?;
+        let name = &self.routes.iter().find(|r| r.id == id)?.name;
+        Some(name.split(" · ").next().unwrap_or(name).to_string())
+    }
+
+    /// Open a ride from History: its charts, zones and segments.
+    pub(super) fn open_ride(&mut self, summary: Summary) {
+        let activity = std::fs::read_to_string(&summary.file)
+            .map_err(|e| format!("Could not open {}: {e}", summary.file))
+            .and_then(|x| crate::activity::parse_tcx(&x).map_err(|e| e.to_string()));
+        self.details = Some(RideDetails { summary, activity });
+    }
+
+    /// Whether a ride is marked to go to Strava.
+    pub(super) fn strava_waits(&self, file: &str) -> bool {
+        self.store
+            .history
+            .iter()
+            .any(|h| h.file == file && h.strava_waiting)
     }
 
     /// One ride in History: its date, name (and anything it measured), its
@@ -163,6 +234,7 @@ impl App {
         h: &ride::Summary,
         wide: bool,
         icu: bool,
+        uploads: bool,
     ) -> RowAction {
         let units = self.store.settings.units;
         let (rect, resp) =
@@ -172,6 +244,10 @@ impl App {
         } else {
             RowAction::None
         };
+        // A long history draws only the rides in view.
+        if !ui.is_rect_visible(rect) {
+            return action;
+        }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         // A painter of its own, so buttons can be added beside the painting.
         let painter = ui.painter().clone();
@@ -188,6 +264,22 @@ impl App {
         right = menu.left() - 10.0;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(menu));
         child.menu_button(RichText::new("⋯").size(16.0), |ui| {
+            if self.strava_creds.is_connected()
+                && h.strava_id.is_none()
+                && !h.strava_waiting
+                && ui.button("Upload to Strava").clicked()
+            {
+                action = RowAction::UploadStrava;
+                ui.close();
+            }
+            if icu
+                && h.icu_id.is_none()
+                && !h.icu_waiting
+                && ui.button("Upload to intervals.icu").clicked()
+            {
+                action = RowAction::Upload;
+                ui.close();
+            }
             if ui.button("Show the file").on_hover_text(&h.file).clicked() {
                 action = RowAction::ShowFile;
                 ui.close();
@@ -201,8 +293,9 @@ impl App {
                 ui.close();
             }
         });
-        // Uploads: a tick where it went, or a button to send it.
-        let status_w = 118.0;
+        // Uploads: a tick where it went, where it is still to go, or a
+        // button to send it.
+        let status_w = if uploads { 150.0 } else { 0.0 };
         let status = Rect::from_min_max(
             Pos2::new(right - status_w, rect.top()),
             Pos2::new(right, rect.bottom()),
@@ -215,11 +308,36 @@ impl App {
         if h.strava_id.is_some() {
             lines.push(("✓ Strava", Color32::from_rgb(252, 120, 60)));
         }
-        if h.icu_id.is_none() && icu {
-            let b =
-                Rect::from_center_size(Pos2::new(status.center().x, cy), Vec2::new(110.0, 24.0));
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(b));
-            if child.small_button("Upload to intervals.icu").clicked() {
+        let waits = |on: bool| if on { "Sending to" } else { "Waiting for" };
+        let mut still = Vec::new();
+        if h.icu_waiting && icu {
+            still.push(format!(
+                "{} intervals.icu",
+                waits(self.icu_queue.is_sending(&h.file))
+            ));
+        }
+        if h.strava_waiting && self.strava_creds.is_connected() {
+            still.push(format!(
+                "{} Strava",
+                waits(self.strava_queue.is_sending(&h.file))
+            ));
+        }
+        lines.extend(still.iter().map(|s| (s.as_str(), theme::TEXT_DIM)));
+        if h.icu_id.is_none() && icu && !h.icu_waiting && lines.is_empty() {
+            let b = Rect::from_center_size(
+                Pos2::new(status.right() - 60.0, cy),
+                Vec2::new(120.0, 24.0),
+            );
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(b)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            if child
+                .small_button("↑ intervals.icu")
+                .on_hover_text("Upload this ride to intervals.icu")
+                .clicked()
+            {
                 action = RowAction::Upload;
             }
         } else {
@@ -320,7 +438,10 @@ impl App {
             p.galley(r.min + Vec2::new(7.0, 3.0), g, c);
             tx = r.right() + 6.0;
         }
-        let when = text::short_date_time(h.start.naive_local());
+        let mut when = text::short_date_time(h.start.naive_local());
+        if let Some(route) = self.route_ridden(h) {
+            when += &format!("  ·  {route}");
+        }
         let g = super::home_screen::one_line(p, when, theme::regular(12.5), theme::TEXT_DIM, room);
         p.galley(
             Pos2::new(x, cy + 10.0 - g.size().y / 2.0),
@@ -342,8 +463,9 @@ impl App {
                 .history
                 .iter()
                 .any(|h| h.file == s.file && h.strava_id.is_some());
-            (done, self.strava_pending.contains(&s.file))
+            (done, self.strava_queue.is_sending(&s.file))
         });
+        let waiting = self.strava_waits(&s.file);
         let mut upload = None;
         let wid = egui::Id::unique("ride-details");
         egui::Window::new(RichText::new(&s.name).strong())
@@ -451,20 +573,38 @@ impl App {
                                     ui.spinner();
                                     ui.label("Uploading to Strava…");
                                 }
+                                Some((false, false)) if waiting => {
+                                    ui.label(
+                                        RichText::new("Waiting for Strava").color(theme::TEXT_DIM),
+                                    )
+                                    .on_hover_text(
+                                        "It goes by itself as soon as Strava can be reached",
+                                    );
+                                }
                                 Some((false, false)) if ui.button("Upload to Strava").clicked() => {
-                                    upload = Some(s.clone());
+                                    upload = Some(s.file.clone());
                                 }
                                 _ => {}
                             }
                         });
                     });
             });
-        if let Some(s) = upload {
-            self.strava_upload(&s);
+        if let Some(file) = upload {
+            self.strava_upload(&file);
         }
         if !open {
             self.details = None;
         }
+    }
+}
+
+/// "12 rides", or "3 of 12 rides" when only some of them are shown.
+fn count_of(shown: usize, of: usize) -> String {
+    let rides = if of == 1 { "ride" } else { "rides" };
+    if shown == of {
+        format!("{of} {rides}")
+    } else {
+        format!("{shown} of {of} {rides}")
     }
 }
 

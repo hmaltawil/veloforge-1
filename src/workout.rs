@@ -131,9 +131,47 @@ pub struct Workout {
     pub description: String,
     pub category: Category,
     pub steps: Vec<Step>,
+    /// What the workout says along the way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+}
+
+/// A few words from the workout's author, shown at a moment in it: "Last
+/// one: hold your cadence".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    /// Seconds into the workout, and how many it stays.
+    pub at: f32,
+    pub secs: f32,
+    pub text: String,
+}
+
+impl Note {
+    /// How long one stays that does not say.
+    const SECS: f32 = 10.0;
+
+    fn new(at: f32, secs: Option<f32>, text: &str) -> Option<Note> {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!text.is_empty() && at >= 0.0).then(|| Note {
+            at,
+            // Long enough to read while riding.
+            secs: secs.unwrap_or(Note::SECS).clamp(5.0, 120.0),
+            text,
+        })
+    }
 }
 
 impl Workout {
+    /// What the workout says at `t` seconds, if anything: the latest note
+    /// still showing.
+    pub fn note_at(&self, t: f32) -> Option<&str> {
+        self.notes
+            .iter()
+            .filter(|n| n.at <= t && t < n.at + n.secs)
+            .max_by(|a, b| a.at.total_cmp(&b.at))
+            .map(|n| n.text.as_str())
+    }
+
     pub fn segments(&self) -> Vec<Segment> {
         let mut out = Vec::new();
         let mut t = 0.0;
@@ -475,7 +513,24 @@ pub fn to_zwo(w: &Workout) -> String {
     x += &format!("  <description>{}</description>\n", esc(&w.description));
     x += "  <sportType>bike</sportType>\n  <workout>\n";
     let last = w.steps.len().saturating_sub(1);
+    let mut start = 0.0;
     for (i, step) in w.steps.iter().enumerate() {
+        let end = start + step.secs() as f32;
+        // Its notes go inside the step, timed from the step's start.
+        let notes: String = w
+            .notes
+            .iter()
+            .filter(|n| n.at >= start && (n.at < end || i == last))
+            .map(|n| {
+                format!(
+                    "      <textevent timeoffset=\"{:.0}\" message=\"{}\" duration=\"{:.0}\"/>\n",
+                    n.at - start,
+                    esc(&n.text),
+                    n.secs
+                )
+            })
+            .collect();
+        start = end;
         let line = match *step {
             Step::Steady {
                 secs,
@@ -524,7 +579,13 @@ pub fn to_zwo(w: &Workout) -> String {
                 format!("<FreeRide Duration=\"{secs}\" FlatRoad=\"0\"{}/>", cad(cadence))
             }
         };
-        x += &format!("    {line}\n");
+        if notes.is_empty() {
+            x += &format!("    {line}\n");
+        } else {
+            let tag = line[1..].split(' ').next().unwrap_or_default();
+            let open = line.trim_end_matches("/>");
+            x += &format!("    {open}>\n{notes}    </{tag}>\n");
+        }
     }
     x += "  </workout>\n</workout_file>\n";
     x
@@ -547,6 +608,9 @@ pub fn parse_zwo(xml: &str, id: &str) -> Result<Workout> {
         .find(|n| n.has_tag_name("workout"))
         .context("no <workout> element")?;
     let mut steps = Vec::new();
+    let mut notes = Vec::new();
+    // Where the step being read starts.
+    let mut start = 0.0;
     for n in wk.children().filter(|n| n.is_element()) {
         let num = |k: &str| n.attribute(k).and_then(|v| v.trim().parse::<f32>().ok());
         let secs = num("Duration").unwrap_or(0.0).round() as u32;
@@ -601,6 +665,16 @@ pub fn parse_zwo(xml: &str, id: &str) -> Result<Workout> {
             _ => continue,
         };
         if step.secs() > 0 {
+            notes.extend(
+                n.children()
+                    .filter(|c| c.tag_name().name().eq_ignore_ascii_case("textevent"))
+                    .filter_map(|c| {
+                        let num = |k: &str| c.attribute(k)?.trim().parse::<f32>().ok();
+                        let at = num("timeoffset").unwrap_or(0.0).max(0.0);
+                        Note::new(start + at, num("duration"), c.attribute("message")?)
+                    }),
+            );
+            start += step.secs() as f32;
             steps.push(step);
         }
     }
@@ -616,6 +690,7 @@ pub fn parse_zwo(xml: &str, id: &str) -> Result<Workout> {
         description: text("description"),
         category: Category::Custom,
         steps,
+        notes,
     })
 }
 
@@ -664,6 +739,7 @@ pub fn parse_erg(
     let mut file_ftp = None;
     let mut description = String::new();
     let mut rows: Vec<(f32, f32)> = Vec::new();
+    let mut notes = Vec::new();
     let mut section = String::new();
     for line in text.lines() {
         let line = line.trim().trim_start_matches('\u{feff}');
@@ -675,6 +751,20 @@ pub fn parse_erg(
             continue;
         }
         if section.contains("COURSE TEXT") {
+            // "seconds, words, seconds it stays", with tabs between them.
+            if !section.contains("END") {
+                let mut parts = line.splitn(2, |c: char| c.is_whitespace());
+                let at = parts.next().and_then(|t| t.parse::<f32>().ok());
+                let rest = parts.next().unwrap_or_default().trim();
+                let (words, secs) = match rest.rsplit_once(|c: char| c.is_whitespace()) {
+                    Some((words, last)) => match last.parse::<f32>() {
+                        Ok(secs) => (words, Some(secs)),
+                        Err(_) => (rest, None),
+                    },
+                    None => (rest, None),
+                };
+                notes.extend(at.and_then(|at| Note::new(at, secs, words)));
+            }
             continue;
         }
         if let Some((k, v)) = line.split_once('=') {
@@ -743,6 +833,7 @@ pub fn parse_erg(
         description,
         category: Category::Custom,
         steps,
+        notes,
     })
 }
 
@@ -885,6 +976,7 @@ pub fn parse_fit_workout(
             description,
             category: Category::Custom,
             steps: out,
+            notes: Vec::new(),
         },
         skipped,
     ))
@@ -948,7 +1040,15 @@ fn w(id: &str, name: &str, category: Category, description: &str, steps: Vec<Ste
         description: description.into(),
         category,
         steps,
+        notes: Vec::new(),
     }
+}
+
+/// The built-in workouts, made once: the calendar looks one up for every
+/// entry of every frame.
+pub fn builtins() -> &'static [Workout] {
+    static ALL: std::sync::OnceLock<Vec<Workout>> = std::sync::OnceLock::new();
+    ALL.get_or_init(builtin)
 }
 
 pub fn builtin() -> Vec<Workout> {
@@ -1630,5 +1730,36 @@ mod tests {
         let f = file(&[(0, vec![u8f(0, 5)]), step(0, 1, 50_000, 4, 3, 0, 0, vec![])]);
         let m = crate::fit::read(&f).unwrap();
         assert!(parse_fit_workout(&m, "x", "x", 250.0).is_err());
+    }
+
+    #[test]
+    fn a_workout_says_its_messages_when_it_should() {
+        let xml = r#"<workout_file><name>Talk</name><workout>
+            <Warmup Duration="60" PowerLow="0.4" PowerHigh="0.7">
+              <textevent timeoffset="0" message="Welcome &amp; easy   now"/>
+            </Warmup>
+            <IntervalsT Repeat="2" OnDuration="30" OffDuration="30" OnPower="1.1" OffPower="0.5">
+              <textevent timeoffset="60" message="Last one" duration="20"/>
+              <textevent timeoffset="70" message=""/>
+            </IntervalsT>
+        </workout></workout_file>"#;
+        let w = parse_zwo(xml, "talk").unwrap();
+        assert_eq!(w.note_at(0.0), Some("Welcome & easy now"));
+        assert_eq!(w.note_at(9.0), Some("Welcome & easy now"));
+        assert_eq!(w.note_at(10.0), None);
+        assert_eq!(w.note_at(119.0), None);
+        assert_eq!(w.note_at(121.0), Some("Last one"));
+        assert_eq!(w.note_at(139.0), Some("Last one"));
+        assert_eq!(w.note_at(141.0), None);
+        // Exported and read back, it says the same.
+        assert_eq!(parse_zwo(&to_zwo(&w), "talk").unwrap(), w);
+
+        let mrc = "[COURSE HEADER]\nMINUTES PERCENT\n[END COURSE HEADER]\n[COURSE DATA]\n\
+                   0 50\n5 50\n[END COURSE DATA]\n[COURSE TEXT]\n30\tSpin up to 100\t15\n\
+                   90 Relax\n[END COURSE TEXT]\n";
+        let w = parse_erg(mrc, "m", "m", 200.0, true).unwrap();
+        assert_eq!(w.note_at(44.0), Some("Spin up to 100"));
+        assert_eq!(w.note_at(46.0), None);
+        assert_eq!(w.note_at(95.0), Some("Relax"));
     }
 }

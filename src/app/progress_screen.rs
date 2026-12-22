@@ -523,7 +523,9 @@ impl App {
                             .store
                             .efforts
                             .iter()
-                            .filter(|o| o.route_id == e.route_id && o.key == e.key)
+                            .filter(|o| {
+                                o.route_id == e.route_id && crate::segment::same(&o.key, &e.key)
+                            })
                             .map(|o| o.secs)
                             .collect();
                         times.sort_by(f32::total_cmp);
@@ -649,7 +651,10 @@ impl App {
                     else {
                         continue;
                     };
-                    let count = efforts.iter().filter(|e| e.key == seg.key).count();
+                    let count = efforts
+                        .iter()
+                        .filter(|e| crate::segment::same(&e.key, &seg.key))
+                        .count();
                     let plain = ui.visuals().text_color();
                     row(
                         ui,

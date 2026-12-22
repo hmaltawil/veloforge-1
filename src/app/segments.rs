@@ -21,7 +21,7 @@ impl App {
             .efforts
             .iter()
             .chain(&self.ride_efforts)
-            .filter(|e| &e.route_id == route && e.key == key)
+            .filter(|e| &e.route_id == route && crate::segment::same(&e.key, key))
             .map(|e| e.secs)
             .reduce(f32::min)
     }

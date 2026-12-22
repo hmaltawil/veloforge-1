@@ -328,11 +328,54 @@ impl App {
         }
     }
 
+    /// Whether a dialog is over the page.
+    pub(super) fn dialog_open(&self) -> bool {
+        self.modal.is_some()
+            || self.calib.is_some()
+            || self.details.is_some()
+            || self.closing.is_some()
+            || !self.store.settings.onboarded
+    }
+
+    /// All there is in a second window on the same data.
+    pub(super) fn already_open(&self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default_margins().show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space((ui.available_height() * 0.5 - 90.0).max(20.0));
+                ui.label(
+                    RichText::new("VeloForge is already open")
+                        .font(theme::semibold(24.0))
+                        .color(theme::TEXT),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "It is in another window. Two at once would save over each other's rides.",
+                    )
+                    .color(theme::TEXT_DIM),
+                );
+                ui.add_space(16.0);
+                if ui.add(main_button("Close this window", 180.0)).clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        });
+    }
+
     pub(super) fn modals(&mut self, ctx: &egui::Context) {
         self.welcome_window(ctx);
         self.calibration_window(ctx);
+        // Esc closes a dialog the way its safe button does (Done, Keep…).
+        let esc = !ctx.egui_wants_keyboard_input()
+            && ctx.input_mut(|i| {
+                (self.modal.is_some() || self.details.is_some())
+                    && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+            });
+        if esc && self.modal.is_none() {
+            self.details = None;
+        }
         self.details_window(ctx);
-        let mut close = false;
+        let mut close = esc;
         let mut strava = None;
         let (mut saved, mut resume) = (false, false);
         match &self.modal {
@@ -499,9 +542,20 @@ impl App {
                                     if self.strava_creds.is_connected() {
                                         if s.strava_id.is_some() {
                                             ui.colored_label(theme::GOOD, "✓ On Strava");
-                                        } else if self.strava_pending.contains(&s.file) {
+                                        } else if self.strava_queue.is_sending(&s.file) {
                                             ui.spinner();
                                             ui.label("Uploading to Strava…");
+                                        } else if self.strava_waits(&s.file) {
+                                            ui.label(
+                                                RichText::new(match resume_left {
+                                                    Some(left) => format!(
+                                                        "Goes to Strava in {:.0} s",
+                                                        left.ceil()
+                                                    ),
+                                                    None => "Waiting for Strava".to_string(),
+                                                })
+                                                .color(theme::TEXT_DIM),
+                                            );
                                         } else if ui.button("Upload to Strava").clicked() {
                                             strava = Some(s.clone());
                                         }
@@ -660,14 +714,33 @@ impl App {
                         });
                     });
             }
+            Some(Modal::Notice(text)) => {
+                let wid = egui::Id::unique("Your saved data");
+                egui::Window::new("Your saved data")
+                    .id(wid)
+                    .constrain_to(page_rect(ctx))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        ui.set_width(440.0);
+                        ui.label(text);
+                        ui.add_space(8.0);
+                        let row = Vec2::new(ui.available_width(), MAIN_H);
+                        let layout = egui::Layout::right_to_left(egui::Align::Center);
+                        ui.allocate_ui_with_layout(row, layout, |ui| {
+                            if ui.add(main_button("OK", 96.0)).clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+            }
             None => {}
         }
         if let Some(s) = strava {
             // Sending it means it is final: no Resume after this.
             self.settle_finish();
-            if !self.strava_pending.contains(&s.file) {
-                self.strava_upload(&s);
-            }
+            self.strava_upload(&s.file);
         }
         if resume {
             self.resume_ride();

@@ -246,6 +246,8 @@ mod tests {
             max_hr: None,
             icu_id: None,
             strava_id: None,
+            icu_waiting: false,
+            strava_waiting: false,
             route_id: None,
             best,
             skips: None,

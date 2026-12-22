@@ -88,6 +88,22 @@ pub fn day_month(date: NaiveDate) -> String {
     date.format("%-d %b").to_string()
 }
 
+/// `text` in lines of at most `width` characters, broken between words (a
+/// longer word has a line to itself).
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(l) if l.chars().count() + 1 + word.chars().count() <= width => {
+                l.push(' ');
+                l.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
+}
+
 /// `v` to `decimals` places with a real minus sign: "−8", "45", "0".
 pub fn number(v: f32, decimals: usize) -> String {
     minus(format!("{:.*}", decimals, tidy(v, decimals)))
@@ -163,5 +179,15 @@ mod tests {
         assert_eq!(number(-14.2, 0), "\u{2212}14");
         assert_eq!(number(-0.04, 1), "0.0");
         assert_eq!(number(45.0, 0), "45");
+    }
+
+    #[test]
+    fn long_text_is_broken_between_words() {
+        assert_eq!(wrap("hold it  steady now", 10), ["hold it", "steady now"]);
+        assert_eq!(
+            wrap("a Donaudampfschiff b", 5),
+            ["a", "Donaudampfschiff", "b"]
+        );
+        assert!(wrap(" ", 5).is_empty());
     }
 }

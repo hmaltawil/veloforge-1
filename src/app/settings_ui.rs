@@ -679,10 +679,7 @@ impl App {
                     &mut cols[1],
                     charts::HR_ZONE_NAMES.iter().enumerate().map(|(i, name)| {
                         let (lo, hi) = hr_zones.range(i);
-                        (
-                            charts::hr_zone_color(i),
-                            format!("{name}: {lo:.0}–{hi:.0} bpm"),
-                        )
+                        (charts::hr_zone_color(i), format!("{name}: {lo}–{hi} bpm"))
                     }),
                 );
             });
@@ -1201,6 +1198,14 @@ impl App {
         if self.remote.is_none() {
             return;
         }
+        // The address changes with the network (or was not there yet when
+        // the app opened), so the code is kept up to date while it shows.
+        if self.remote_looked.elapsed().as_secs() >= 2 {
+            self.remote_looked = Instant::now();
+            if let Some(r) = &self.remote {
+                self.remote_url = r.url();
+            }
+        }
         let url = self.remote_url.clone();
         let connected = self.remote.as_ref().is_some_and(|r| r.phone_connected());
         let port = self.store.settings.remote_port;
@@ -1219,6 +1224,11 @@ impl App {
                     });
                     if connected {
                         ui.colored_label(Color32::from_rgb(110, 210, 130), "● Phone connected");
+                    } else if url.starts_with("http://localhost") {
+                        ui.colored_label(
+                            theme::WARN,
+                            "This computer isn't on a network yet: join the phone's Wi-Fi.",
+                        );
                     } else {
                         ui.label(RichText::new("Waiting for your phone…").weak());
                     }
@@ -1259,12 +1269,21 @@ impl App {
         let connected = self.strava_creds.is_connected();
         card(ui, "Connect", |ui| {
             if !connected {
+                ui.label(
+                    RichText::new(
+                        "Strava asks for a paid subscription for this since June 2026. \
+                         Without one, upload a ride yourself: History → ⋯ → Show the file, \
+                         then strava.com/upload.",
+                    )
+                    .weak(),
+                );
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Set up once, in two minutes:").weak());
                     help_tip(
                         ui,
-                        "Strava lets each person connect apps through their own free Strava \
-                         API application.",
+                        "Strava lets each person connect apps through their own Strava API \
+                         application.",
                     );
                 });
                 for (i, step) in [
@@ -1366,6 +1385,12 @@ impl App {
                 |ui| checkbox(ui, &mut s.strava_upload, "Upload when I press Finish").changed(),
             );
         });
+        if changed && !s.strava_upload {
+            // Nor the ones still waiting for a connection.
+            for h in &mut self.store.history {
+                h.strava_waiting = false;
+            }
+        }
         if changed {
             self.mark_dirty();
         }
@@ -1442,6 +1467,7 @@ impl App {
         let s = &mut self.store.settings;
         let mut changed = false;
         let mut sync_now = false;
+        let mut stop_uploads = false;
         card(ui, "Sync", |ui| {
             changed |= row(
                 ui,
@@ -1454,7 +1480,9 @@ impl App {
                 },
             );
             changed |= row(ui, "Finished rides", "", |ui| {
-                checkbox(ui, &mut s.icu_upload, "Upload when I press Finish").changed()
+                let c = checkbox(ui, &mut s.icu_upload, "Upload when I press Finish").changed();
+                stop_uploads = c && !s.icu_upload;
+                c
             });
             if let Some(ftp) = icu_ftp.filter(|f| (f - s.ftp).abs() >= 1.0) {
                 row(ui, "FTP", "", |ui| {
@@ -1471,6 +1499,12 @@ impl App {
         });
         if changed {
             self.mark_dirty();
+        }
+        if stop_uploads {
+            // Nor the ones still waiting for a connection.
+            for h in &mut self.store.history {
+                h.icu_waiting = false;
+            }
         }
         if sync_now {
             self.icu_sync();
@@ -1698,9 +1732,23 @@ impl App {
     fn settings_data(&mut self, ui: &mut egui::Ui) {
         let data = self.paths.data.clone();
         let remembered = self.store.settings.auto_connect.len();
-        let orphans = self.orphan_activity_files();
+        // Looked for every few seconds, not on every frame: it reads the
+        // folder and looks up every ride's file.
+        if self
+            .orphans
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed().as_secs() >= 5)
+        {
+            self.orphans = Some((Instant::now(), self.orphan_activity_files()));
+        }
+        let orphans = self
+            .orphans
+            .as_ref()
+            .map(|o| o.1.clone())
+            .unwrap_or_default();
         let mut forget = false;
         let mut clean = false;
+        let mut bring_back = false;
         card(ui, "Your data", |ui| {
             row(
                 ui,
@@ -1727,8 +1775,10 @@ impl App {
                         1 => "1 file".to_string(),
                         n => format!("{n} files"),
                     },
-                    "Ride files that aren't in History any more, from rides you deleted earlier.",
+                    "Ride files that aren't in History: rides you deleted long ago, or rides \
+                     missing from it.",
                     |ui| {
+                        bring_back = ui.button("Add them to History").clicked();
                         clean = ui.button(format!("Move them to the {TRASH}")).clicked();
                     },
                 );
@@ -1815,6 +1865,12 @@ impl App {
         }
         if changed {
             self.mark_dirty();
+        }
+        if clean || bring_back {
+            self.orphans = None;
+        }
+        if bring_back {
+            self.bring_back_rides(&orphans);
         }
         if clean {
             let mut failed = 0;

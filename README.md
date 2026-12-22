@@ -28,7 +28,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 
 **After the ride**
 
-- **Your rides** saved as `.fit` and `.tcx` files, with charts, zones and best efforts in History.
+- **Your rides** saved as `.fit` and `.tcx` files, with charts, zones and best efforts in History, and a search by name, route or date.
 - **Progress**: your totals, fitness and form, power curve, FTP history and climb records.
 - **Strava and intervals.icu**: finished rides upload by themselves, and intervals.icu plans appear in your calendar.
 
@@ -185,12 +185,12 @@ For a bike with a single cog on the trainer, like a **Zwift Cog**. Leave it off 
 - **Calendar & Plan**: pick a goal (FTP builder, aerobic base or maintenance), a start date, the number of weeks and your riding days, then **Generate plan**: three build weeks, then a recovery week. Click any day to ride, move, tick off or remove a workout.
 - **Missed and tired**: when you miss a planned workout, the calendar offers to move it to your next free day or skip it. When your form (Progress tab) shows you're very tired, the Ride screen suggests an easier ride for today.
 - **intervals.icu**: in **Settings → Connections → intervals.icu**, enter your athlete ID and API key (on intervals.icu: Settings → Developer Settings). Rides you plan on intervals.icu for the next four weeks appear in the calendar, and finished rides are uploaded automatically (or with **Upload** in History).
-- **Strava**: connect once in **Settings → Connections → Strava**, through your own free Strava API application (VeloForge shows you how). Finished rides then upload by themselves, as indoor rides.
-- **Other sources**: download a workout as **Zwift (.zwo)**, **ERG/MRC** or **Garmin (.fit)** from intervals.icu, TrainerRoad, TrainingPeaks, Garmin Connect, WhatsOnZwift or elsewhere, and drag the file onto the VeloForge window. An `.erg` file in watts uses the FTP in the file, or yours; `.fit` steps that end by distance, heart rate or the lap button are left out (you're told how many).
+- **Strava**: connect once in **Settings → Connections → Strava**, through your own Strava API application (VeloForge shows you how). Finished rides then upload by themselves, as indoor rides. Since June 2026 Strava asks for a paid Strava subscription for this; without one, upload the ride's `.fit` file at strava.com/upload (**History → ⋯ → Show the file**). A ride that can't be sent, because the internet is down, say, waits and goes by itself later.
+- **Other sources**: download a workout as **Zwift (.zwo)**, **ERG/MRC** or **Garmin (.fit)** from intervals.icu, TrainerRoad, TrainingPeaks, Garmin Connect, WhatsOnZwift or elsewhere, and drag the file onto the VeloForge window. An `.erg` file in watts uses the FTP in the file, or yours; `.fit` steps that end by distance, heart rate or the lap button are left out (you're told how many). Messages written into a `.zwo`, `.erg` or `.mrc` workout show on the ride screen when their moment comes.
 
 ### Phone remote
 
-Turn it on in **Settings → Connections → Phone remote** and scan the QR code with your phone's camera (the phone must be on the same Wi-Fi). The page shows power, heart rate, target or speed, cadence, gradient and distance, the current interval, the climb you're on (with your best time) and how much you save drafting, and has big buttons to start, pause, skip a step, change the intensity, shift gear (with virtual shifting on), switch between the 3D view and the dashboard, change the camera and finish the ride. Messages from the app, such as "Ride saved", appear on the phone too. The link contains an access code, so other devices on your network can't control your ride; **New code** makes a new link.
+Turn it on in **Settings → Connections → Phone remote** and scan the QR code with your phone's camera (the phone must be on the same Wi-Fi). The page shows power, heart rate, target or speed, cadence, gradient and distance, the current interval, the climb you're on (with your best time) and how much you save drafting, and has big buttons to start, pause, skip a step, change the intensity, shift gear (with virtual shifting on), switch between the 3D view and the dashboard, change the camera and finish the ride. For 30 seconds after that, **Resume ride** takes a mistaken finish back. Messages from the app, such as "Ride saved", appear on the phone too. The link contains an access code, so other devices on your network can't control your ride; **New code** makes a new link.
 
 If the phone can't connect, allow the port in the firewall:
 
@@ -227,9 +227,10 @@ Everything stays on your computer in `~/.local/share/veloforge/` (on Windows: `%
 | `credentials.json` | your intervals.icu athlete ID and API key (readable only by you) |
 | `strava.json` | your Strava app's ID and secret and the access it was given (readable only by you) |
 | `activities/*.fit`, `*.tcx` | your rides |
+| `backups/` | a copy of `state.json` for each of the last seven days you opened VeloForge |
 | `veloforge.log` | the log, for troubleshooting |
 
-Each ride is a `.fit` and a `.tcx` file, ready for Strava, Garmin Connect, intervals.icu, TrainingPeaks or GoldenCheetah, with a lap for each workout interval so every effort shows on its own. A ride survives crashes and power cuts and is recovered on the next start.
+Each ride is a `.fit` and a `.tcx` file, ready for Strava, Garmin Connect, intervals.icu, TrainingPeaks or GoldenCheetah, with a lap for each workout interval so every effort shows on its own. A ride survives crashes and power cuts and is recovered on the next start. If `state.json` ever can't be read, VeloForge goes back to the newest copy in `backups/` and tells you; rides made since then can be added to History again in **Settings → Data & about**.
 
 Deleting a ride in **History** moves its files to the Trash (the Recycle Bin on Windows), so you can restore it from there. Set `VELOFORGE_DATA=/some/dir` to use a different folder.
 
@@ -253,6 +254,7 @@ VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/progress.rs` | Fitness, fatigue and form, power curves, weekly and monthly totals |
 | `src/icu.rs` | intervals.icu client: planned workouts down, rides up |
 | `src/strava.rs` | Strava connection and uploads |
+| `src/upload.rs` | Rides waiting to go to Strava and intervals.icu, and when to try again |
 | `src/remote.rs` | Phone remote: a small web server on the local network |
 | `src/update.rs` | The check for a newer version |
 | `src/route.rs` | Built-in routes (including the hairpin climb) and GPX, TCX and FIT course import |
@@ -277,6 +279,7 @@ VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `packaging/macos/` | Builds and tests the macOS `.app` in a `.dmg` |
 | `src/app.rs`, `src/app/` | The user interface: the app's state and frame loop, and a file per screen |
 | `src/demo_data.rs` | A made-up season of riding, for the screenshots in `docs/` |
+| `tools/licences.py` | Writes `packaging/THIRD-PARTY.txt`, the licences the downloads carry: run it after changing a dependency |
 | `tools/model-lab/` | A web page showing the app's own models and scenery, for looking at changes before they go into the app |
 
 **Adding a scenery**: add it to `Scenery` and to `Scenery::ALL` in `src/route.rs` (saved routes name it; the menus and the tests go through `ALL`, and a test fails if it is missing there), and give it an entry in `src/scenery.rs`, which the compiler insists on. **Adding a kind of object**: give it a number and an entry in `OBJECTS` in `src/gfx/terrain.rs`, and place it where trees and objects are placed; the renderer draws it from its entry, and the ground tests say what they need to know about it.
@@ -292,4 +295,4 @@ The interface is set in [Inter](https://rsms.me/inter/), used under the SIL Open
 
 ## License
 
-VeloForge is released under the [MIT License](LICENSE).
+VeloForge is released under the [MIT License](LICENSE). The libraries it is built from, and their licences, are listed in [`packaging/THIRD-PARTY.txt`](packaging/THIRD-PARTY.txt), which comes with every download.
