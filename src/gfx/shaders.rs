@@ -1003,9 +1003,6 @@ void main() {
 /// tree's progress). `LOD_FADE` turns it on in the object shaders (only
 /// trees in the middle of a change need it: it costs the early depth test).
 pub const LOD_FADE: &str = "#define LOD_FADE\n";
-/// `OBJECT_FS` for the rider's body: the shorts' sheen, skin's tone and
-/// sweat.
-pub const RIDER: &str = "#define RIDER\n";
 /// The terrain shader for the distant land (`FAR_LAND`).
 pub const FAR_LAND: &str = "#define FAR_LAND\n";
 
@@ -1250,7 +1247,7 @@ void main() {
 /// Materials (`a_mat`): 0 matt, 1 window (lit at night), 1.25 paper screen
 /// (lit at night, matt by day), 2 lamp, 2.9 a bike's lacquered paint,
 /// 3 glossy, 3.25 polished metal,
-/// 4 reflector, 5 leaves, 6 skin, 7 fabric, 8 smoke.
+/// 4 reflector, 5 leaves, 7 fabric, 8 smoke.
 pub const OBJECT_FS: &str = r#"
 in vec3 v_pos;
 in vec3 v_nrm;
@@ -1261,25 +1258,6 @@ in float v_h;
 in vec2 v_lod;
 #endif
 out vec4 frag;
-#ifdef RIDER
-// The rider's body (`SKINNED_VS`): detail worked out from where a point
-// lies on the body at rest, so it moves with the body.
-in vec3 v_rest;
-float hash13(vec3 p) {
-    p = fract(p * 0.1031);
-    p += dot(p, p.zyx + 31.32);
-    return fract((p.x + p.y) * p.z);
-}
-float vnoise3(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = p - i;
-    vec3 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash13(i), hash13(i + vec3(1.0, 0.0, 0.0)), u.x),
-                   mix(hash13(i + vec3(0.0, 1.0, 0.0)), hash13(i + vec3(1.0, 1.0, 0.0)), u.x), u.y),
-               mix(mix(hash13(i + vec3(0.0, 0.0, 1.0)), hash13(i + vec3(1.0, 0.0, 1.0)), u.x),
-                   mix(hash13(i + vec3(0.0, 1.0, 1.0)), hash13(i + vec3(1.0, 1.0, 1.0)), u.x), u.y), u.z);
-}
-#endif
 void main() {
 #ifdef LOD_FADE
     if (!lod_keep(v_lod)) discard;
@@ -1287,53 +1265,17 @@ void main() {
     vec3 n = normalize(v_nrm);
     vec3 view = normalize(u_cam - v_pos);
     vec3 col = v_col;
-#ifdef RIDER
-    // Skin a little uneven in tone.
-    if (v_mat > 5.5 && v_mat < 6.5) {
-        col *= 0.92 + 0.16 * vnoise3(v_rest * 26.0);
-    }
-#endif
     float vis = sun_vis(v_pos, n);
     vec3 lamp = lamp_light(v_pos, n);
     vec3 lit;
     if (v_mat > 7.5) {
         // Smoke: soft, lit mostly by the sky, a little by the sun.
         lit = v_col * (ambient(n) * 1.15 + u_sun_col * vis * max(dot(n, u_sun) * 0.5 + 0.5, 0.0) * 0.55);
-    } else if (v_mat > 5.5 && v_mat < 6.5) {
-        // Skin: light wraps softly round it, warm where it fades into
-        // shadow (light scattered under the skin), with a faint sheen.
-        float ndl = dot(n, u_sun);
-        float wrap = max((ndl + 0.3) / 1.3, 0.0);
-        float edge = max(0.0, 1.0 - abs(ndl + 0.1) * 2.2);
-        vec3 scatter = vec3(0.55, 0.16, 0.07) * edge * vis;
-        lit = col * (u_sun_col * (wrap * vis * 1.35 + scatter) + ambient(n)) + col * lamp;
-        vec3 h = normalize(view + u_sun);
-        lit += u_sun_col * vis * 0.05 * pow(max(dot(n, h), 0.0), 24.0);
-        float rim = pow(1.0 - max(dot(view, n), 0.0), 3.0);
-        lit += col * ambient(n) * rim * 0.6;
-#ifdef RIDER
-        // A rider's skin in the sun: a faint sheen of sweat, sharper than
-        // the skin's own, and more of the sky at a glancing angle.
-        float fs = 0.03 + 0.97 * pow(1.0 - max(dot(view, n), 0.0), 5.0);
-        lit += u_sun_col * vis * 0.12 * pow(max(dot(n, h), 0.0), 70.0);
-        lit += sky_color(reflect(-view, n)) * fs * 0.06;
-#endif
     } else if (v_mat > 6.5) {
         // Fabric: matt, with a soft sheen as it turns away from you.
         lit = shade(col, n, 1.0, vis) + col * lamp;
         float rim = pow(1.0 - max(dot(view, n), 0.0), 2.5);
         lit += (u_sun_col * vis * max(dot(n, u_sun), 0.0) * 0.5 + ambient(n)) * rim * (0.08 + col * 0.5);
-#ifdef RIDER
-        if (v_mat > 7.1) {
-            // The shorts' Lycra: matt, with only a soft, broad sheen where
-            // it catches the sun and a little of the sky along its edges.
-            vec3 hv = normalize(view + u_sun);
-            float ndh = max(dot(n, hv), 0.0);
-            lit += u_sun_col * vis * 0.045 * pow(ndh, 10.0);
-            float fs = pow(1.0 - max(dot(view, n), 0.0), 4.0);
-            lit += sky_color(reflect(-view, n)) * fs * 0.04;
-        }
-#endif
     } else if (v_mat > 4.5) {
         // Leaves (see `FOLIAGE`).
         lit = foliage(v_col, n, view, vis, ambient(n), lamp);
@@ -1344,27 +1286,7 @@ void main() {
         float fres = 0.04 + 0.96 * pow(1.0 - max(dot(view, n), 0.0), 5.0);
         lit += u_sun_col * vis * (0.06 + gloss * 0.9) * pow(max(dot(n, h), 0.0), 30.0 + gloss * 90.0);
         lit += sky_color(reflect(-view, n)) * fres * gloss * 0.35;
-        if (v_mat > 2.85 && v_mat < 2.95) {
-            // Lacquered paint: under its clear coat, the sky along the top
-            // of each tube and the road below along its underside, more
-            // at a glancing angle, and a soft sheen round the sun's glint.
-            vec3 r = reflect(-view, n);
-            vec3 env = mix(ambient(-n) * 0.7, sky_color(r), smoothstep(-0.1, 0.25, r.y));
-            float fc = 0.05 + 0.95 * pow(1.0 - max(dot(view, n), 0.0), 4.0);
-            lit = mix(lit, env * mix(0.6, 1.0, vis), fc * 0.55);
-            lit += u_sun_col * vis * 0.25 * pow(max(dot(n, h), 0.0), 36.0);
-        } else if (v_mat > 3.15 && v_mat < 3.35) {
-            // Polished metal (chainrings, cassette, rotors, chain, bolts):
-            // little of its own colour, mostly what it mirrors, tinted by
-            // it; the ground below, the sky above, the sun as a hard glint.
-            vec3 r = reflect(-view, n);
-            vec3 below = ambient(-n) * 0.9;
-            vec3 env = mix(below, sky_color(r), smoothstep(-0.15, 0.2, r.y));
-            float fm = 0.65 + 0.35 * pow(1.0 - max(dot(view, n), 0.0), 5.0);
-            lit = shade(v_col * 0.25, n, 1.0, vis) + v_col * lamp
-                + env * (0.35 + 1.3 * v_col) * fm * mix(0.55, 1.0, vis)
-                + u_sun_col * vis * 2.5 * pow(max(dot(n, h), 0.0), 260.0);
-        } else if (v_mat > 1.1 && v_mat < 1.5) {
+        if (v_mat > 1.1 && v_mat < 1.5) {
             // Paper screens: matt by day, lit warm from inside after dark.
             lit += vec3(1.0, 0.7, 0.36) * u_night * 0.8;
         } else if (v_mat > 0.5 && v_mat < 1.5) {
@@ -1382,43 +1304,167 @@ void main() {
 }
 "#;
 
-/// The rider's body, bent by its bones (`body.rs`): each vertex follows up
-/// to four bones. A colour (-share, slot, 0) is that share of the kit's
-/// colour in that slot (`body::kit`): jersey, helmet, gloves, socks, shoes.
-pub const SKINNED_VS: &str = r#"
+/// The rider and the race bike (`figure.rs`), bent by their bones: the
+/// four colours a vertex's mask picks from, and how it is lit, are flat.
+pub const FIGURE_VS: &str = r#"
 in vec3 a_pos;
 in vec3 a_nrm;
-in vec3 a_col;
-in float a_mat;
+in vec4 a_tan;
+in vec2 a_uv;
 in vec4 a_bones;
 in vec4 a_weights;
+in vec2 a_kind;
 uniform mat4 u_vp;
 uniform mat4 u_bones[17];
-uniform vec3 u_kit[5];
-out vec3 v_rest;
+uniform vec3 u_slots[12];
 out vec3 v_pos;
 out vec3 v_nrm;
-out vec3 v_col;
-out float v_mat;
-out float v_h;
+out vec4 v_tan;
+out vec2 v_uv;
+out float v_kind;
+flat out vec3 v_slot0;
+flat out vec3 v_slot1;
+flat out vec3 v_slot2;
+flat out vec3 v_slot3;
 void main() {
-    mat4 m = u_bones[int(a_bones.x)] * a_weights.x
-           + u_bones[int(a_bones.y)] * a_weights.y
+    mat4 m = u_bones[int(a_bones.x)] * a_weights.x;
+    if (a_weights.x < 0.999) {
+        m += u_bones[int(a_bones.y)] * a_weights.y
            + u_bones[int(a_bones.z)] * a_weights.z
            + u_bones[int(a_bones.w)] * a_weights.w;
+    }
     vec4 p = m * vec4(a_pos, 1.0);
     v_pos = p.xyz;
     v_nrm = normalize(mat3(m) * a_nrm);
-    v_col = a_col.r < 0.0 ? -a_col.r * u_kit[int(a_col.g + 0.5)] : a_col;
-    v_mat = a_mat;
-    v_h = 0.5;
-    // Where the point is on the body at rest, so the detail drawn on it
-    // stays put as the body moves.
-    v_rest = a_pos;
+    v_tan = vec4(mat3(m) * a_tan.xyz, a_tan.w);
+    v_uv = a_uv;
+    v_kind = a_kind.y;
+    int s = int(a_kind.x + 0.5) * 4;
+    v_slot0 = u_slots[s];
+    v_slot1 = u_slots[s + 1];
+    v_slot2 = u_slots[s + 2];
+    v_slot3 = u_slots[s + 3];
 #ifdef HAZE_OUT
     haze_out(v_pos);
 #endif
     gl_Position = u_vp * p;
+    // Gloves (kind 6) not worn: folded away.
+    if (a_kind.y > 5.5 && u_slots[4].x < 0.0) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+}
+"#;
+
+/// Lights a figure by its maps: roughness and metalness, with the sun as a
+/// soft highlight and the sky and ground mirrored in what is smooth. Kinds:
+/// 0 plain, 1 skin, 2 cloth, 3 lacquer (a clear coat over its paint),
+/// 4 a lamp, 5 a mirrored lens.
+pub const FIGURE_FS: &str = r#"
+in vec3 v_pos;
+in vec3 v_nrm;
+in vec4 v_tan;
+in vec2 v_uv;
+in float v_kind;
+flat in vec3 v_slot0;
+flat in vec3 v_slot1;
+flat in vec3 v_slot2;
+flat in vec3 v_slot3;
+uniform sampler2D u_fig_colour;
+uniform sampler2D u_fig_surface;
+uniform sampler2D u_fig_mask;
+out vec4 frag;
+
+// What a surface mirrors along `r`: the sky above, the ground below, more
+// spread out the rougher it is.
+vec3 surroundings(vec3 r, float rough) {
+    vec3 below = ambient(vec3(0.0, -1.0, 0.0)) * 0.75;
+    float blur = 0.04 + 0.6 * rough;
+    vec3 above = mix(sky_color(vec3(r.x, max(r.y, 0.02), r.z)), ambient(vec3(0.0, 1.0, 0.0)), rough * rough);
+    return mix(below, above, smoothstep(-blur, blur, r.y));
+}
+// The sun's highlight: how much of its light comes back this way (GGX).
+float glint(vec3 n, vec3 v, vec3 l, float rough) {
+    vec3 h = normalize(v + l);
+    float a = max(rough * rough, 0.006);
+    float a2 = a * a;
+    float nh = max(dot(n, h), 0.0);
+    float nv = max(dot(n, v), 0.05);
+    float nl = max(dot(n, l), 0.0);
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    float k = a * 0.5 + 0.0625;
+    // (D and G over 4, times pi: `shade`'s light is per pi.)
+    return min(a2 / (d * d) * nl / (4.0 * (nv * (1.0 - k) + k) * (nl * (1.0 - k) + k)), 40.0);
+}
+// The share of what surrounds it a surface sends back: scale and offset
+// of its reflectance head on (Karis's fit).
+vec2 mirrored(float rough, float nv) {
+    vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    return vec2(-1.04, 1.04) * a + r.zw;
+}
+
+void main() {
+    vec4 paint = texture(u_fig_colour, v_uv);
+    vec4 surf = texture(u_fig_surface, v_uv);
+    vec4 mask = texture(u_fig_mask, v_uv);
+    int kind = int(v_kind + 0.5);
+    vec3 base = paint.rgb * (v_slot0 * mask.r + v_slot1 * mask.g + v_slot2 * mask.b + v_slot3 * mask.a
+        + vec3(max(1.0 - mask.r - mask.g - mask.b - mask.a, 0.0)));
+    float rough = paint.a;
+    float ao = surf.b;
+    float metal = surf.a;
+    vec3 ng = normalize(v_nrm);
+    vec3 view = normalize(u_cam - v_pos);
+    vec3 t = normalize(v_tan.xyz - ng * dot(ng, v_tan.xyz));
+    vec3 b = cross(ng, t) * v_tan.w;
+    vec2 s = (surf.rg * 255.0 - 128.0) / 127.0;
+    s = s * abs(s);
+    vec3 n = normalize(t * s.x + b * s.y + ng * sqrt(max(1.0 - dot(s, s), 0.0)));
+    // (never facing away from the eye: a relief's far side)
+    float nv = dot(n, view);
+    if (nv < 0.02) { n = normalize(n + view * (0.02 - nv)); nv = 0.02; }
+
+    float vis = sun_vis(v_pos, ng);
+    vec3 lamp = lamp_light(v_pos, n);
+    vec3 sun = u_sun_col * vis * 1.45;
+    float ndl = dot(n, u_sun);
+    vec3 r = reflect(-view, n);
+    vec3 f0 = mix(vec3(0.04), base, metal);
+    vec3 matt = base * (1.0 - metal);
+    vec3 lit;
+    if (kind == 1) {
+        // Skin: light wraps softly round it, warm where it fades into
+        // shadow (light scattered under the skin).
+        float wrap = max((ndl + 0.25) / 1.25, 0.0);
+        float edge = max(0.0, 1.0 - abs(ndl + 0.05) * 2.4);
+        lit = matt * (sun * (vec3(wrap) * vec3(0.98, 0.94, 0.92) + vec3(0.30, 0.07, 0.03) * edge)
+            + ambient(n) * mix(vec3(ao), sqrt(vec3(ao)) * vec3(1.05, 0.98, 0.95), 0.5));
+    } else {
+        lit = matt * (sun * max(ndl, 0.0) + ambient(n) * ao);
+    }
+    lit += matt * lamp;
+    vec2 m = mirrored(rough, nv);
+    float open = clamp(ao * ao + ao * (0.4 + nv) * 0.6, 0.0, 1.0);
+    float dim = mix(0.6, 1.0, vis);
+    lit += surroundings(r, rough) * (f0 * m.x + m.y) * open * dim;
+    lit += sun * glint(n, view, u_sun, rough) * (f0 + (1.0 - f0) * pow(1.0 - max(dot(view, normalize(view + u_sun)), 0.0), 5.0));
+    if (kind == 2 || kind == 6) {
+        // Cloth: fine fibres catch the light along its edges.
+        float rim = pow(1.0 - nv, 3.0);
+        lit += (sun * max(ndl, 0.0) * 0.35 + ambient(n) * ao) * rim * (0.04 + base * 0.6);
+    } else if (kind == 3) {
+        // A clear coat, smooth over whatever is painted under it.
+        float fc = 0.04 + 0.96 * pow(1.0 - max(dot(ng, view), 0.0), 5.0);
+        lit *= 1.0 - fc * 0.8;
+        lit += surroundings(reflect(-view, ng), 0.04) * fc * open * dim;
+        lit += sun * glint(ng, view, u_sun, 0.13) * 0.045;
+    } else if (kind == 4) {
+        lit += base * (1.5 + 10.0 * u_night);
+    } else if (kind == 5) {
+        // A mirrored lens: the sky in it, tinted, over near black.
+        float fl = 0.32 + 0.68 * pow(1.0 - nv, 4.0);
+        lit = mix(base * 0.4 * ambient(n), surroundings(r, 0.05) * mix(base * 2.2, vec3(1.0), pow(1.0 - nv, 3.0)), fl) * dim
+            + sun * glint(n, view, u_sun, 0.10) * 0.12;
+    }
+    frag = out_col(apply_fog(lit, v_pos));
 }
 "#;
 

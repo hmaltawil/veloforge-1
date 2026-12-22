@@ -1,13 +1,10 @@
-//! The app's own model code (src/gfx/math.rs, mesh.rs, body.rs,
+//! The app's own model code (src/gfx/math.rs, mesh.rs, body.rs, figure.rs,
 //! impostor.rs and, where it has them, buildings.rs, included as they are)
 //! behind a few functions a web page can call.
 
 #![allow(dead_code)]
 
-// The aero road bike (build.sh sets lab_aero when the code has it).
-#[cfg(lab_aero)]
-#[path = "../../../src/gfx/aero_bike.rs"]
-mod aero_bike;
+#[cfg(lab_figures)]
 #[path = "../../../src/gfx/body.rs"]
 mod body;
 // Farm buildings (build.sh sets lab_buildings when the code has them).
@@ -18,6 +15,11 @@ mod buildings;
 #[cfg(lab_fields)]
 #[path = "../../../src/gfx/fields.rs"]
 mod fields;
+// The textured rider and race bike (build.sh sets lab_figures when the code
+// has them; without, the page has scenery only).
+#[cfg(lab_figures)]
+#[path = "../../../src/gfx/figure.rs"]
+mod figure;
 #[path = "../../../src/gfx/impostor.rs"]
 mod impostor;
 // The Japanese scenery's trees and buildings (build.sh sets lab_japanese
@@ -25,6 +27,9 @@ mod impostor;
 #[cfg(lab_japanese)]
 #[path = "../../../src/gfx/japanese.rs"]
 mod japanese;
+#[cfg(lab_figures)]
+#[path = "../../../src/kit.rs"]
+mod kit;
 #[path = "../../../src/gfx/math.rs"]
 mod math;
 #[path = "../../../src/gfx/mesh.rs"]
@@ -38,11 +43,16 @@ mod mountains;
 use math::*;
 use std::cell::RefCell;
 
+#[derive(Default)]
 struct Lab {
-    skin: Option<body::Skin>,
-    rest_inv: Option<[M4; body::BONES]>,
-    /// The posed body: position, normal, colour, material (10 floats).
-    body: Vec<f32>,
+    /// The textured figures: the rider, then the race bike.
+    #[cfg(lab_figures)]
+    figures: [Option<figure::Figure>; 2],
+    /// The rider's bones, then the race bike's (16 floats each), and the
+    /// colours of each (12 of 3 floats).
+    bones: Vec<f32>,
+    slots: Vec<f32>,
+    /// The classic bike: position, normal, colour, material (10 floats).
     bike: Vec<f32>,
     model: Vec<f32>,
     joints: Vec<f32>,
@@ -52,73 +62,113 @@ struct Lab {
 }
 
 thread_local! {
-    static LAB: RefCell<Lab> = const { RefCell::new(Lab {
-        skin: None,
-        rest_inv: None,
-        body: Vec::new(),
-        bike: Vec::new(),
-        model: Vec::new(),
-        joints: Vec::new(),
-        card: None,
-        breath: (0.0, 0.0),
-    }) };
+    static LAB: RefCell<Lab> = RefCell::new(Lab::default());
 }
 
-/// Build the body with cells `cell` metres across (the app uses 0.01).
-/// Returns the number of indices.
-#[no_mangle]
-pub extern "C" fn build_body(cell: f32) -> u32 {
-    LAB.with(|l| {
-        let mut l = l.borrow_mut();
-        let skin = body::build(cell);
-        let n = skin.indices.len() as u32;
-        l.skin = Some(skin);
-        l.rest_inv = Some(body::rest_inverse());
-        n
+/// sRGB (0 to 255) as linear light, as the app's.
+#[cfg(lab_figures)]
+fn srgb(r: u8, g: u8, b: u8) -> V3 {
+    [r, g, b].map(|c| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
     })
 }
 
+/// Unpack figure `which` (0 the rider, 1 the race bike). Returns how many
+/// vertices it has, or 0 if it can't be read.
+#[cfg(lab_figures)]
 #[no_mangle]
-pub extern "C" fn body_indices() -> *const u32 {
+pub extern "C" fn figure_load(which: usize) -> u32 {
+    let files = if which == 0 {
+        &figure::RIDER
+    } else {
+        &figure::BIKE
+    };
+    let f = files.load().ok();
+    let n = f.as_ref().map_or(0, |f| f.vertices.len() / figure::STRIDE);
+    LAB.with(|l| l.borrow_mut().figures[which.min(1)] = f);
+    n as u32
+}
+
+/// A part of figure `which`: 0 its vertices (40 bytes each, see
+/// `figure::STRIDE`), 1 to 3 its index lists, finest first, 4 its colour
+/// map, 5 its surface map, 6 its mask (four bytes a texel).
+#[cfg(lab_figures)]
+fn figure_part<T>(which: usize, part: usize, none: T, f: impl Fn(*const u8, usize) -> T) -> T {
     LAB.with(|l| {
-        l.borrow()
-            .skin
-            .as_ref()
-            .map_or(std::ptr::null(), |s| s.indices.as_ptr())
+        let l = l.borrow();
+        let Some(g) = l.figures.get(which).and_then(|g| g.as_ref()) else {
+            return none;
+        };
+        let bytes = |b: &[u8]| f(b.as_ptr(), b.len());
+        match part {
+            0 => bytes(&g.vertices),
+            1..=3 => g
+                .lods
+                .get(part - 1)
+                .map_or(none, |i| f(i.as_ptr().cast(), i.len())),
+            4 => bytes(&g.maps.colour),
+            5 => bytes(&g.maps.surface),
+            _ => bytes(&g.maps.mask),
+        }
     })
 }
 
+#[cfg(lab_figures)]
 #[no_mangle]
-pub extern "C" fn body_vertex_count() -> u32 {
-    LAB.with(|l| {
-        l.borrow()
-            .skin
-            .as_ref()
-            .map_or(0, |s| (s.vertices.len() / body::STRIDE) as u32)
-    })
+pub extern "C" fn figure_ptr(which: usize, part: usize) -> *const u8 {
+    figure_part(which, part, std::ptr::null(), |p, _| p)
 }
 
-thread_local! {
-    /// Which bike `pose` builds (0 the classic, 1 the aero bike, 2 the
-    /// aero bike as seen far off), and the aero bike's paint.
-    static BIKE: std::cell::Cell<(u32, V3)> = const { std::cell::Cell::new((0, [0.85, 0.86, 0.88])) };
-}
-
-/// Choose the bike `pose` builds: 0 the classic bike, 1 the aero bike, 2
-/// the aero bike's lighter model for riders far off; its frame painted
-/// `r`, `g`, `b` (linear). Returns whether this build has that bike.
+/// How many bytes (or, for an index list, indices) `figure_ptr` points at.
+#[cfg(lab_figures)]
 #[no_mangle]
-pub extern "C" fn set_bike(kind: u32, r: f32, g: f32, b: f32) -> u32 {
-    BIKE.with(|c| c.set((kind, [r, g, b])));
-    u32::from(kind == 0 || cfg!(lab_aero))
+pub extern "C" fn figure_len(which: usize, part: usize) -> u32 {
+    figure_part(which, part, 0, |_, n| n as u32)
 }
 
-/// Pose the rider and the bike. `lean` and `grade` are in degrees.
-/// Afterwards `body_ptr` holds the bent body (10 floats a vertex, in the
-/// same order as the indices refer to) and `bike_ptr`/`bike_len` the bike
-/// (10 floats a vertex, plain triangles).
+/// Choose the colours (linear): the jersey, the helmet, the bike's frame;
+/// and whether gloves are worn.
+#[cfg(lab_figures)]
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
+pub extern "C" fn set_colours(
+    jr: f32,
+    jg: f32,
+    jb: f32,
+    hr: f32,
+    hg: f32,
+    hb: f32,
+    fr: f32,
+    fg: f32,
+    fb: f32,
+    gloves: u32,
+) {
+    let mut k = figure::Kit::new([jr, jg, jb], &kit::Worn::default());
+    k.helmet = [hr, hg, hb];
+    let glove = kit::USUAL[2];
+    k.gloves = (gloves != 0).then(|| srgb(glove[0], glove[1], glove[2]));
+    let rider = figure::rider_slots(&k);
+    let bike = figure::bike_slots([fr, fg, fb], srgb(58, 60, 65), k.jersey);
+    LAB.with(|l| l.borrow_mut().slots = rider.iter().chain(&bike).flatten().copied().collect());
+}
+
+/// The colours of both figures (`Lab::slots`), 72 floats.
+#[no_mangle]
+pub extern "C" fn slots_ptr() -> *const f32 {
+    LAB.with(|l| l.borrow().slots.as_ptr())
+}
+
+/// Pose the rider and the bikes. `lean` and `grade` are in degrees.
+/// Afterwards `bones_ptr` holds the bones of the rider (17) and the race
+/// bike (6), and `bike_ptr`/`bike_len` the classic bike (10 floats a
+/// vertex, plain triangles).
+#[cfg(lab_figures)]
+#[no_mangle]
 pub extern "C" fn pose(
     crank: f32,
     stand: f32,
@@ -127,9 +177,6 @@ pub extern "C" fn pose(
     grade: f32,
     effort: f32,
     time: f32,
-    r: f32,
-    g: f32,
-    b: f32,
 ) {
     LAB.with(|l| {
         let mut l = l.borrow_mut();
@@ -140,7 +187,10 @@ pub extern "C" fn pose(
         let (ls, lc) = lean.to_radians().sin_cos();
         let up = add(scale(flat_up, lc), scale(flat_right, ls));
         let right = sub(scale(flat_right, lc), scale(flat_up, ls));
-        let jersey = [r, g, b];
+        let (b, then) = l.breath;
+        let dt = (time - then).clamp(0.0, 0.5);
+        let breath = (b + dt * mesh::breaths_per_second(effort)).fract();
+        l.breath = (breath, time);
         let p = mesh::RiderPose {
             pos: [0.0; 3],
             fwd,
@@ -148,28 +198,15 @@ pub extern "C" fn pose(
             right,
             crank,
             wheel: crank * 2.4,
-            jersey,
             stand,
             tuck,
             effort,
             time,
-            #[cfg(lab_breath)]
-            breath: {
-                let (b, then) = l.breath;
-                let dt = (time - then).clamp(0.0, 0.5);
-                (b + dt * mesh::breaths_per_second(effort)).fract()
-            },
+            breath,
+            ..body::rest_pose()
         };
-        #[cfg(lab_breath)]
-        {
-            l.breath = (p.breath, time);
-        }
         let j = mesh::joints(&p);
-        l.bike = match BIKE.with(|b| b.get()) {
-            #[cfg(lab_aero)]
-            (kind @ 1..=2, paint) => aero_bike::aero_bike(&p, &j, paint, kind == 2).v,
-            _ => mesh::bike(&p, &j).v,
-        };
+        l.bike = mesh::bike(&p, &j).v;
         l.joints.clear();
         for v in [j.hips, j.shoulders, j.head]
             .iter()
@@ -182,53 +219,15 @@ pub extern "C" fn pose(
         {
             l.joints.extend_from_slice(v);
         }
-        let (Some(skin), Some(rest_inv)) = (l.skin.as_ref(), l.rest_inv.as_ref()) else {
-            return;
-        };
-        let m = body::skinning(rest_inv, &j);
-        let n = skin.vertices.len() / body::STRIDE;
-        let mut out = Vec::with_capacity(n * 10);
-        for s in skin.vertices.chunks_exact(body::STRIDE) {
-            let mut pp = [0.0f32; 3];
-            let mut nn = [0.0f32; 3];
-            for k in 0..4 {
-                let w = s[14 + k];
-                if w == 0.0 {
-                    continue;
-                }
-                let mm = &m[s[10 + k] as usize];
-                let tp = transform(mm, [s[0], s[1], s[2], 1.0]);
-                let tn = transform(mm, [s[3], s[4], s[5], 0.0]);
-                pp = add(pp, scale([tp[0], tp[1], tp[2]], w));
-                nn = add(nn, scale([tn[0], tn[1], tn[2]], w));
-            }
-            let nn = norm(nn);
-            // Kit colours (here the jersey chosen, the rest as they come).
-            #[cfg(lab_kit)]
-            let c = {
-                let mut kit = body::DEFAULT_KIT;
-                kit[0] = [r, g, b];
-                body::kit_colour([s[6], s[7], s[8]], &kit)
-            };
-            // Releases before kit colours: negative colours are shares of
-            // the jersey.
-            #[cfg(not(lab_kit))]
-            let c = if s[6] < 0.0 {
-                [-s[6] * r, -s[7] * g, -s[8] * b]
-            } else {
-                [s[6], s[7], s[8]]
-            };
-            out.extend_from_slice(&[
-                pp[0], pp[1], pp[2], nn[0], nn[1], nn[2], c[0], c[1], c[2], s[9],
-            ]);
-        }
-        l.body = out;
+        let rider = body::skinning(&body::rest_inverse(), &j);
+        let bike = figure::bike_bones(&p, &j);
+        l.bones = rider.iter().chain(&bike).flatten().copied().collect();
     })
 }
 
 #[no_mangle]
-pub extern "C" fn body_ptr() -> *const f32 {
-    LAB.with(|l| l.borrow().body.as_ptr())
+pub extern "C" fn bones_ptr() -> *const f32 {
+    LAB.with(|l| l.borrow().bones.as_ptr())
 }
 
 #[no_mangle]
@@ -442,7 +441,15 @@ pub extern "C" fn mountains_input(floats: u32) -> *mut f32 {
 /// side, from the input. Returns the number of floats.
 #[cfg(lab_mountains)]
 #[no_mangle]
-pub extern "C" fn mountains_build(kind: u32, min_ele: f64, max_ele: f64, water: f64, snow: f64, half: f64, cells: u32) -> u32 {
+pub extern "C" fn mountains_build(
+    kind: u32,
+    min_ele: f64,
+    max_ele: f64,
+    water: f64,
+    snow: f64,
+    half: f64,
+    cells: u32,
+) -> u32 {
     use mountains::*;
     let p = Params {
         kind: match kind {
@@ -469,10 +476,15 @@ pub extern "C" fn mountains_build(kind: u32, min_ele: f64, max_ele: f64, water: 
     MOUNTAINS.with(|m| {
         let mut m = m.borrow_mut();
         let ground: Vec<Ground> = (0..pts.len())
-            .map(|i| Ground { h: m.0[2 * i] as f64, forest: m.0[2 * i + 1] as f64 })
+            .map(|i| Ground {
+                h: m.0[2 * i] as f64,
+                forest: m.0[2 * i + 1] as f64,
+            })
             .collect();
         let at = 2 * pts.len();
-        let edge: Vec<[f32; 3]> = (0..seam.len()).map(|j| [m.0[at + 3 * j], m.0[at + 3 * j + 1], m.0[at + 3 * j + 2]]).collect();
+        let edge: Vec<[f32; 3]> = (0..seam.len())
+            .map(|j| [m.0[at + 3 * j], m.0[at + 3 * j + 1], m.0[at + 3 * j + 2]])
+            .collect();
         m.1 = build(&p, &pts, &ground, &edge);
         m.2 = indices(seam.len());
         m.1.len() as u32

@@ -167,12 +167,15 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
         <div class="row"><label for="lean">Lean</label><input id="lean" type="range" min="-35" max="35" step="0.5" value="0"><output id="lean-o"></output></div>
         <div class="row"><label for="grade">Gradient</label><input id="grade" type="range" min="-12" max="16" step="0.5" value="0"><output id="grade-o"></output></div>
         <div class="row"><label for="effort">Effort</label><input id="effort" type="range" min="0" max="2" step="0.05" value="1"><output id="effort-o"></output></div>
-        <div class="row"><label for="jersey">Jersey</label><input id="jersey" type="color" value="#d65422"><output></output></div>
-        <div class="row"><label for="bikekind">Bike</label><select id="bikekind"><option value="1" selected>Aero</option><option value="2">Aero, far off</option><option value="0">Classic</option></select><output></output></div>
+        <div class="row"><label for="jersey">Jersey</label><input id="jersey" type="color" value="#e8204e"><output></output></div>
+        <div class="row"><label for="helmet">Helmet</label><input id="helmet" type="color" value="#4d5055"><output></output></div>
+        <div class="row"><label for="bikekind">Bike</label><select id="bikekind"><option value="1" selected>Race bike</option><option value="0">Classic</option></select><output></output></div>
         <div class="row"><label for="paint">Frame</label><input id="paint" type="color" value="#eeeff2"><output></output></div>
       </section>
       <section style="margin-top:18px">
         <h2>Show</h2>
+        <div class="row"><label for="detail">Detail</label><select id="detail"><option value="0" selected>Near (to 9 m)</option><option value="1">Middle (to 24 m)</option><option value="2">Far</option></select><output></output></div>
+        <label class="check"><input id="gloves" type="checkbox"> Gloves</label>
         <label class="check"><input id="bones" type="checkbox"> Skeleton (joints)</label>
         <label class="check"><input id="wire" type="checkbox"> Wireframe</label>
         <label class="check"><input id="showbody" type="checkbox" checked> Rider</label>
@@ -244,7 +247,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 
     <section>
       <h2>About</h2>
-      <p class="note">This page runs the app's own rider, bike and scenery code (compiled to WebAssembly), so what you see is what the app draws, without its lighting effects. Drag to turn the view, scroll or pinch to zoom.</p>
+      <p class="note">This page runs the app's own rider, bike and scenery code (compiled to WebAssembly), so what you see is what the app draws, in a plainer light. The rider and the race bike use the app's own shaders and textures. Drag to turn the view, scroll or pinch to zoom.</p>
     </section>
   </aside>
 </div>
@@ -309,11 +312,6 @@ function faces(a, b, c, P) {
   const ny = P[a * 10 + 4] + P[b * 10 + 4] + P[c * 10 + 4];
   const nz = P[a * 10 + 5] + P[b * 10 + 5] + P[c * 10 + 5];
   return (uy * vz - uz * vy) * nx + (uz * vx - ux * vz) * ny + (ux * vy - uy * vx) * nz >= 0;
-}
-function fixIndices(idx, P) {
-  for (let t = 0; t < idx.length; t += 3) {
-    if (!faces(idx[t], idx[t + 1], idx[t + 2], P)) { const k = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = k; }
-  }
 }
 function fixTriangles(P) {
   for (let i = 0; i < P.length / 10; i += 3) {
@@ -455,8 +453,9 @@ function interleaved(array) {
 // inside the wasm code; this group only places it in the scene.
 const rig = new THREE.Group();
 scene.add(rig);
-let bodyMesh = null, bikeMesh = null, bodyBuf = null, bikeBuf = null;
-const bodyMat = material(), bikeMat = material();
+// The textured rider and race bike, and the classic bike.
+let riderFig = null, raceFig = null, bikeMesh = null, bikeBuf = null;
+const bikeMat = material();
 const jointDots = new THREE.Group(); rig.add(jointDots);
 
 let wasm = null, mem = null, bodyStats = "";
@@ -469,6 +468,94 @@ function modelVerts(v, k) {
 }
 const f32 = (ptr, len) => new Float32Array(mem.buffer, ptr, len);
 
+// ---- the rider and race bike, by the app's own shaders ------------------
+// Three's names for the view, and a plain sky, sun and ground.
+const FIG_HEAD = `precision highp float;
+precision highp int;
+uniform mat4 projectionMatrix;
+uniform mat4 viewMatrix;
+#define u_vp (projectionMatrix * viewMatrix)
+`;
+const FIG_LIGHT = `precision highp float;
+precision highp int;
+uniform vec3 cameraPosition;
+#define u_cam cameraPosition
+const vec3 u_sun = vec3(-0.4211, 0.8422, 0.3369);
+const vec3 u_sun_col = vec3(1.55, 1.45, 1.27);
+const float u_night = 0.0;
+float sun_vis(vec3 p, vec3 n) { return 1.0; }
+vec3 lamp_light(vec3 p, vec3 n) { return vec3(0.0); }
+vec3 ambient(vec3 n) { return mix(vec3(0.16, 0.17, 0.12), vec3(0.42, 0.50, 0.62), 0.5 + 0.5 * n.y); }
+vec3 sky_color(vec3 d) { return mix(vec3(0.72, 0.80, 0.90), vec3(0.22, 0.42, 0.78), clamp(d.y * 1.4, 0.0, 1.0)); }
+vec3 apply_fog(vec3 c, vec3 p) { return c; }
+vec4 out_col(vec3 c) {
+    c *= 0.62;
+    c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+    return vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
+}
+`;
+const FIG_DEPTH = `precision highp float;
+out vec4 frag;
+void main() {
+    vec4 r = vec4(fract(gl_FragCoord.z * vec3(16777216.0, 65536.0, 256.0)), gl_FragCoord.z);
+    r.yzw -= r.xyz * (1.0 / 256.0);
+    frag = r * (256.0 / 255.0);
+}
+`;
+function figure(which) {
+  const n = wasm.figure_load(which);
+  const part = (k) => new Uint8Array(mem.buffer, wasm.figure_ptr(which, k), wasm.figure_len(which, k));
+  // 40 bytes a vertex (figure.rs, STRIDE), taken apart for three.js.
+  const raw = part(0).slice().buffer;
+  const f = new Float32Array(raw), h = new Int16Array(raw), i8 = new Int8Array(raw), u16 = new Uint16Array(raw), u8 = new Uint8Array(raw);
+  const column = (A, src, each, at, size) => {
+    const out = new A(n * size);
+    for (let i = 0; i < n; i++) for (let k = 0; k < size; k++) out[i * size + k] = src[i * each + at + k];
+    return out;
+  };
+  const g = new THREE.BufferGeometry();
+  const attr = (name, a, size, norm) => g.setAttribute(name, new THREE.BufferAttribute(a, size, norm));
+  attr("a_pos", column(Float32Array, f, 10, 0, 3), 3, false);
+  attr("a_nrm", column(Int16Array, h, 20, 6, 4), 4, true);
+  attr("a_tan", column(Int8Array, i8, 40, 20, 4), 4, true);
+  attr("a_uv", column(Uint16Array, u16, 20, 12, 2), 2, true);
+  attr("a_bones", column(Uint8Array, u8, 40, 28, 4), 4, false);
+  attr("a_weights", column(Uint8Array, u8, 40, 32, 4), 4, true);
+  attr("a_kind", column(Uint8Array, u8, 40, 36, 2), 2, false);
+  const lods = [1, 2, 3].map((k) => new THREE.BufferAttribute(new Uint32Array(mem.buffer, wasm.figure_ptr(which, k), wasm.figure_len(which, k)).slice(), 1));
+  const map = (k, srgb) => {
+    const px = part(k).slice(), size = Math.round(Math.sqrt(px.length / 4));
+    const t = new THREE.DataTexture(px, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+    t.internalFormat = srgb ? "SRGB8_ALPHA8" : "RGBA8";
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
+    return { value: t };
+  };
+  const uniforms = {
+    u_bones: { value: new Float32Array(17 * 16) }, u_slots: { value: new Float32Array(36) },
+    u_fig_colour: map(4, true), u_fig_surface: map(5, false), u_fig_mask: map(6, false),
+  };
+  const vs = FIG_HEAD + APP.FIGURE_VS.replace("uniform mat4 u_vp;", "");
+  const make = (fs) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, side: THREE.DoubleSide, vertexShader: vs, fragmentShader: fs });
+  const mesh = new THREE.Mesh(g, make(FIG_LIGHT + APP.FIGURE_FS));
+  mesh.customDepthMaterial = make(FIG_DEPTH);
+  mesh.frustumCulled = false; mesh.castShadow = true;
+  rig.add(mesh);
+  return { mesh, lods, uniforms, first: which ? 17 * 16 : 0, bones: which ? 6 : 17, slots: which ? 36 : 0 };
+}
+let bootMs = 0;
+function setDetail(k) {
+  for (const f of [riderFig, raceFig]) f.mesh.geometry.setIndex(f.lods[k]);
+  const tris = (f) => (f.lods[k].count / 3).toLocaleString();
+  bodyStats = `Rider: ${tris(riderFig)} triangles. Race bike: ${tris(raceFig)}. Unpacked in ${bootMs} ms.`;
+  $("stats").textContent = bodyStats;
+}
+function placeFigure(f) {
+  const u = f.uniforms.u_bones.value;
+  u.set(f32(wasm.bones_ptr() + 4 * f.first, 16 * f.bones));
+  for (let b = 0; b < f.bones; b++) { u[b * 16 + 12] += rig.position.x; u[b * 16 + 13] += rig.position.y; u[b * 16 + 14] += rig.position.z; }
+}
+
 async function boot() {
   const bytes = Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0));
   const { instance } = await WebAssembly.instantiate(bytes, {});
@@ -480,37 +567,29 @@ async function boot() {
   setupVersions();
   await new Promise((r) => setTimeout(r, 30));
   const t0 = performance.now();
-  const nIdx = wasm.build_body(0.01);
-  const nVert = wasm.body_vertex_count();
-  const idx = new Uint32Array(mem.buffer, wasm.body_indices(), nIdx).slice();
-  posePose();
-  bodyBuf = new Float32Array(nVert * 10);
-  bodyBuf.set(f32(wasm.body_ptr(), nVert * 10));
-  fixIndices(idx, bodyBuf);
-  const g = interleaved(bodyBuf);
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
-  bodyMesh = new THREE.Mesh(g, bodyMat);
-  bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
-  rig.add(bodyMesh);
+  riderFig = figure(0); raceFig = figure(1);
+  setColours(); posePose();
   makeBike();
   buildMeadow();
   $("status").hidden = true;
-  bodyStats = `Body: ${nVert.toLocaleString()} vertices, ${(nIdx / 3).toLocaleString()} triangles, built in ${Math.round(performance.now() - t0)} ms.`;
-  $("stats").textContent = bodyStats;
+  bootMs = Math.round(performance.now() - t0);
+  setDetail(0);
   setCam("chase");
   loop();
 }
 
 // ---- pose -------------------------------------------------------------
 const P = { cad: 88, crank: 90, stand: 0, tuck: 0, lean: 0, grade: 0, effort: 1 };
-let jersey = [0.84, 0.33, 0.13];
 let time = 0;
 function srgbToLinear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
-let bikeKind = 1, paint = [0.85, 0.86, 0.88];
+let bikeKind = 1;
+const linear = (id) => [1, 3, 5].map((i) => srgbToLinear(parseInt($(id).value.substr(i, 2), 16) / 255));
+function setColours() {
+  wasm.set_colours(...linear("jersey"), ...linear("helmet"), ...linear("paint"), $("gloves").checked ? 1 : 0);
+  for (const f of [riderFig, raceFig]) f.uniforms.u_slots.value.set(f32(wasm.slots_ptr() + 4 * f.slots, 36));
+}
 function posePose() {
-  // Builds without the aero bike (and the released one) ride the classic bike.
-  if (wasm.set_bike) wasm.set_bike(bikeKind, paint[0], paint[1], paint[2]);
-  wasm.pose(P.crank * Math.PI / 180, P.stand, P.tuck, P.lean, P.grade, P.effort, time, jersey[0], jersey[1], jersey[2]);
+  wasm.pose(P.crank * Math.PI / 180, P.stand, P.tuck, P.lean, P.grade, P.effort, time);
 }
 function makeBike() {
   const n = wasm.bike_len();
@@ -520,17 +599,21 @@ function makeBike() {
   if (bikeMesh) { rig.remove(bikeMesh); bikeMesh.geometry.dispose(); }
   bikeMesh = new THREE.Mesh(interleaved(bikeBuf), bikeMat);
   bikeMesh.castShadow = true; bikeMesh.receiveShadow = true;
-  bikeMesh.visible = $("showbike").checked;
   rig.add(bikeMesh);
+  showParts();
+}
+function showParts() {
+  riderFig.mesh.visible = $("showbody").checked;
+  raceFig.mesh.visible = $("showbike").checked && bikeKind === 1;
+  bikeMesh.visible = $("showbike").checked && bikeKind === 0;
 }
 function updateMeshes() {
   posePose();
-  const nv = bodyBuf.length;
-  bodyBuf.set(f32(wasm.body_ptr(), nv));
-  bodyMesh.geometry.attributes.position.data.needsUpdate = true;
-  bodyMesh.geometry.computeBoundingSphere();
-  if (wasm.bike_len() !== bikeBuf.length) makeBike();
-  else { bikeBuf.set(f32(wasm.bike_ptr(), bikeBuf.length)); fixTriangles(bikeBuf); bikeMesh.geometry.attributes.position.data.needsUpdate = true; }
+  placeFigure(riderFig); placeFigure(raceFig);
+  if (!bikeKind) {
+    if (wasm.bike_len() !== bikeBuf.length) makeBike();
+    else { bikeBuf.set(f32(wasm.bike_ptr(), bikeBuf.length)); fixTriangles(bikeBuf); bikeMesh.geometry.attributes.position.data.needsUpdate = true; }
+  }
   if ($("bones").checked) drawJoints();
 }
 function drawJoints() {
@@ -558,19 +641,11 @@ for (const k of Object.keys(P)) {
   show();
 }
 function setVal(k, v) { P[k] = v; $(k).value = v; $(`${k}-o`).textContent = fmt[k](v); }
-$("bikekind").addEventListener("change", (e) => { bikeKind = +e.target.value; updateMeshes(); });
-$("paint").addEventListener("input", (e) => {
-  const h = e.target.value;
-  paint = [1, 3, 5].map((i) => srgbToLinear(parseInt(h.substr(i, 2), 16) / 255));
-  updateMeshes();
-});
-$("jersey").addEventListener("input", (e) => {
-  const h = e.target.value;
-  jersey = [1, 3, 5].map((i) => srgbToLinear(parseInt(h.substr(i, 2), 16) / 255));
-});
-$("wire").addEventListener("change", (e) => { bodyMat.wireframe = bikeMat.wireframe = e.target.checked; });
-$("showbike").addEventListener("change", (e) => { if (bikeMesh) bikeMesh.visible = e.target.checked; });
-$("showbody").addEventListener("change", (e) => { if (bodyMesh) bodyMesh.visible = e.target.checked; });
+$("bikekind").addEventListener("change", (e) => { bikeKind = +e.target.value; updateMeshes(); showParts(); });
+$("detail").addEventListener("change", (e) => setDetail(+e.target.value));
+for (const id of ["jersey", "helmet", "paint", "gloves"]) $(id).addEventListener("input", setColours);
+$("wire").addEventListener("change", (e) => { for (const m of [riderFig.mesh.material, raceFig.mesh.material, bikeMat]) m.wireframe = e.target.checked; });
+for (const id of ["showbike", "showbody"]) $(id).addEventListener("change", showParts);
 $("bones").addEventListener("change", (e) => { if (!e.target.checked) jointDots.clear(); });
 
 const PRESETS = {
@@ -1328,6 +1403,8 @@ function buildRide() {
     }
     forestTrees.push(inst);
   }
+  // (None of Japan's trees along this road.)
+  while (forestTrees.length < TREE_MODELS.length) forestTrees.push([]);
   ride.forest = new Forest(forestTrees, ride.u);
   ride.group.add(ride.forest.group);
   // Roadside posts every 50 m, for a sense of speed.

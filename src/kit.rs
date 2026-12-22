@@ -4,6 +4,43 @@
 /// The five kit colours, in the order of `store::Settings`' fields.
 pub type Colours = [[u8; 3]; 5];
 
+/// What a rider wears besides the jersey (sRGB): gloves, or none.
+#[derive(Debug, Clone, Copy)]
+pub struct Worn {
+    pub helmet: [u8; 3],
+    pub gloves: Option<[u8; 3]>,
+    pub socks: [u8; 3],
+    pub shoes: [u8; 3],
+}
+
+impl Default for Worn {
+    fn default() -> Worn {
+        Worn {
+            helmet: USUAL[1],
+            gloves: None,
+            socks: USUAL[3],
+            shoes: USUAL[4],
+        }
+    }
+}
+
+/// The usual kit, until riders choose their own; and what it was up to
+/// 1.20, so that those who never changed it get the new one.
+pub const USUAL: Colours = [
+    [232, 32, 78],
+    [77, 80, 85],
+    [38, 39, 43],
+    [228, 230, 234],
+    [31, 32, 35],
+];
+pub const USUAL_BEFORE: Colours = [
+    [230, 90, 40],
+    [238, 238, 240],
+    [44, 44, 48],
+    [233, 233, 233],
+    [238, 238, 239],
+];
+
 pub struct ClubKit {
     /// Kept in the settings; never change one once released.
     pub id: &'static str,

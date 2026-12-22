@@ -3,13 +3,16 @@
 A web page for looking at VeloForge's rider, bike and scenery models before
 a change goes into the app: turn the view, set the pose (pedalling, standing,
 tucking, leaning into a corner, gradient, effort) and switch between the
-trees, bushes, rocks and houses. The Rider tab can show the classic bike
-or the aero bike (`src/gfx/aero_bike.rs`, also as seen far off) in any
-frame colour, and hide the rider to see the bike on its own.
+trees, bushes, rocks and houses. The Rider tab can show the
+race bike or the classic one, in any kit and frame colour, with or without
+gloves, at each of the three levels of detail, and hide the rider to see
+the bike on its own.
 
-It runs the app's own model code: `src/gfx/math.rs`, `mesh.rs` and `body.rs`
-are compiled as they are to WebAssembly, so the page shows exactly the
-shapes and poses the app draws (with simpler lighting).
+It runs the app's own model code: `src/gfx/math.rs`, `mesh.rs`, `body.rs`
+and `figure.rs` are compiled as they are to WebAssembly, so the page shows
+exactly the shapes and poses the app draws (with simpler lighting). The
+rider and race bike (`assets/figures`, made by `tools/figures`) are drawn
+with the app's own shaders and textures.
 
 The Stone wall's distance slider shows each piece as the app draws it from
 there: the full wall, then the far wall (`stone_wall_far`) from 300 m;

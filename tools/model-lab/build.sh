@@ -14,17 +14,15 @@ if [ -f "$here/../../src/gfx/fields.rs" ]; then now_cfg="$now_cfg --cfg lab_fiel
 if [ -f "$here/../../src/gfx/mountains.rs" ]; then now_cfg="$now_cfg --cfg lab_mountains"; fi
 if [ -f "$here/../../src/gfx/japanese.rs" ]; then now_cfg="$now_cfg --cfg lab_japanese"; fi
 if grep -q "volcano" "$here/../../src/gfx/mountains.rs" 2>/dev/null; then now_cfg="$now_cfg --cfg lab_volcano"; fi
-if [ -f "$here/../../src/gfx/aero_bike.rs" ]; then now_cfg="$now_cfg --cfg lab_aero"; fi
-if grep -q "pub fn kit_colour" "$here/../../src/gfx/body.rs"; then now_cfg="$now_cfg --cfg lab_kit"; fi
+if [ -f "$here/../../src/gfx/figure.rs" ]; then now_cfg="$now_cfg --cfg lab_figures"; fi
 if grep -q "pub fn stone_wall_far" "$here/../../src/gfx/fields.rs" 2>/dev/null; then now_cfg="$now_cfg --cfg lab_wall_far"; fi
-if grep -q "pub fn breaths_per_second" "$here/../../src/gfx/mesh.rs"; then now_cfg="$now_cfg --cfg lab_breath"; fi
 RUSTFLAGS="$now_cfg" cargo build --release --target wasm32-unknown-unknown --quiet
 wasm="$here/target/wasm32-unknown-unknown/release/model_lab.wasm"
 # The released models too (main's model code with this page's exports), so
 # the page can switch between them and this build's.
 base_dir="$(mktemp -d)"
 mkdir -p "$base_dir/src/gfx" "$base_dir/tools/model-lab"
-for f in math mesh body impostor fields; do
+for f in math mesh impostor fields; do
     git -C "$here" show "main:src/gfx/$f.rs" >"$base_dir/src/gfx/$f.rs" 2>/dev/null \
         || cp "$here/../../src/gfx/$f.rs" "$base_dir/src/gfx/$f.rs"
 done
@@ -43,9 +41,7 @@ if grep -q "pub fn oak" "$base_dir/src/gfx/mesh.rs"; then base_cfg="$base_cfg --
 if git -C "$here" cat-file -e main:src/gfx/fields.rs 2>/dev/null; then base_cfg="$base_cfg --cfg lab_fields"; fi
 if [ -f "$base_dir/src/gfx/mountains.rs" ]; then base_cfg="$base_cfg --cfg lab_mountains"; fi
 if grep -q "volcano" "$base_dir/src/gfx/mountains.rs" 2>/dev/null; then base_cfg="$base_cfg --cfg lab_volcano"; fi
-if grep -q "pub fn kit_colour" "$base_dir/src/gfx/body.rs"; then base_cfg="$base_cfg --cfg lab_kit"; fi
 if grep -q "pub fn stone_wall_far" "$base_dir/src/gfx/fields.rs" 2>/dev/null; then base_cfg="$base_cfg --cfg lab_wall_far"; fi
-if grep -q "pub fn breaths_per_second" "$base_dir/src/gfx/mesh.rs"; then base_cfg="$base_cfg --cfg lab_breath"; fi
 (cd "$base_dir/tools/model-lab" && CARGO_TARGET_DIR="$here/target-base" RUSTFLAGS="$base_cfg" \
     cargo build --release --target wasm32-unknown-unknown --quiet)
 wasm_base="$here/target-base/wasm32-unknown-unknown/release/model_lab.wasm"
@@ -84,7 +80,7 @@ page = page.replace("/*__WIND_GLSL__*/", (helpers + const("WIND")).replace("`", 
 import json
 names = ["NOISE", "WIND", "GRASS_VS", "OBJECT_VS", "FOLIAGE", "GROUND_MAP",
          "LOD_FS", "IMPOSTOR_VS", "IMPOSTOR_SURFACE", "LIGHT", "SCREEN_VS", "SKY_FS",
-         "TERRAIN_VS", "TERRAIN_FS", "MOUNTAIN_RIBS", "MOUNTAIN_VS", "MOUNTAIN_FS"]
+         "TERRAIN_VS", "TERRAIN_FS", "FIGURE_VS", "FIGURE_FS", "MOUNTAIN_RIBS", "MOUNTAIN_VS", "MOUNTAIN_FS"]
 glsl = {k: const(k) for k in names}
 base = open(base_rs).read()
 glsl["BASE"] = {k: const(k, base) for k in names}

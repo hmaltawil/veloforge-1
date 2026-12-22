@@ -210,10 +210,13 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/shaders.rs`, `mesh.rs`, `flora.rs`, `fields.rs`, `buildings.rs`,
   `lettering.rs`, `japanese.rs`: shaders and models (`japanese.rs`: the
   Japan scenery's trees, farmhouse, shrine gate, lantern and pagoda)
-- `src/gfx/aero_bike.rs`: the aero road bike, our own model (frame, deep
-  wheels, cockpit, drivetrain); `Pieces` builds it once (what stays still,
-  each wheel, the cranks) for the renderer to place each frame
-  (`Settings::aero_bike`, `bike_colour`; the classic bike is `mesh::bike`)
+- `src/gfx/figure.rs`: the rider and the race bike, textured models read from
+  `assets/figures` and bent by bones on the graphics card (`FIGURE_VS`,
+  `FIGURE_FS`), and the colours they are painted in; `src/gfx/body.rs` is
+  the rider's skeleton, `joints` in `mesh.rs` the pose
+  (`Settings::aero_bike`, `bike_colour`; the classic bike is `mesh::bike`).
+  The models are made by the Python scripts in `tools/figures` (see its
+  README; it renders them in Blender too): change those, not the files
 - `src/gfx/preview.rs`: Settings' preview of your rider and bike on their
   own, under a studio light (`GpuWorld::draw_preview`)
 - `src/window.rs`: on Linux, a Wayland window or an X11 one through

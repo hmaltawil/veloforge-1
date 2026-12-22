@@ -10,6 +10,12 @@ publish = false
 crate-type = ["cdylib"]
 path = "src/lib.rs"
 
+# For the textured rider and bike (the app's figure.rs), at the app's versions.
+[dependencies]
+flate2 = "1"
+png = "0.18"
+zune-jpeg = "0.5"
+
 [profile.release]
 opt-level = 3
 lto = true
@@ -18,4 +24,4 @@ panic = "abort"
 [workspace]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lab_mid)', 'cfg(lab_buildings)', 'cfg(lab_oak)', 'cfg(lab_fields)', 'cfg(lab_mountains)', 'cfg(lab_japanese)', 'cfg(lab_volcano)', 'cfg(lab_aero)', 'cfg(lab_kit)', 'cfg(lab_wall_far)', 'cfg(lab_breath)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lab_mid)', 'cfg(lab_buildings)', 'cfg(lab_oak)', 'cfg(lab_fields)', 'cfg(lab_mountains)', 'cfg(lab_japanese)', 'cfg(lab_volcano)', 'cfg(lab_figures)', 'cfg(lab_wall_far)'] }

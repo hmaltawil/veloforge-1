@@ -547,12 +547,7 @@ impl App {
             camera,
             dt,
             bike: s.aero_bike.then_some(s.bike_colour),
-            kit: [
-                s.helmet_colour,
-                s.glove_colour,
-                s.sock_colour,
-                s.shoe_colour,
-            ],
+            kit: s.worn(),
             bottle: s.bottle_colour,
         }
     }

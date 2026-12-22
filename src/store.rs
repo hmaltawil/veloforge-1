@@ -28,6 +28,8 @@ pub struct Settings {
     /// The rest of the kit: helmet, gloves, socks and shoes.
     pub helmet_colour: [u8; 3],
     pub glove_colour: [u8; 3],
+    /// Gloves, rather than bare hands.
+    pub gloves: bool,
     pub sock_colour: [u8; 3],
     pub shoe_colour: [u8; 3],
     /// The club kit worn (`kit::CLUB_KITS` id), or empty for your own
@@ -167,6 +169,29 @@ impl Settings {
         ]
     }
 
+    /// What is worn besides the jersey.
+    pub fn worn(&self) -> crate::kit::Worn {
+        crate::kit::Worn {
+            helmet: self.helmet_colour,
+            gloves: self.gloves.then_some(self.glove_colour),
+            socks: self.sock_colour,
+            shoes: self.shoe_colour,
+        }
+    }
+
+    /// Someone who never changed the usual kit wears the new one.
+    fn renew_kit(&mut self) {
+        if self.club_kit.is_empty() && self.kit() == crate::kit::USUAL_BEFORE {
+            self.set_kit(crate::kit::USUAL);
+            if self.bottle_colour == [238, 238, 235] {
+                self.bottle_colour = Settings::default().bottle_colour;
+            }
+        }
+        if self.own_kit == Some(crate::kit::USUAL_BEFORE) {
+            self.own_kit = Some(crate::kit::USUAL);
+        }
+    }
+
     pub fn set_kit(&mut self, c: crate::kit::Colours) {
         [
             self.jersey,
@@ -187,16 +212,17 @@ impl Default for Settings {
             difficulty: 0.5,
             auto_pause: true,
             auto_start: false,
-            jersey: [230, 90, 40],
+            jersey: crate::kit::USUAL[0],
             aero_bike: true,
             bike_colour: [236, 237, 240],
-            helmet_colour: [238, 238, 240],
-            glove_colour: [44, 44, 48],
-            sock_colour: [233, 233, 233],
-            shoe_colour: [238, 238, 239],
+            helmet_colour: crate::kit::USUAL[1],
+            glove_colour: crate::kit::USUAL[2],
+            gloves: false,
+            sock_colour: crate::kit::USUAL[3],
+            shoe_colour: crate::kit::USUAL[4],
             club_kit: String::new(),
             own_kit: None,
-            bottle_colour: [238, 238, 235],
+            bottle_colour: [58, 60, 65],
             cda: 0.32,
             crr: 0.004,
             route_id: "valley-loop".into(),
@@ -333,7 +359,7 @@ impl Store {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Store::default();
         };
-        match serde_json::from_str(&text) {
+        let mut store = match serde_json::from_str(&text) {
             Ok(store) => store,
             Err(e) => {
                 // Keep the file as it was, then read what can be read.
@@ -346,7 +372,9 @@ impl Store {
                 }
                 store
             }
-        }
+        };
+        store.settings.renew_kit();
+        store
     }
 
     /// The state in `text`, leaving out only the parts that cannot be
