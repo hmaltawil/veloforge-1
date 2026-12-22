@@ -137,6 +137,8 @@ impl App {
             chain: gain(s.chain_volume),
             wind: gain(s.wind_volume),
             land: gain(s.land_volume),
+            chain_sound: s.chain_sound,
+            tyre_sound: s.tyre_sound,
             riding: self.ride.state == ride::State::Running,
             speed: self.ride.speed as f32,
             cadence: 0.0,

@@ -5,6 +5,8 @@
 //! gently from one state to the next, so nothing clicks or jumps.
 
 use super::calls::{self, Caller, Filter, Rng, Tuning, RATE};
+use super::recorded::{self, Hub, Recording, Tape};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_4, TAU};
 use std::thread::JoinHandle;
 
@@ -44,6 +46,8 @@ pub struct Heard {
     pub chain: f32,
     pub wind: f32,
     pub land: f32,
+    pub chain_sound: ChainSound,
+    pub tyre_sound: TyreSound,
     /// The clock is running (else only the land is heard, softer).
     pub riding: bool,
     /// Metres a second.
@@ -144,21 +148,21 @@ impl Drift {
 
 /// A level that glides over each block from what it was to what it is.
 #[derive(Default, Clone, Copy)]
-struct Level {
+pub struct Level {
     was: f32,
     step: f32,
 }
 
 impl Level {
-    fn set(&mut self, to: f32) {
+    pub fn set(&mut self, to: f32) {
         self.step = (to - self.was) / BLOCK as f32;
     }
     #[inline]
-    fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> f32 {
         self.was += self.step;
         self.was
     }
-    fn silent(&self) -> bool {
+    pub fn silent(&self) -> bool {
         self.was.abs() < 1e-6 && self.step.abs() < 1e-9
     }
 }
@@ -282,6 +286,7 @@ pub struct Mixer {
     wind: Bed,
     rumble: Bed,
     tyres: Bed,
+    road: Tape,
     grit: Bed,
     leaves: Bed,
     brook: [Bed; 2],
@@ -292,6 +297,8 @@ pub struct Mixer {
     rain: Bed,
     drops: Drops,
     chain: Chain,
+    chain_sound: ChainSound,
+    tyre_sound: TyreSound,
     hub: Hub,
     waves: [f32; 2],
     hum: Vec<Tone>,
@@ -353,6 +360,7 @@ impl Mixer {
             wind,
             rumble,
             tyres,
+            road: Tape::default(),
             grit,
             leaves,
             brook,
@@ -363,7 +371,9 @@ impl Mixer {
             rain,
             drops: Drops::default(),
             chain: Chain::new(r.bits()),
-            hub: Hub::default(),
+            chain_sound: ChainSound::default(),
+            tyre_sound: TyreSound::default(),
+            hub: Hub::new(!seed),
             waves: [0.0, 0.45],
             hum,
             hum_on: Ease(0.0),
@@ -556,20 +566,37 @@ impl Mixer {
 
         // The tyres on the road, hissing when it is wet.
         let roll = (speed / 11.0).min(2.0);
-        let wet = if h.rain { 2.6 } else { 1.0 };
+        let recorded = match h.tyre_sound {
+            TyreSound::Soft => Some(&recorded::ROAD_SOFT),
+            TyreSound::Wet => Some(&recorded::ROAD_WET),
+            TyreSound::Hiss => None,
+        };
+        let grit = match (recorded, h.rain) {
+            (None, false) => 1.0,
+            (_, true) => 2.6,
+            (Some(_), false) => 0.0,
+        };
+        if let Some(what) = recorded {
+            let faster = 0.8 + 0.2 * (speed / 8.0).min(1.7);
+            let loud = (speed / 8.0).powf(1.25).min(2.4);
+            self.road.road(out, what, faster, bike * loud);
+        }
+        let made = f32::from(u8::from(recorded.is_none()));
         self.tyres.add(
             out,
             300.0 + 16.0 * speed,
             1.1,
             1400.0,
-            bike * 0.19 * roll,
+            bike * 0.19 * roll * made,
             0.0,
         );
         self.grit
-            .add(out, 3100.0, 0.7, 7000.0, bike * 0.028 * roll * wet, 0.0);
+            .add(out, 3100.0, 0.7, 7000.0, bike * 0.028 * roll * grit, 0.0);
 
-        self.chain.add(out, pedals, effort, chain);
-        self.hub.add(out, speed, chain * coast);
+        (self.chain_sound, self.tyre_sound) = (h.chain_sound, h.tyre_sound);
+        self.chain.add(out, h.chain_sound, pedals, effort, chain);
+        self.hub
+            .add(out, h.chain_sound.freewheel(), speed, chain * coast);
     }
 
     /// The land around you.
@@ -770,6 +797,8 @@ impl Mixer {
             chain: 0.0,
             wind: 0.0,
             land: 0.0,
+            chain_sound: self.chain_sound,
+            tyre_sound: self.tyre_sound,
             riding: false,
             speed: 0.0,
             cadence: 0.0,
@@ -805,18 +834,160 @@ fn soft(v: f32) -> f32 {
     }
 }
 
+/// The chains to choose from in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ChainSound {
+    #[default]
+    Standard,
+    Soft,
+    Dry,
+    Ridden,
+    Mountain,
+}
+
+impl ChainSound {
+    pub const ALL: [ChainSound; 5] = [
+        ChainSound::Standard,
+        ChainSound::Soft,
+        ChainSound::Dry,
+        ChainSound::Ridden,
+        ChainSound::Mountain,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            ChainSound::Standard => "Standard",
+            ChainSound::Soft => "Soft whirr",
+            ChainSound::Dry => "Dry chain",
+            ChainSound::Ridden => "Ridden bike",
+            ChainSound::Mountain => "Mountain bike",
+        }
+    }
+    pub fn hint(self) -> &'static str {
+        match self {
+            ChainSound::Standard => "Bright, with a shimmer on each push of the leg",
+            ChainSound::Soft => "A steady rustle, no ticking",
+            ChainSound::Dry => "Scratchy, with one stiff link coming round",
+            ChainSound::Ridden => "A recorded chain: even, bright ticking",
+            ChainSound::Mountain => "Recorded on the move, close to the chain",
+        }
+    }
+    fn freewheel(self) -> &'static Recording {
+        match self {
+            ChainSound::Mountain => &recorded::FREEWHEEL_MOUNTAIN,
+            _ => &recorded::FREEWHEEL_RIDDEN,
+        }
+    }
+    fn body(self) -> Body {
+        match self {
+            ChainSound::Standard => Body::Made(&Make {
+                tuned: [(1900.0, 2.4), (3700.0, 3.0)],
+                second: 0.7,
+                fade: 0.0021,
+                leg: 0.35,
+                softest: 0.6,
+                hiss: 0.035,
+                uneven: 0.0,
+                stiff: None,
+                loud: 1.0,
+            }),
+            ChainSound::Soft => Body::Made(&Make {
+                tuned: [(850.0, 0.7), (1900.0, 0.7)],
+                second: 0.4,
+                fade: 0.003,
+                leg: 0.07,
+                softest: 0.7,
+                hiss: 0.25,
+                uneven: 0.05,
+                stiff: None,
+                loud: 0.397,
+            }),
+            ChainSound::Dry => Body::Made(&Make {
+                tuned: [(2300.0, 1.2), (4300.0, 1.5)],
+                second: 0.9,
+                fade: 0.0016,
+                leg: 0.15,
+                softest: 0.2,
+                hiss: 0.16,
+                uneven: 0.15,
+                stiff: Some(1.7),
+                loud: 0.46,
+            }),
+            ChainSound::Ridden => Body::Recorded(&recorded::CHAIN_RIDDEN),
+            ChainSound::Mountain => Body::Recorded(&recorded::CHAIN_MOUNTAIN),
+        }
+    }
+}
+
+/// A chain is recorded, or worked out as it plays.
+enum Body {
+    Recorded(&'static Recording),
+    Made(&'static Make),
+}
+
+/// The tyres to choose from in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TyreSound {
+    #[default]
+    Soft,
+    Wet,
+    Hiss,
+}
+
+impl TyreSound {
+    pub const ALL: [TyreSound; 3] = [TyreSound::Soft, TyreSound::Wet, TyreSound::Hiss];
+    pub fn label(self) -> &'static str {
+        match self {
+            TyreSound::Soft => "Soft roll",
+            TyreSound::Wet => "Wet road",
+            TyreSound::Hiss => "Hiss",
+        }
+    }
+    pub fn hint(self) -> &'static str {
+        match self {
+            TyreSound::Soft => "A recorded road: an even, soft roll",
+            TyreSound::Wet => "Recorded on a wet road",
+            TyreSound::Hiss => "The first tyres, worked out rather than recorded",
+        }
+    }
+}
+
+/// What makes a chain sound as it does.
+struct Make {
+    /// The two notes its links ring with (Hz, and how purely), and how loud
+    /// the second is beside the first.
+    tuned: [(f32, f32); 2],
+    second: f32,
+    /// How long a link rings (s).
+    fade: f32,
+    /// How much harder a link lands with a leg pushing down.
+    leg: f32,
+    /// The softest a link lands, of 1.
+    softest: f32,
+    /// The rustle between the links.
+    hiss: f32,
+    /// How far a link is out of step with the others, of 1.
+    uneven: f32,
+    /// How hard the one stiff link lands, where there is one.
+    stiff: Option<f32>,
+    loud: f32,
+}
+
 /// The chain: each tooth of the chainring taking up a link.
 struct Chain {
     r: Rng,
     /// How far to the next tooth, and round the pedals (turns).
     tooth: f32,
     crank: f32,
+    /// Which link of the chain's is next.
+    link: u32,
     click: f32,
     body: [Filter; 2],
     level: Level,
+    tape: Tape,
 }
 
 const TEETH: f32 = 50.0;
+const LINKS: u32 = 114;
 
 impl Chain {
     fn new(seed: u32) -> Chain {
@@ -824,78 +995,50 @@ impl Chain {
             r: Rng::new(seed),
             tooth: 0.0,
             crank: 0.0,
+            link: 0,
             click: 0.0,
             body: Default::default(),
             level: Level::default(),
+            tape: Tape::default(),
         }
     }
 
-    fn add(&mut self, out: &mut [[f32; 2]], rpm: f32, effort: f32, bike: f32) {
-        let turning = (rpm / 40.0).min(1.0);
-        self.level
-            .set(bike * turning * (0.08 + 0.12 * effort.min(1.6)));
+    fn add(&mut self, out: &mut [[f32; 2]], which: ChainSound, rpm: f32, effort: f32, loud: f32) {
+        let loud = loud * (rpm / 40.0).min(1.0) * (0.08 + 0.12 * effort.min(1.6));
+        let make = match which.body() {
+            Body::Recorded(what) => {
+                let speed = 0.35 + 0.0076 * rpm;
+                return self.tape.chain(out, what, speed, loud);
+            }
+            Body::Made(make) => make,
+        };
+        self.level.set(loud * make.loud);
         if self.level.silent() {
             return;
         }
         let turn = rpm / 60.0 / RATE;
-        let tuned = [Tuning::new(1900.0, 2.4), Tuning::new(3700.0, 3.0)];
-        let fade = (-1.0 / (0.0021 * RATE)).exp();
+        let tuned = make.tuned.map(|(freq, q)| Tuning::new(freq, q));
+        let fade = (-1.0 / (make.fade * RATE)).exp();
         for o in out {
             self.crank = (self.crank + turn).fract();
             self.tooth += turn * TEETH;
             if self.tooth >= 1.0 {
-                self.tooth -= 1.0;
+                self.tooth -= 1.0 + self.r.within(-make.uneven, make.uneven);
                 // Hardest with a leg pushing down, twice a turn.
                 let leg = (self.crank * TAU * 2.0).sin();
-                self.click = (0.75 + 0.35 * leg) * self.r.within(0.6, 1.0);
+                self.click = (0.75 + make.leg * leg) * self.r.within(make.softest, 1.0);
+                self.link = (self.link + 1) % LINKS;
+                if let (0, Some(hard)) = (self.link, make.stiff) {
+                    self.click = hard;
+                }
             }
             self.click *= fade;
-            let x = self.r.noise() * (self.click + 0.035);
-            let v = self.body[0].run(x, &tuned[0]).band + 0.7 * self.body[1].run(x, &tuned[1]).band;
+            let x = self.r.noise() * (self.click + make.hiss);
+            let v = self.body[0].run(x, &tuned[0]).band
+                + make.second * self.body[1].run(x, &tuned[1]).band;
             let v = v * self.level.next();
             o[0] += v * 0.92;
             o[1] += v * 1.08;
-        }
-    }
-}
-
-/// The freewheel: its pawls ticking over the teeth while you coast.
-#[derive(Default)]
-struct Hub {
-    pawl: f32,
-    which: usize,
-    age: f32,
-    level: Level,
-}
-
-/// Ticks to a turn of the wheel, and the road that is.
-const PAWLS: f32 = 24.0;
-const WHEEL: f32 = 2.1;
-
-impl Hub {
-    fn add(&mut self, out: &mut [[f32; 2]], speed: f32, bike: f32) {
-        // Slower, each tick is softer.
-        self.level
-            .set(bike * 0.1 * (0.35 + 0.65 * (speed / 9.0).min(1.0)));
-        if self.level.silent() {
-            return;
-        }
-        let step = speed / WHEEL * PAWLS / RATE;
-        for o in out {
-            self.pawl += step;
-            if self.pawl >= 1.0 {
-                self.pawl -= 1.0;
-                // The three pawls are not quite alike.
-                self.which = (self.which + 1) % 3;
-                self.age = 0.0;
-            }
-            let t = self.age / RATE;
-            self.age += 1.0;
-            let ring = (t * 2850.0 * TAU).sin() * (-t / 0.0017).exp()
-                + 0.6 * (t * 4700.0 * TAU).sin() * (-t / 0.0011).exp();
-            let v = ring * [1.0, 0.8, 0.9][self.which] * self.level.next();
-            o[0] += v;
-            o[1] += v;
         }
     }
 }

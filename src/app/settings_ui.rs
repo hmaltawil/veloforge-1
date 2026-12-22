@@ -3,6 +3,7 @@
 //! explanation where one is needed, and the control on the right).
 
 use super::*;
+use crate::sound::{ChainSound, TyreSound};
 use crate::store::HrBasis;
 use crate::units::Units;
 
@@ -1134,12 +1135,20 @@ impl App {
                 "The chain at your cadence, and the freewheel when you coast.",
                 |ui| slider(ui, &mut s.chain_volume, 0.0),
             );
+            changed |= row(ui, "Chain sound", "", |ui| {
+                let options = ChainSound::ALL.map(|c| (c, c.label(), c.hint()));
+                segmented(ui, &mut s.chain_sound, &options)
+            });
             changed |= row(
                 ui,
                 "Tyres and gears",
                 "The tyres on the road, and gear changes.",
                 |ui| slider(ui, &mut s.bike_volume, 0.0),
             );
+            changed |= row(ui, "Tyre sound", "", |ui| {
+                let options = TyreSound::ALL.map(|t| (t, t.label(), t.hint()));
+                segmented(ui, &mut s.tyre_sound, &options)
+            });
             changed |= row(
                 ui,
                 "The land",

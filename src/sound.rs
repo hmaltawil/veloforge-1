@@ -1,15 +1,16 @@
 //! Everything you hear: the workout's beeps, and the ride itself (the wind,
-//! the bike and the land around you). None of it is recorded: it is worked
-//! out as it plays (`mix.rs`, and `calls.rs` for the birds and the like) on
-//! a thread of its own, and sent straight to the system's sound
-//! (`output.rs`). With nothing to hear the sound card is let go.
+//! the bike and the land around you). It is worked out as it plays (`mix.rs`,
+//! and `calls.rs` for the birds and the like), all but some of the chains,
+//! the freewheel and the tyres, which are recorded (`recorded.rs`), on a
+//! thread of its own, and sent straight to the system's sound (`output.rs`). With nothing to hear the sound card is let go.
 
 mod calls;
 mod mix;
 mod output;
+mod recorded;
 
 pub use calls::{Caller, GATE_LEAD};
-pub use mix::{Heard, Moment, Shore, Sounds};
+pub use mix::{ChainSound, Heard, Moment, Shore, Sounds, TyreSound};
 
 use mix::{Mixer, BLOCK};
 use std::path::Path;

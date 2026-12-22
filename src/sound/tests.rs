@@ -7,6 +7,8 @@ fn ride(scenery: crate::route::Scenery) -> Heard {
         chain: 1.0,
         wind: 1.0,
         land: 1.0,
+        chain_sound: ChainSound::Standard,
+        tyre_sound: TyreSound::Hiss,
         riding: true,
         speed: 9.0,
         cadence: 90.0,
@@ -301,4 +303,76 @@ fn install_hint_follows_the_system() {
     assert!(hint("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n").contains("zypper"));
     assert_eq!(hint("ID=nixos\n"), GENERAL_HINT);
     assert_eq!(hint(""), GENERAL_HINT);
+}
+
+/// The bike alone: no wind, and nothing around it.
+fn alone(speed: f32, cadence: f32, chain_sound: ChainSound, tyre_sound: TyreSound) -> Heard {
+    Heard {
+        wind: 0.0,
+        land: 0.0,
+        speed,
+        cadence,
+        chain_sound,
+        tyre_sound,
+        ..ride(crate::route::Scenery::Hills)
+    }
+}
+
+/// None of them is lost under the others, or drowns them.
+fn alike(sounds: &[Vec<[f32; 2]>]) {
+    let loud: Vec<f32> = sounds.iter().map(|s| loudness(&s[48_000..])).collect();
+    println!("{loud:?}");
+    for (i, a) in sounds.iter().enumerate() {
+        assert!((0.4..2.5).contains(&(loud[i] / loud[0])), "{i}: {loud:?}");
+        assert!(sounds[..i].iter().all(|b| a != b));
+    }
+}
+
+#[test]
+fn every_chain_and_tyre_is_heard_and_none_is_much_louder() {
+    let chains = ChainSound::ALL.map(|c| listen(5.0, &alone(0.0, 90.0, c, TyreSound::Soft)));
+    alike(&chains);
+    let tyres = TyreSound::ALL.map(|t| {
+        let h = Heard {
+            chain: 0.0,
+            ..alone(9.0, 0.0, ChainSound::Standard, t)
+        };
+        listen(5.0, &h)
+    });
+    alike(&tyres);
+}
+
+#[test]
+fn turned_right_up_the_recorded_bike_is_not_cut_off() {
+    for chain in ChainSound::ALL {
+        for tyres in TyreSound::ALL {
+            for cadence in [0.0, 95.0] {
+                let h = Heard {
+                    chain_sound: chain,
+                    tyre_sound: tyres,
+                    cadence,
+                    effort: 1.2,
+                    speed: 14.0,
+                    ..ride(crate::route::Scenery::Hills)
+                };
+                let s = listen(6.0, &h);
+                // Past the knee of `soft` now and then, no more.
+                let over = s.as_flattened().iter().filter(|v| v.abs() > 0.8).count();
+                let share = over as f32 / (2 * s.len()) as f32;
+                assert!(share < 0.001, "{chain:?} {tyres:?} {cadence}: {share}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_recording_comes_round_without_a_jump() {
+    // Long enough for the longest to come round twice.
+    for chain in [ChainSound::Ridden, ChainSound::Mountain] {
+        let s = listen(20.0, &alone(0.0, 88.0, chain, TyreSound::Soft));
+        for (i, part) in s[48_000..].as_chunks::<24_000>().0.iter().enumerate() {
+            let share = loudness(part) / loudness(&s[48_000..]);
+            assert!((0.6..1.6).contains(&share), "{chain:?}, {i}: {share}");
+        }
+    }
 }

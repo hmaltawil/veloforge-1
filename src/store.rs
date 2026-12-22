@@ -70,6 +70,8 @@ pub struct Settings {
     pub ride_sounds: bool,
     pub wind_volume: f32,
     pub chain_volume: f32,
+    pub chain_sound: crate::sound::ChainSound,
+    pub tyre_sound: crate::sound::TyreSound,
     pub bike_volume: f32,
     pub land_volume: f32,
     /// Render the 3D world on the GPU (false: simple software view).
@@ -256,6 +258,8 @@ impl Default for Settings {
             ride_sounds: true,
             wind_volume: 0.6,
             chain_volume: 0.6,
+            chain_sound: Default::default(),
+            tyre_sound: Default::default(),
             bike_volume: 0.6,
             land_volume: 0.6,
             gpu_3d: true,

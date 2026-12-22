@@ -238,7 +238,9 @@ the Release workflow run and look again a few minutes later.
   ride's sound a hundredth of a second at a time (wind, tyres, chain, freewheel, water,
   rain, Otherworld's hum), `calls.rs` the birds, bells and chimes,
   `output.rs` plays it (ALSA found as the app runs, waveOut, Audio Queues:
-  no audio library to build with). No recordings: everything is worked out.
+  no audio library to build with). Everything is worked out but some of the
+  bike: `recorded.rs` plays the recorded chains, freewheels and tyres in
+  `assets/sounds` (made by `tools/sounds/bike.py`).
   Who calls in each scenery, by day, sunset and night: `sounds` in
   `src/scenery.rs`. `src/app/ride_sound.rs` tells it about the ride.
   `VELOFORGE_SOUNDS=<dir> cargo test --release write_sounds -- --ignored`

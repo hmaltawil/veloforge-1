@@ -153,7 +153,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 **Sensors and sound**
 
 - Heart rate, power and cadence sensors connect in **Devices**. With power pedals or a crank power meter connected alongside the trainer, your power comes from the power meter (choose **Power from: Trainer** in **Devices** to change it), and cadence from your pedals or cadence sensor. Heart rate zones come from your max or threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored.
-- **The ride has its sounds**: the wind and the tyres rise with your speed, the chain follows your cadence, the freewheel ticks when you coast, and behind another rider the wind drops. Each scenery has its own land: skylarks and a cuckoo over the farmland, cowbells in the mountains, surf and gulls on the coast (louder down by the water), a bush warbler by day and evening cicadas in Japan, and in Otherworld a note for each ring of light you send out. They change at sunset and at night, and in the rain. Set the wind, the chain, the tyres and the land apart, or switch them all off, in **Settings → Sound**; **M** mutes them while you ride.
+- **The ride has its sounds**: the wind and the tyres rise with your speed, the chain follows your cadence (choose the chain and the tyres in Settings), the freewheel ticks when you coast, and behind another rider the wind drops. Each scenery has its own land: skylarks and a cuckoo over the farmland, cowbells in the mountains, surf and gulls on the coast (louder down by the water), a bush warbler by day and evening cicadas in Japan, and in Otherworld a note for each ring of light you send out. They change at sunset and at night, and in the rain. Set the wind, the chain, the tyres and the land apart, or switch them all off, in **Settings → Sound**; **M** mutes them while you ride.
 - A 3-2-1 countdown before each interval change, a chime at the end, and a warning if the trainer disconnects. The ride's sounds make way for them.
 
 **Settings worth knowing** (in **Settings → Riding** unless noted)
@@ -271,7 +271,7 @@ VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/app/hud.rs` | The glass panels over the 3D view |
 | `src/theme.rs` | Colours, typefaces (Inter, in `assets/fonts/`) and widget styling |
 | `src/world.rs` | Simple software 3D view (fallback), time of day and weather |
-| `src/sound.rs`, `src/sound/` | Sounds: the workout's beeps, and the ride's, worked out as they play |
+| `src/sound.rs`, `src/sound/` | Sounds: the workout's beeps, and the ride's, worked out as they play, with some of the bike's recorded (`assets/sounds/`) |
 | `src/charts.rs` | Charts and zone colours |
 | `src/units.rs` | Metric and imperial units |
 | `src/platform.rs` | The few differences between Linux, Windows and macOS |
