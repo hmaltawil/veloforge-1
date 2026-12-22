@@ -21,7 +21,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 **Ride**
 
 - **A 3D world**: farmland, lakes, mountains, an island coast, a hairpin climb and the Japanese countryside, by day, at sunset or at night, in any weather.
-- **Your rider** on an aero or classic bike, in the kit colours you choose, climbing out of the saddle and tucking on descents.
+- **Your rider** on an aero road bike, in the kit colours you choose, climbing out of the saddle and tucking on descents.
 - **Routes**: the built-in ones, a random route whenever you like, or any `.gpx`, `.tcx` or `.fit` course. Every climb is a timed segment.
 - **Ride with someone**: a pacer or a ghost of your best ride, and draft behind them.
 - **A dashboard** of big numbers instead of the 3D view, and a **phone remote** over your home Wi-Fi.
@@ -148,7 +148,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 **Your rider**
 
 - Pedals with natural ankle movement, breathes harder as the effort rises, stands on steep climbs, tucks on descents and moves their hands between the hoods, the tops and the drops.
-- Choose the aero or classic bike, its frame colour, and your jersey, helmet, gloves, socks and shoes in **Settings → Profile**.
+- Choose the colours of your bike's frame and bottle, and your jersey, helmet, gloves, socks and shoes in **Settings → Profile**.
 
 **Sensors and sound**
 

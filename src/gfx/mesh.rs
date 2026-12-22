@@ -2,6 +2,7 @@
 //! material); negative colour components mark parts tinted per instance.
 //! Materials are listed at `OBJECT_FS` in `shaders.rs`.
 
+use super::hands;
 use super::math::*;
 
 pub const VERTEX_STRIDE: usize = 10;
@@ -12,13 +13,10 @@ pub const MAT_WINDOW: f32 = 1.0;
 pub const MAT_PAPER: f32 = 1.25;
 pub const MAT_LAMP: f32 = 2.0;
 pub const MAT_GLOSS: f32 = 3.0;
-/// A bike's lacquered paint: glossy, under a clear coat that mirrors the
-/// sky and the road.
-pub const MAT_PAINT: f32 = 2.9;
-/// Polished metal: glossy, mirroring the sky and ground tinted its colour.
-pub const MAT_METAL: f32 = 3.25;
 pub const MAT_REFLECTOR: f32 = 4.0;
 pub const MAT_LEAF: f32 = 5.0;
+/// Cloth: matt, with a soft sheen.
+pub const MAT_FABRIC: f32 = 7.0;
 /// Chimney smoke, which the object shader moves (see `OBJECT_VS`).
 pub const MAT_SMOKE: f32 = 8.0;
 
@@ -51,9 +49,6 @@ impl Frame {
             right: sub(scale(self.right, c), scale(self.up, s)),
             ..*self
         }
-    }
-    fn axes(&self) -> [V3; 3] {
-        [self.fwd, self.up, self.right]
     }
 }
 
@@ -1397,10 +1392,6 @@ fn ik(a: V3, c: V3, l1: f32, l2: f32, hint: V3) -> V3 {
     add(add(a, scale(dir, x)), scale(bend, h))
 }
 
-/// The front hub, forward of the bottom bracket's ground point (the rear
-/// hub is 0.5 m behind it).
-const FRONT_HUB: f32 = 0.57;
-
 /// The rider's measurements, in metres: those of the body they are drawn
 /// with (`body.rs`, from MakeHuman's), so that it bends where its joints
 /// are. Bone lengths (hip to knee, knee to ankle, shoulder to elbow, elbow
@@ -1479,9 +1470,12 @@ pub struct Joints {
     /// (on the hoods, the tops or the drops).
     pub grip: [V3; 2],
     /// The hand's sideways direction (index finger towards pinky, for the
-    /// right hand; mirrored for the left): with the wrist and grip it turns
-    /// the hand to the bar it holds.
+    /// right hand; mirrored for the left): with the wrist and grip it lays
+    /// the hand on the bar it holds.
     pub hand_side: [V3; 2],
+    /// How far each joint of the right hand's fingers is turned, in the
+    /// hand's frame (`hands.rs`); the left's mirror them.
+    pub fingers: [V3; 15],
     pub neck_base: V3,
     pub head: V3,
     /// The head's forward, up and right.
@@ -1499,14 +1493,16 @@ impl Joints {
     }
 }
 
-/// A way of holding the bar, in the bike's terms for the right hand: the
-/// middle of the bar inside the fist, and the way the bar runs through the
-/// hand (from the index finger towards the little finger). The hand rolls
-/// round the bar to follow the forearm, as a rider's does.
-#[derive(Clone, Copy)]
-struct Grip {
-    at: V3,
-    bar: V3,
+/// A way of holding the bar (`hands.rs`), in the bike's terms for the right
+/// hand: the middle of its fist, the way the hand reaches from the wrist,
+/// its sideways direction (index finger towards little finger), and how far
+/// each finger joint is turned from the hand as it is modelled. A hand stays
+/// as it is on the bar, its fingers closed round it, and the wrist gives.
+pub struct Grip {
+    pub at: V3,
+    pub reach: V3,
+    pub side: V3,
+    pub turns: [V3; 15],
 }
 
 /// Where the bars sit from where they are drawn (forward, up, in the
@@ -1522,33 +1518,6 @@ pub const fn on_bars(p: V3) -> V3 {
     [p[0] + BAR_SHIFT[0], p[1] + BAR_SHIFT[1], p[2]]
 }
 
-/// On the brake hoods: the fingers curl over the front of the hood and
-/// round the top of the brake lever, which run across the hand; index
-/// finger on the inside by the thumb, the back of the hand up and turned
-/// out a little.
-const GRIP_HOODS: Grip = Grip {
-    at: on_bars([0.607, 0.884, 0.2]),
-    bar: [-0.2, -0.32, 0.93],
-};
-/// On the tops, either side of the stem: the bar runs across the hand,
-/// index finger towards the stem.
-const GRIP_TOPS: Grip = Grip {
-    at: on_bars([0.497, 0.864, 0.11]),
-    bar: [0.0, 0.0, 1.0],
-};
-/// In the drops, tucked: round the hook of the drop, where it curves down
-/// and back across the hand, index finger at the top (the forearms lie
-/// low, and stay in line with the hands).
-const GRIP_HOOK: Grip = Grip {
-    at: on_bars([0.598, 0.764, 0.208]),
-    bar: [-0.62, -0.78, 0.0],
-};
-/// In the drops, sprinting out of the saddle: along the bottom of the
-/// drop, index finger in front (the arms come down to it from above).
-const GRIP_DROPS: Grip = Grip {
-    at: on_bars([0.565, 0.744, 0.21]),
-    bar: [-1.0, -0.1, 0.0],
-};
 /// From the wrist to the middle of the bar in the fist.
 pub const HAND_REACH: f32 = 0.058;
 /// The furthest the bar comes from a shoulder, as a share of the whole
@@ -1557,11 +1526,6 @@ const REACH_MOST: f32 = 0.975;
 /// How far the shoulders go with the bike as it rocks under a standing
 /// rider (the share of the bike's own movement at their height).
 const SHOULDERS_ROCK: f32 = 0.12;
-/// How far the bar runs diagonally across the palm (radians off square to
-/// the hand): from the base of the index finger to the heel of the hand,
-/// as in any firm grip.
-pub const GRIP_SLANT: f32 = 0.35;
-
 /// Where the rider is looking at `time` seconds: how far the head tips
 /// down and turns right (radians). Every 9 to 23 seconds a glance: down
 /// at the computer, or over a shoulder, held a second or so; in between,
@@ -1708,37 +1672,42 @@ pub fn joints(p: &RiderPose) -> Joints {
         * (1.0 - smoothstep(0.75, 0.95, p.effort));
     let hoods = (1.0 - drops - tops).max(0.0);
     let held = [
-        (hoods, GRIP_HOODS),
-        (tops, GRIP_TOPS),
-        (tuck, GRIP_HOOK),
-        (sprint, GRIP_DROPS),
+        (hoods, &hands::HOODS),
+        (tops, &hands::TOPS),
+        (tuck, &hands::HOOK),
+        (sprint, &hands::DROPS),
     ];
-    // How far the elbows bend (the angle inside each), by where the hands
-    // are: about 40 degrees from straight on the hoods and a little less
-    // on the tops, relaxed as riders hold them riding (bike fits measure
-    // 20 to 30 degrees, but holding still); most in the drops, and more
-    // the harder the rider works; more standing on the hoods, high over
-    // the bar.
+    // How far the elbows bend (the angle inside each, with the hand in line
+    // with the forearm), by where the hands are: relaxed on the hoods, as
+    // riders hold them riding, and a little less on the tops; most in the
+    // drops, and more the harder the rider works; more standing on the
+    // hoods, high over the bar.
     let elbow_angle =
-        (hoods * (137.0 - 29.0 * stand) + tops * 142.0 + tuck * 105.0 + sprint * 88.0
+        (hoods * (126.0 - 21.0 * stand) + tops * 137.0 + tuck * 108.0 + sprint * 92.0
             - 10.0 * hard)
             .to_radians();
 
     // Where each hand holds the bar, in the bike's terms (the right hand's;
-    // the left's mirrored), and the way the bar runs through it.
+    // the left's mirrored), and which way it lies there.
     let mut grip = [[0.0; 3]; 2];
-    let mut bars = [[0.0; 3]; 2];
+    let mut wrist = [[0.0; 3]; 2];
+    let mut hand_side = [[0.0; 3]; 2];
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-        let mut at = [0.0f32; 3];
-        let mut bar = [0.0f32; 3];
-        for (w, g) in held {
-            at = add(at, scale(g.at, w));
-            bar = add(bar, scale(g.bar, w));
-        }
-        let mirror = |v: V3| bike.dir(v[0], v[1], side * v[2]);
-        grip[k] = add(bike.pos, mirror(at));
-        bars[k] = norm(mirror(bar));
+        let mix = |of: fn(&Grip) -> V3| {
+            let v = held
+                .iter()
+                .fold([0.0; 3], |sum, (w, g)| add(sum, scale(of(g), *w)));
+            bike.dir(v[0], v[1], side * v[2])
+        };
+        grip[k] = add(bike.pos, mix(|g| g.at));
+        wrist[k] = sub(grip[k], scale(norm(mix(|g| g.reach)), HAND_REACH));
+        hand_side[k] = scale(norm(mix(|g| g.side)), side);
     }
+
+    let fingers = std::array::from_fn(|i| {
+        held.iter()
+            .fold([0.0; 3], |sum, (w, g)| add(sum, scale(g.turns[i], *w)))
+    });
 
     // The back arches from the pelvis to the shoulders; the chest breathes,
     // deeper and faster the harder the effort. Sprinting, the chest drops
@@ -1808,37 +1777,20 @@ pub fn joints(p: &RiderPose) -> Joints {
     // Arms, to the hands on the bar.
     let mut shoulder = [[0.0; 3]; 2];
     let mut elbow = [[0.0; 3]; 2];
-    let mut wrist = [[0.0; 3]; 2];
-    let mut hand_side = [[0.0; 3]; 2];
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         shoulder[k] = shoulder_at(shoulders, side);
-        let bar = bars[k];
-        // The hand rolls round the bar to line up with the forearm as
-        // closely as the grip lets it (a rider keeps the wrist straight):
-        // its reach from the wrist is square to nothing but the slant of
-        // the bar across the palm. The arm then follows the wrist, and the
-        // hand the arm, until they agree.
-        let (sin, cos) = GRIP_SLANT.sin_cos();
-        let mut forearm = norm(sub(grip[k], shoulder[k]));
-        for _ in 0..4 {
-            let along = norm(sub(forearm, scale(bar, dot(forearm, bar))));
-            let reach = add(scale(bar, -sin), scale(along, cos));
-            hand_side[k] = scale(add(bar, scale(reach, sin)), side / cos);
-            wrist[k] = sub(grip[k], scale(reach, HAND_REACH));
-            elbow[k] = ik(
-                shoulder[k],
-                wrist[k],
-                UPPER_ARM,
-                FOREARM,
-                // (tucked in along the sides sprinting, back past the knees)
-                body.dir(
-                    -0.4 + 0.25 * tuck - 0.3 * sprint,
-                    -0.6,
-                    side * (0.25 - 0.15 * sprint),
-                ),
-            );
-            forearm = norm(sub(wrist[k], elbow[k]));
-        }
+        elbow[k] = ik(
+            shoulder[k],
+            wrist[k],
+            UPPER_ARM,
+            FOREARM,
+            // (tucked in along the sides sprinting, back past the knees)
+            body.dir(
+                -0.4 + 0.25 * tuck - 0.3 * sprint,
+                -0.6,
+                side * (0.25 - 0.15 * sprint),
+            ),
+        );
     }
 
     // The head, tipped a little down, the eyes looking up the road; now
@@ -1889,279 +1841,11 @@ pub fn joints(p: &RiderPose) -> Joints {
         wrist,
         grip,
         hand_side,
+        fingers,
         neck_base: add(shoulders, scale(back_dir, 0.02)),
         head,
         head_axes: [hf, hu, hr],
         chest,
-    }
-}
-
-/// The bike for the pose `j`: frame, wheels, bars, cranks and pedals (the
-/// Model Lab's and the tests'; the app colours the bottle).
-#[allow(dead_code)]
-pub fn bike(p: &RiderPose, j: &Joints) -> Mesh {
-    bike_with(p, j, [0.78, 0.78, 0.78])
-}
-
-/// The bike for the pose `j`, its bottle coloured `bottle`.
-pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
-    use std::f32::consts::{PI, TAU};
-    let mut m = Mesh::default();
-    let bike = j.bike;
-    let at = |x: f32, y: f32, z: f32| bike.at(x, y, z);
-    let rubber = [0.012, 0.012, 0.014];
-    let frame = [0.028, 0.03, 0.036];
-    let metal = [0.22, 0.22, 0.23];
-    let white = bottle;
-    let jersey = p.jersey;
-
-    // Wheels: tyre, rim, hub and spokes that turn with the road.
-    for x in [-0.5f32, FRONT_HUB] {
-        let hub = at(x, 0.34, 0.0);
-        m.mat = MAT_MATT;
-        m.torus(hub, bike.right, 0.326, 0.016, 28, 6, rubber);
-        m.mat = MAT_GLOSS;
-        m.torus(hub, bike.right, 0.296, 0.013, 28, 5, [0.06, 0.06, 0.065]);
-        m.tube(
-            at(x, 0.34, -0.035),
-            at(x, 0.34, 0.035),
-            0.018,
-            0.018,
-            6,
-            metal,
-        );
-        for k in 0..10 {
-            let a = p.wheel + k as f32 / 10.0 * TAU;
-            let z = if k % 2 == 0 { 0.022 } else { -0.022 };
-            let rim = at(x + a.sin() * 0.288, 0.34 + a.cos() * 0.288, 0.0);
-            m.tube(
-                add(hub, scale(bike.right, z)),
-                rim,
-                0.0045,
-                0.0045,
-                3,
-                metal,
-            );
-        }
-    }
-    // Frame, fork and stays.
-    m.mat = MAT_GLOSS;
-    let bb = at(-0.02, 0.28, 0.0);
-    let seat_top = at(-0.17, 0.82, 0.0);
-    // The head tube lies along the steering axis (73 degrees), which
-    // passes a fork offset behind the front hub; the fork crown and the
-    // tubes stay clear of the tyre.
-    let steer = |y: f32| at(FRONT_HUB - 0.047 - (y - 0.34) * 0.306, y, 0.0);
-    let head_top = steer(0.86);
-    let head_bot = steer(0.7);
-    let tube = |m: &mut Mesh, a: V3, b: V3, r: f32| m.tube(a, b, r, r, 7, frame);
-    tube(&mut m, bb, seat_top, 0.018);
-    tube(&mut m, at(-0.155, 0.775, 0.0), steer(0.83), 0.017);
-    tube(&mut m, bb, steer(0.74), 0.024);
-    tube(&mut m, head_bot, head_top, 0.022);
-    for z in [-0.045f32, 0.045] {
-        tube(&mut m, bb, at(-0.5, 0.34, z), 0.012);
-        tube(&mut m, at(-0.16, 0.76, 0.0), at(-0.5, 0.34, z), 0.009);
-        m.tube(
-            add(head_bot, scale(bike.right, z * 0.6)),
-            at(FRONT_HUB, 0.34, z),
-            0.014,
-            0.009,
-            7,
-            frame,
-        );
-    }
-    // Seat post and saddle (its top 0.98 m up, as the aero bike's).
-    m.tube(
-        seat_top,
-        at(-0.206, 0.945, 0.0),
-        0.013,
-        0.013,
-        6,
-        [0.02, 0.02, 0.022],
-    );
-    m.mat = MAT_MATT;
-    m.ellipsoid_in(
-        at(-0.216, 0.96, 0.0),
-        bike.axes(),
-        [0.13, 0.02, 0.065],
-        3,
-        7,
-        rubber,
-    );
-    // Stem and drop handlebar with hoods.
-    m.mat = MAT_GLOSS;
-    let bar = |x: f32, y: f32, z: f32| {
-        let [x, y, z] = on_bars([x, y, z]);
-        at(x, y, z)
-    };
-    let spacer = add(head_top, scale(bike.up, 0.015 + BAR_SHIFT[1]));
-    m.tube(head_top, spacer, 0.018, 0.018, 7, [0.02, 0.02, 0.022]);
-    m.tube(
-        spacer,
-        bar(0.5, 0.86, 0.0),
-        0.014,
-        0.014,
-        6,
-        [0.02, 0.02, 0.022],
-    );
-    m.mat = MAT_MATT;
-    let tape = [0.02, 0.02, 0.022];
-    m.tube(
-        bar(0.5, 0.86, -0.2),
-        bar(0.5, 0.86, 0.2),
-        0.012,
-        0.012,
-        6,
-        tape,
-    );
-    for z in [-0.2f32, 0.2] {
-        m.tube(
-            bar(0.5, 0.86, z),
-            bar(0.585, 0.855, z),
-            0.012,
-            0.012,
-            6,
-            tape,
-        );
-        m.tube(
-            bar(0.585, 0.855, z),
-            bar(0.6, 0.78, z),
-            0.012,
-            0.012,
-            6,
-            tape,
-        );
-        m.tube(bar(0.6, 0.78, z), bar(0.53, 0.73, z), 0.012, 0.012, 6, tape);
-        m.tube(
-            bar(0.575, 0.855, z),
-            bar(0.606, 0.9, z),
-            0.017,
-            0.011,
-            6,
-            rubber,
-        );
-    }
-    // Bottle, chainring, lights.
-    m.tube(
-        at(0.1, 0.4, 0.0),
-        at(0.21, 0.54, 0.0),
-        0.034,
-        0.034,
-        7,
-        white,
-    );
-    m.tube(
-        at(0.21, 0.54, 0.0),
-        at(0.235, 0.572, 0.0),
-        0.02,
-        0.016,
-        6,
-        jersey,
-    );
-    m.mat = MAT_GLOSS;
-    m.disc(
-        add(bb, scale(bike.right, 0.05)),
-        0.095,
-        bike.right,
-        14,
-        [0.05, 0.05, 0.055],
-    );
-    m.mat = MAT_LAMP;
-    m.cuboid_at(
-        at(-0.2, 0.83, 0.0),
-        &bike,
-        [0.012, 0.02, 0.02],
-        [0.9, 0.03, 0.02],
-    );
-    m.cuboid_at(
-        bar(0.53, 0.84, 0.0),
-        &bike,
-        [0.015, 0.014, 0.02],
-        [0.9, 0.85, 0.7],
-    );
-    m.mat = MAT_MATT;
-
-    // Cranks and pedals (the feet are the body's).
-    for side in [1.0f32, -1.0] {
-        let th = p.crank + if side > 0.0 { 0.0 } else { PI };
-        let spindle = at(-0.02 + 0.17 * th.sin(), 0.28 + 0.17 * th.cos(), side * 0.1);
-        m.tube(
-            at(-0.02, 0.28, side * 0.07),
-            spindle,
-            0.011,
-            0.009,
-            5,
-            metal,
-        );
-        // Clipped in, the pedal tilts with the shoe.
-        let k = if side > 0.0 { 0 } else { 1 };
-        let pedal = Frame {
-            pos: spindle,
-            fwd: j.foot_fwd[k],
-            up: j.foot_up[k],
-            right: bike.right,
-        };
-        m.cuboid_at(spindle, &pedal, [0.04, 0.008, 0.038], rubber);
-    }
-    m.mat = MAT_MATT;
-    m
-}
-
-impl Mesh {
-    /// Small box centred on `c`, aligned with `p`.
-    fn cuboid_at(&mut self, c: V3, p: &Frame, half: V3, col: V3) {
-        let corner = |x: f32, y: f32, z: f32| {
-            add(
-                c,
-                add(
-                    add(scale(p.fwd, x * half[0]), scale(p.up, y * half[1])),
-                    scale(p.right, z * half[2]),
-                ),
-            )
-        };
-        let faces: [[(f32, f32, f32); 4]; 6] = [
-            [
-                (1.0, -1.0, -1.0),
-                (1.0, -1.0, 1.0),
-                (1.0, 1.0, 1.0),
-                (1.0, 1.0, -1.0),
-            ],
-            [
-                (-1.0, -1.0, 1.0),
-                (-1.0, -1.0, -1.0),
-                (-1.0, 1.0, -1.0),
-                (-1.0, 1.0, 1.0),
-            ],
-            [
-                (-1.0, 1.0, -1.0),
-                (1.0, 1.0, -1.0),
-                (1.0, 1.0, 1.0),
-                (-1.0, 1.0, 1.0),
-            ],
-            [
-                (-1.0, -1.0, 1.0),
-                (1.0, -1.0, 1.0),
-                (1.0, -1.0, -1.0),
-                (-1.0, -1.0, -1.0),
-            ],
-            [
-                (-1.0, -1.0, 1.0),
-                (-1.0, 1.0, 1.0),
-                (1.0, 1.0, 1.0),
-                (1.0, -1.0, 1.0),
-            ],
-            [
-                (1.0, -1.0, -1.0),
-                (1.0, 1.0, -1.0),
-                (-1.0, 1.0, -1.0),
-                (-1.0, -1.0, -1.0),
-            ],
-        ];
-        for f in faces {
-            let q: Vec<V3> = f.iter().map(|&(x, y, z)| corner(x, y, z)).collect();
-            self.quad(q[0], q[1], q[2], q[3], col);
-        }
     }
 }
 
@@ -2252,8 +1936,6 @@ mod tests {
             breath: 0.25,
         };
         let j = joints(&pose);
-        let r = bike(&pose, &j);
-        assert!(r.v.iter().all(|v| v.is_finite()));
         // The rider's head is about 1.55 m up, sitting up over the bar:
         // with the helmet, about 1.65 m.
         assert!((1.48..1.62).contains(&j.head[1]), "{:?}", j.head);
@@ -2309,9 +1991,6 @@ mod tests {
             for k in 0..8 {
                 let p = pose(k as f32, stand, tuck);
                 let j = joints(&p);
-                let r = bike(&p, &j);
-                assert_eq!(r.v.len() % (VERTEX_STRIDE * 3), 0);
-                assert!(r.v.iter().all(|v| v.is_finite()), "{stand} {tuck} {k}");
                 for m in crate::gfx::body::skinning(&crate::gfx::body::rest_inverse(), &j) {
                     assert!(m.iter().all(|x| x.is_finite()), "{stand} {tuck} {k}");
                 }
@@ -2410,9 +2089,8 @@ mod tests {
         );
     }
 
-    /// Riders keep their wrists near straight: the hand rolls round the
-    /// bar to follow the forearm, wherever it holds it (hoods, tops, drops)
-    /// and in between.
+    /// Riders keep their wrists near straight, wherever they hold the bar
+    /// (hoods, tops, drops) and in between.
     #[test]
     fn wrists_stay_near_straight() {
         let mut worst = (0.0f32, String::new());

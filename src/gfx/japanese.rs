@@ -7,8 +7,8 @@
 //! them); buildings are in metres, x along the building (its long side
 //! faces the road, +z), y up. No GL here: the Model Lab builds them too.
 
-use super::body::MAT_FABRIC;
 use super::math::*;
+use super::mesh::MAT_FABRIC;
 use super::mesh::{
     hued, rnd, rough, tinted, Crown, Mesh, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_MATT, MAT_PAPER,
     VERTEX_STRIDE,

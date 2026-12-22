@@ -21,13 +21,13 @@ pub struct Settings {
     /// Start the ride by itself once you have pedalled for `AUTO_START` s.
     pub auto_start: bool,
     pub jersey: [u8; 3],
-    /// Ride the aero bike (true) or the classic one.
-    pub aero_bike: bool,
-    /// The aero bike's frame colour.
+    /// Your bike's frame colour.
     pub bike_colour: [u8; 3],
     /// The rest of the kit: helmet, gloves, socks and shoes.
     pub helmet_colour: [u8; 3],
     pub glove_colour: [u8; 3],
+    /// Gloves, rather than bare hands.
+    pub gloves: bool,
     pub sock_colour: [u8; 3],
     pub shoe_colour: [u8; 3],
     /// The club kit worn (`kit::CLUB_KITS` id), or empty for your own
@@ -167,6 +167,38 @@ impl Settings {
         ]
     }
 
+    /// What is worn besides the jersey.
+    pub fn worn(&self) -> crate::kit::Worn {
+        crate::kit::Worn {
+            second: crate::kit::find(&self.club_kit).map(|k| k.second),
+            helmet: self.helmet_colour,
+            gloves: self.gloves.then_some(self.glove_colour),
+            socks: self.sock_colour,
+            shoes: self.shoe_colour,
+        }
+    }
+
+    /// The colours of your bike.
+    pub fn bike(&self) -> crate::kit::Bike {
+        crate::kit::Bike {
+            frame: self.bike_colour,
+            bottle: self.bottle_colour,
+        }
+    }
+
+    /// Someone who never changed the usual kit wears the new one.
+    fn renew_kit(&mut self) {
+        if self.club_kit.is_empty() && self.kit() == crate::kit::USUAL_BEFORE {
+            self.set_kit(crate::kit::USUAL);
+            if self.bottle_colour == [238, 238, 235] {
+                self.bottle_colour = Settings::default().bottle_colour;
+            }
+        }
+        if self.own_kit == Some(crate::kit::USUAL_BEFORE) {
+            self.own_kit = Some(crate::kit::USUAL);
+        }
+    }
+
     pub fn set_kit(&mut self, c: crate::kit::Colours) {
         [
             self.jersey,
@@ -187,16 +219,16 @@ impl Default for Settings {
             difficulty: 0.5,
             auto_pause: true,
             auto_start: false,
-            jersey: [230, 90, 40],
-            aero_bike: true,
-            bike_colour: [236, 237, 240],
-            helmet_colour: [238, 238, 240],
-            glove_colour: [44, 44, 48],
-            sock_colour: [233, 233, 233],
-            shoe_colour: [238, 238, 239],
+            jersey: crate::kit::USUAL[0],
+            bike_colour: crate::kit::USUAL_BIKE.frame,
+            helmet_colour: crate::kit::USUAL[1],
+            glove_colour: crate::kit::USUAL[2],
+            gloves: false,
+            sock_colour: crate::kit::USUAL[3],
+            shoe_colour: crate::kit::USUAL[4],
             club_kit: String::new(),
             own_kit: None,
-            bottle_colour: [238, 238, 235],
+            bottle_colour: crate::kit::USUAL_BIKE.bottle,
             cda: 0.32,
             crr: 0.004,
             route_id: "valley-loop".into(),
@@ -408,11 +440,14 @@ impl Store {
     /// read of it is; where nothing can, the newest copy in `backups` that
     /// reads is taken instead.
     pub fn load(path: &Path, backup_dir: &Path) -> Loaded {
-        let clean = |store, sound| Loaded {
-            store,
-            log: Vec::new(),
-            tell: None,
-            sound,
+        let clean = |mut store: Store, sound| {
+            store.settings.renew_kit();
+            Loaded {
+                store,
+                log: Vec::new(),
+                tell: None,
+                sound,
+            }
         };
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
@@ -437,9 +472,10 @@ impl Store {
         if let Err(e) = std::fs::copy(path, path.with_extension("json.bak")) {
             log.push(format!("Could not keep a copy of it: {e}"));
         }
-        let Some((store, lost)) = Store::from_readable(&String::from_utf8_lossy(&bytes)) else {
+        let Some((mut store, lost)) = Store::from_readable(&String::from_utf8_lossy(&bytes)) else {
             return Store::from_backup(backup_dir, log);
         };
+        store.settings.renew_kit();
         log.extend(
             lost.iter()
                 .map(|part| format!("Left out {part} (kept in state.json.bak)")),
@@ -473,11 +509,12 @@ impl Store {
         for (date, path) in backups(dir) {
             let read = std::fs::read(&path)
                 .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok());
-            let Some(store) = read else {
+                .and_then(|b| serde_json::from_slice::<Store>(&b).ok());
+            let Some(mut store) = read else {
                 log.push(format!("Could not read {} either", path.display()));
                 continue;
             };
+            store.settings.renew_kit();
             log.push(format!("Went back to {}", path.display()));
             return Loaded {
                 store,

@@ -342,18 +342,21 @@ impl App {
                 let parts = [
                     ("Jersey", &mut s.jersey),
                     ("Helmet", &mut s.helmet_colour),
-                    ("Gloves", &mut s.glove_colour),
+                    (
+                        if s.gloves { "Gloves" } else { "(Gloves)" },
+                        &mut s.glove_colour,
+                    ),
                     ("Socks", &mut s.sock_colour),
                     ("Shoes", &mut s.shoe_colour),
                 ];
                 let (cell, gap) = (Vec2::new(64.0, 52.0), 18.0);
                 let n = parts.len() as f32;
-                let (row, _) = ui.allocate_exact_size(
+                let (swatches, _) = ui.allocate_exact_size(
                     Vec2::new(n * cell.x + (n - 1.0) * gap, cell.y),
                     Sense::hover(),
                 );
                 for (k, (name, colour)) in parts.into_iter().enumerate() {
-                    let at = row.min + Vec2::new(k as f32 * (cell.x + gap), 0.0);
+                    let at = swatches.min + Vec2::new(k as f32 * (cell.x + gap), 0.0);
                     ui.scope_builder(
                         egui::UiBuilder::new()
                             .max_rect(Rect::from_min_size(at, cell))
@@ -371,6 +374,16 @@ impl App {
                     s.own_kit = None;
                 }
                 changed |= edited;
+                changed |= row(ui, "Hands", "", |ui| {
+                    segmented(
+                        ui,
+                        &mut s.gloves,
+                        &[
+                            (false, "Bare", "No gloves"),
+                            (true, "Gloves", "Fingerless gloves, in the colour above"),
+                        ],
+                    )
+                });
                 let d = crate::store::Settings::default();
                 if s.club_kit.is_empty()
                     && ui
@@ -393,21 +406,9 @@ impl App {
         let s = &mut self.store.settings;
         let mut changed = false;
         card(ui, "Your bike", |ui| {
-            changed |= row(ui, "Bike", "", |ui| {
-                segmented(
-                    ui,
-                    &mut s.aero_bike,
-                    &[
-                        (true, "Aero", "A modern aero road bike with deep wheels"),
-                        (false, "Classic", "A round-tubed road bike"),
-                    ],
-                )
+            changed |= row(ui, "Frame colour", "", |ui| {
+                colour_button(ui, &mut s.bike_colour).changed()
             });
-            if s.aero_bike {
-                changed |= row(ui, "Frame colour", "", |ui| {
-                    colour_button(ui, &mut s.bike_colour).changed()
-                });
-            }
             changed |= row(ui, "Water bottle", "", |ui| {
                 colour_button(ui, &mut s.bottle_colour).changed()
             });
@@ -441,14 +442,8 @@ impl App {
         if s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
             let look = crate::gfx::Preview {
                 jersey: s.jersey,
-                kit: [
-                    s.helmet_colour,
-                    s.glove_colour,
-                    s.sock_colour,
-                    s.shoe_colour,
-                ],
-                bike: s.aero_bike.then_some(s.bike_colour),
-                bottle: s.bottle_colour,
+                kit: s.worn(),
+                bike: s.bike(),
                 yaw: self.preview_yaw,
                 time: ui.input(|i| i.time),
             };

@@ -7,12 +7,12 @@
 //! Falls back to the software view in `world.rs` if anything goes wrong
 //! (see [`GpuWorld::error`]).
 
-// The aero road bike.
-mod aero_bike;
 mod body;
 mod buildings;
 mod fields;
+mod figure;
 mod flora;
+mod hands;
 mod impostor;
 mod japanese;
 mod lettering;
@@ -553,6 +553,36 @@ fn close_cascade(centre: V3, sun: V3, res: f32) -> (M4, f32) {
     )
 }
 
+/// A figure (`figure.rs`) as it is this frame: its bones, its colours and
+/// how finely to draw it (0 the finest).
+struct Posed {
+    bones: Vec<M4>,
+    slots: figure::Slots,
+    lod: usize,
+}
+
+/// A figure's vertex, in order (`figure::STRIDE`).
+const FIGURE_ATTRIBS: [&str; 7] = [
+    "a_pos",
+    "a_nrm",
+    "a_tan",
+    "a_uv",
+    "a_bones",
+    "a_weights",
+    "a_kind",
+];
+
+/// The level of detail for a figure `d` metres from the camera.
+fn figure_lod(d: f32) -> usize {
+    if d < 9.0 {
+        0
+    } else if d < 24.0 {
+        1
+    } else {
+        2
+    }
+}
+
 /// Everything the GPU needs for one frame.
 struct FrameData {
     vp: M4,
@@ -571,9 +601,13 @@ struct FrameData {
     water: f32,
     snow: f32,
     road: Vec<f32>,
-    rider: Vec<f32>,
-    /// Each rider's bone matrices and kit colours.
-    skins: Vec<([M4; body::BONES], body::Kit)>,
+    /// Triangles worked out afresh each frame: retaining walls, banners'
+    /// lettering and birds.
+    loose: Vec<f32>,
+    /// Each rider, yours first.
+    riders: Vec<Posed>,
+    /// Each rider's bike.
+    bikes: Vec<Posed>,
     posts: Vec<f32>,
     reflectors: Vec<f32>,
     planks: Vec<f32>,
@@ -597,9 +631,6 @@ struct FrameData {
     /// The close-up shadow map around your rider (`close_cascade`), and
     /// its texel size, or none when you are not drawn.
     close_vp: Option<(M4, f32)>,
-    /// How many of `rider`'s vertices are your own bike (it comes first):
-    /// your rider casts into the close-up map only.
-    own_bike: usize,
     terrain: Option<Arc<TerrainData>>,
     /// New distant land to upload, when there is some.
     far: Option<Arc<FarData>>,
@@ -630,9 +661,6 @@ pub struct GpuWorld {
     water_side: f64,
     /// Each rider's standing and tucking, easing between poses.
     stances: Stances,
-    /// The aero bike's pieces, built once for its frame and bottle
-    /// colours: the full bike (yours) and the lighter one (other riders').
-    aero: Option<([[u8; 3]; 2], [aero_bike::Pieces; 2])>,
     /// The body's bones at rest, inverted.
     rest_inverse: [M4; body::BONES],
     /// Milliseconds the last frame took to prepare (for `--bench`).
@@ -665,9 +693,8 @@ impl Default for GpuWorld {
             time: 0.0,
             water_side: 1.0,
             stances: Stances::default(),
-            aero: None,
             rest_inverse: {
-                start_sculpting();
+                start_unpacking();
                 body::rest_inverse()
             },
             prep_ms: 0.0,
@@ -792,21 +819,28 @@ impl Stances {
     }
 }
 
-/// The rider's sculpted body: made once, on a background thread, as soon as
-/// a 3D view exists (it takes a moment), then handed to the graphics card.
-static SKIN: std::sync::OnceLock<body::Skin> = std::sync::OnceLock::new();
+/// The rider and the race bike: unpacked once, on background threads, as
+/// soon as a 3D view exists (it takes a moment), then handed to the graphics
+/// card.
+static RIDER: std::sync::OnceLock<Result<figure::Figure, String>> = std::sync::OnceLock::new();
+static BIKE: std::sync::OnceLock<Result<figure::Figure, String>> = std::sync::OnceLock::new();
 
 /// Pictures of each kind of tree (`TREES`) for distant trees' cards
 /// (`impostor.rs`), made on a background thread too.
 static CARDS: std::sync::OnceLock<Vec<impostor::Atlas>> = std::sync::OnceLock::new();
 
-fn start_sculpting() {
+fn start_unpacking() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         let _ = std::thread::Builder::new()
-            .name("sculpt-rider".into())
+            .name("unpack-rider".into())
             .spawn(|| {
-                let _ = SKIN.set(body::build(0.01));
+                let _ = RIDER.set(figure::RIDER.load());
+            });
+        let _ = std::thread::Builder::new()
+            .name("unpack-bike".into())
+            .spawn(|| {
+                let _ = BIKE.set(figure::BIKE.load());
             });
         let _ = std::thread::Builder::new()
             .name("bake-trees".into())
@@ -1217,10 +1251,11 @@ impl GpuWorld {
         }
 
         // --- riders --------------------------------------------------------
-        let mut rider = Vec::new();
-        let mut skins = Vec::new();
+        let mut loose = walls.v;
+        let mut riders = Vec::new();
+        let mut bikes = Vec::new();
         let mut rider_shadow = Vec::new();
-        let (mut own_bike, mut own_centre) = (0, None);
+        let mut own_centre = None;
         // Where the riders with you are (they cast into the cascades).
         let mut companions = Vec::new();
         let mut tags = Vec::new();
@@ -1271,28 +1306,24 @@ impl GpuWorld {
                 breath: stance.breath,
             };
             let joints = mesh::joints(&pose);
-            match scene.bike {
-                Some(colour) => {
-                    let pieces = self.aero_pieces(colour, scene.bottle);
-                    pieces[usize::from(i > 0)].place(&pose, &joints, &mut rider);
-                }
-                None => {
-                    let b = scene.bottle;
-                    let bottle = srgb(b[0], b[1], b[2]);
-                    rider.extend(mesh::bike_with(&pose, &joints, bottle).v);
-                }
-            }
+            let lod = figure_lod(len(sub(add(pos, scale(up_r, 0.9)), eye)));
+            bikes.push(Posed {
+                bones: figure::bike_bones(&pose, &joints).to_vec(),
+                slots: figure::bike_slots(&scene.bike, pose.jersey),
+                lod,
+            });
             // Your kit as you chose it; other riders in the usual kit.
-            let mut kit = body::DEFAULT_KIT;
+            let kit = if i == 0 {
+                scene.kit
+            } else {
+                crate::kit::Worn::default()
+            };
+            riders.push(Posed {
+                bones: body::skinning(&self.rest_inverse, &joints).to_vec(),
+                slots: figure::rider_slots(&figure::Kit::new(pose.jersey, &kit)),
+                lod,
+            });
             if i == 0 {
-                for (slot, c) in scene.kit.iter().enumerate() {
-                    kit[slot + 1] = srgb(c[0], c[1], c[2]);
-                }
-            }
-            kit[body::JERSEY] = pose.jersey;
-            skins.push((body::skinning(&self.rest_inverse, &joints), kit));
-            if i == 0 {
-                own_bike = rider.len() / mesh::VERTEX_STRIDE;
                 own_centre = Some(add(pos, scale(up_r, 0.9)));
             } else {
                 companions.push(pos);
@@ -1317,8 +1348,6 @@ impl GpuWorld {
         }
 
         self.stances.keep(scene.riders.iter().map(|f| f.key));
-
-        rider.extend(walls.v);
 
         // --- roadside posts and kilometre banners --------------------------
         let mut posts = Vec::new();
@@ -1417,7 +1446,7 @@ impl GpuWorld {
                 [0.82, 0.82, 0.8],
             );
         }
-        rider.extend(lettering.v);
+        loose.extend(lettering.v);
 
         // --- fences along the fields -----------------------------------------
         let spec = route.scenery.spec();
@@ -1534,7 +1563,7 @@ impl GpuWorld {
                     m.tri(add(pos, body), tip, sub(pos, body), dark);
                 }
             }
-            rider.extend(m.v);
+            loose.extend(m.v);
         }
 
         let look = look(route.scenery, scene.sky);
@@ -1572,7 +1601,6 @@ impl GpuWorld {
             shadow_texels,
             far_movers,
             close_vp,
-            own_bike,
             vp,
             inv_vp,
             cam: eye,
@@ -1587,8 +1615,9 @@ impl GpuWorld {
             water,
             snow,
             road,
-            rider,
-            skins,
+            loose,
+            riders,
+            bikes,
             posts,
             reflectors,
             planks,
@@ -1695,6 +1724,16 @@ struct Buffers {
     /// How many of the instances (nearest first) cast a shadow into each
     /// cascade, for trees (see `split_scattered`).
     shadowed: [i32; 2],
+}
+
+/// A figure on the graphics card.
+struct FigureBuffers {
+    vao: glow::VertexArray,
+    /// Where each level of detail starts in the index buffer (bytes), and
+    /// how many indices it has.
+    lods: Vec<(i32, i32)>,
+    /// Its three maps (`figure::Maps`).
+    maps: [glow::Texture; 3],
 }
 
 /// One variant of grass tuft and where its tufts grow. Each frame the tuft
@@ -2002,13 +2041,14 @@ fn needs_new_window(ahead: (f64, f64), origin: (f64, f64)) -> bool {
 #[derive(Default)]
 struct GlState {
     ready: bool,
-    /// The rider's sculpted body, made on the first frame.
-    skin: Option<Buffers>,
+    /// The rider and the race bike, once they are unpacked (and whether
+    /// they have been handed over).
+    rider: Option<FigureBuffers>,
+    bike: Option<FigureBuffers>,
+    figures_taken: [bool; 2],
     /// The bike in Settings' preview of your rider, refilled each frame.
-    preview_bike: Option<Buffers>,
     /// Where the preview is drawn smooth before it goes on the screen.
     preview_target: Option<preview::PreviewTarget>,
-    skin_tried: bool,
     pub error: Option<String>,
     programs: HashMap<&'static str, Program>,
     sky_vao: Option<glow::VertexArray>,
@@ -2376,7 +2416,7 @@ fn wall_blocks(s0: f64, s1: f64) -> Vec<(f32, f32, i64)> {
 }
 const OBJ_POST: usize = KINDS;
 const OBJ_PLANK: usize = KINDS + 1;
-const OBJ_RIDER: usize = KINDS + 2;
+const OBJ_LOOSE: usize = KINDS + 2;
 const OBJ_PINE_FAR: usize = KINDS + 3;
 const OBJ_BROAD_FAR: usize = KINDS + 4;
 const OBJ_REFLECTOR: usize = KINDS + 5;
@@ -2519,6 +2559,11 @@ fn unit_hash(key: (i64, i64)) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
 /// Texture units for the cards' pictures.
+/// The rider's and bike's maps (the cards are done with theirs by then, and
+/// set them again next time).
+const UNIT_FIG_COLOUR: u32 = 0;
+const UNIT_FIG_SURFACE: u32 = 1;
+const UNIT_FIG_MASK: u32 = 9;
 const UNIT_CARD_ALBEDO: u32 = 9;
 const UNIT_CARD_NORMAL: u32 = 10;
 const UNIT_CARD_DEPTH: u32 = 11;
@@ -2998,21 +3043,14 @@ impl GlState {
                 &[DEPTH_FS],
                 &object_attribs,
             )?;
-            let skinned_attribs = ["a_pos", "a_nrm", "a_col", "a_mat", "a_bones", "a_weights"];
             self.compile(
                 gl,
-                "skinned",
-                &[hn, hl, hv, SKINNED_VS],
-                &[hf, RIDER, NOISE, LIGHT, FOLIAGE, OBJECT_FS],
-                &skinned_attribs,
+                "figure",
+                &[hn, hl, hv, FIGURE_VS],
+                &[hf, NOISE, LIGHT, FIGURE_FS],
+                &FIGURE_ATTRIBS,
             )?;
-            self.compile(
-                gl,
-                "sh_skinned",
-                &[SKINNED_VS],
-                &[DEPTH_FS],
-                &skinned_attribs,
-            )?;
+            self.compile(gl, "sh_figure", &[FIGURE_VS], &[DEPTH_FS], &FIGURE_ATTRIBS)?;
             // Post-processing.
             self.compile(gl, "down", &[SCREEN_VS], &[DOWN_FS], &[])?;
             self.compile(gl, "up", &[SCREEN_VS], &[UP_FS], &[])?;
@@ -3048,9 +3086,8 @@ impl GlState {
                 } else {
                     &[(4, 0), (2, 4), (3, 6)]
                 };
-                // Indexed, but for the riders' bikes, rebuilt every frame
-                // and drawn a range of vertices at a time.
-                if i == OBJ_RIDER {
+                // Indexed, but for the loose triangles, rebuilt every frame.
+                if i == OBJ_LOOSE {
                     let mut b = Self::buffers(
                         gl,
                         &[(3, 0), (3, 3), (3, 6), (1, 9)],
@@ -3090,15 +3127,15 @@ impl GlState {
                 b.count = indices.len() as i32;
                 self.objects.push(b);
             }
-            // The rider is drawn once with an identity instance.
-            let rider = &mut self.objects[OBJ_RIDER];
-            gl.bind_buffer(glow::ARRAY_BUFFER, rider.ibo);
+            // The loose triangles are drawn once with an identity instance.
+            let loose = &mut self.objects[OBJ_LOOSE];
+            gl.bind_buffer(glow::ARRAY_BUFFER, loose.ibo);
             gl.buffer_data_u8_slice(
                 glow::ARRAY_BUFFER,
                 bytes(&[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]),
                 glow::STATIC_DRAW,
             );
-            rider.instances = 1;
+            loose.instances = 1;
             let quad = [
                 -1.0f32, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0,
             ];
@@ -4588,60 +4625,159 @@ impl GlState {
         }
     }
 
-    /// Draw each rider's body with `program` (bound, its other uniforms
-    /// set): the sculpted mesh bent by the rider's bones.
-    unsafe fn draw_skins(&mut self, gl: &glow::Context, f: &FrameData, program: &'static str) {
-        unsafe { self.draw_skins_of(gl, f, program, 0..f.skins.len()) }
-    }
-
-    /// Draw the bodies of the riders in `which` (see [`Self::draw_skins`]).
-    unsafe fn draw_skins_of(
+    /// Draw `figures` as `model`, with `program` (bound, its other uniforms
+    /// set), at least `least` levels down from the finest.
+    unsafe fn draw_figures(
         &mut self,
         gl: &glow::Context,
-        f: &FrameData,
         program: &'static str,
-        which: std::ops::Range<usize>,
+        model: fn(&GlState) -> Option<&FigureBuffers>,
+        figures: &[Posed],
+        least: usize,
     ) {
-        let Some((vao, count)) = self.skin.as_ref().map(|b| (b.vao, b.count)) else {
+        let Some((vao, lods, maps)) = model(self).map(|m| (m.vao, m.lods.clone(), m.maps)) else {
             return;
         };
+        let p = self.programs.get_mut(program).unwrap();
         unsafe {
-            let p = self.programs.get_mut(program).unwrap();
-            for (bones, kit) in
-                &f.skins[which.start.min(f.skins.len())..which.end.min(f.skins.len())]
+            for ((name, unit), tex) in [
+                ("u_fig_colour", UNIT_FIG_COLOUR),
+                ("u_fig_surface", UNIT_FIG_SURFACE),
+                ("u_fig_mask", UNIT_FIG_MASK),
+            ]
+            .into_iter()
+            .zip(maps)
             {
-                let flat: Vec<f32> = bones.iter().flatten().copied().collect();
-                gl.uniform_matrix_4_f32_slice(p.loc(gl, "u_bones"), false, &flat);
-                let colours: Vec<f32> = kit.iter().flatten().copied().collect();
-                gl.uniform_3_f32_slice(p.loc(gl, "u_kit"), &colours);
-                gl.bind_vertex_array(Some(vao));
-                gl.draw_elements(glow::TRIANGLES, count, glow::UNSIGNED_INT, 0);
+                gl.active_texture(glow::TEXTURE0 + unit);
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                p.i1(gl, name, unit as i32);
+            }
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_vertex_array(Some(vao));
+            for f in figures {
+                let bones: Vec<f32> = f.bones.iter().flatten().copied().collect();
+                gl.uniform_matrix_4_f32_slice(p.loc(gl, "u_bones"), false, &bones);
+                let slots: Vec<f32> = f.slots.iter().flatten().copied().collect();
+                gl.uniform_3_f32_slice(p.loc(gl, "u_slots"), &slots);
+                let (at, n) = lods[f.lod.max(least).min(lods.len() - 1)];
+                gl.draw_elements(glow::TRIANGLES, n, glow::UNSIGNED_INT, at);
             }
         }
     }
 
-    /// Sculpt the rider's body and hand it to the graphics card.
-    unsafe fn upload_skin(gl: &glow::Context, skin: &body::Skin) -> Result<Buffers, String> {
+    /// Hand a figure to the graphics card.
+    unsafe fn upload_figure(
+        gl: &glow::Context,
+        f: &figure::Figure,
+    ) -> Result<FigureBuffers, String> {
         unsafe {
-            let mut b = Self::buffers(
-                gl,
-                &[(3, 0), (3, 3), (3, 6), (1, 9), (4, 10), (4, 14)],
-                body::STRIDE as i32,
-                &skin.vertices,
-                None,
-            )?;
+            let vao = gl.create_vertex_array()?;
+            gl.bind_vertex_array(Some(vao));
+            let vbo = gl.create_buffer()?;
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &f.vertices, glow::STATIC_DRAW);
+            for (i, (n, ty, whole, at)) in [
+                (3, glow::FLOAT, false, 0),
+                (3, glow::SHORT, true, 12),
+                (4, glow::BYTE, true, 20),
+                (2, glow::UNSIGNED_SHORT, true, 24),
+                (4, glow::UNSIGNED_BYTE, false, 28),
+                (4, glow::UNSIGNED_BYTE, true, 32),
+                (2, glow::UNSIGNED_BYTE, false, 36),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                gl.enable_vertex_attrib_array(i as u32);
+                gl.vertex_attrib_pointer_f32(i as u32, n, ty, whole, figure::STRIDE as i32, at);
+            }
             let ebo = gl.create_buffer()?;
-            gl.bind_vertex_array(Some(b.vao));
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
+            let all: Vec<u32> = f.lods.iter().flatten().copied().collect();
             gl.buffer_data_u8_slice(
                 glow::ELEMENT_ARRAY_BUFFER,
-                bytes_u32(&skin.indices),
+                bytes_u32(&all),
                 glow::STATIC_DRAW,
             );
             gl.bind_vertex_array(None);
-            b.ebo = Some(ebo);
-            b.count = skin.indices.len() as i32;
-            Ok(b)
+            let mut lods = Vec::new();
+            let mut at = 0;
+            for l in &f.lods {
+                lods.push((at, l.len() as i32));
+                at += 4 * l.len() as i32;
+            }
+            let size = f.maps.size as i32;
+            let map = |internal: u32, px: &[u8]| -> Result<glow::Texture, String> {
+                let tex = gl.create_texture()?;
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    internal as i32,
+                    size,
+                    size,
+                    0,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(Some(px)),
+                );
+                gl.generate_mipmap(glow::TEXTURE_2D);
+                for (k, v) in [
+                    (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
+                    (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                    (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                    // Beyond this the charts' own edges would run together.
+                    (glow::TEXTURE_MAX_LEVEL, 5),
+                ] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+                }
+                if gl
+                    .supported_extensions()
+                    .contains("GL_EXT_texture_filter_anisotropic")
+                {
+                    gl.tex_parameter_f32(glow::TEXTURE_2D, glow::TEXTURE_MAX_ANISOTROPY_EXT, 4.0);
+                }
+                gl.bind_texture(glow::TEXTURE_2D, None);
+                Ok(tex)
+            };
+            Ok(FigureBuffers {
+                vao,
+                lods,
+                maps: [
+                    map(glow::SRGB8_ALPHA8, &f.maps.colour)?,
+                    map(glow::RGBA8, &f.maps.surface)?,
+                    map(glow::RGBA8, &f.maps.mask)?,
+                ],
+            })
+        }
+    }
+
+    /// Hand the rider and the race bike to the graphics card once they are
+    /// unpacked (one a frame). Without them the rest is still drawn.
+    unsafe fn take_figures(&mut self, gl: &glow::Context) {
+        for (k, from) in [&RIDER, &BIKE].into_iter().enumerate() {
+            if self.figures_taken[k] {
+                continue;
+            }
+            let Some(f) = from.get() else { continue };
+            self.figures_taken[k] = true;
+            let made = f
+                .as_ref()
+                .map_err(|e| e.clone())
+                .and_then(|f| unsafe { Self::upload_figure(gl, f) });
+            if let Err(e) = &made {
+                self.events.push(format!("no figure: {e}"));
+            }
+            if k == 0 {
+                self.rider = made.ok();
+                self.events.push("the rider".into());
+            } else {
+                self.bike = made.ok();
+                self.events.push("the race bike".into());
+            }
+            return;
         }
     }
 
@@ -4815,20 +4951,6 @@ impl GlState {
         }
     }
 
-    /// Draw the vertices `range` of the riders' bikes (clamped to those
-    /// there are).
-    unsafe fn draw_rider_bikes(&self, gl: &glow::Context, range: std::ops::Range<usize>) {
-        let b = &self.objects[OBJ_RIDER];
-        let n = b.count.max(0) as usize;
-        let (a, z) = (range.start.min(n), range.end.min(n));
-        if b.instances > 0 && z > a {
-            unsafe {
-                gl.bind_vertex_array(Some(b.vao));
-                gl.draw_arrays_instanced(glow::TRIANGLES, a as i32, (z - a) as i32, b.instances);
-            }
-        }
-    }
-
     /// Draw the instances that cast a shadow into cascade `k`.
     unsafe fn draw_shadowed(&self, gl: &glow::Context, which: &[usize], k: usize) {
         unsafe {
@@ -4929,15 +5051,17 @@ impl GlState {
                 }
                 self.draw_shadowed(gl, &[terrain::WALL, OBJ_WALL_FAR], k);
                 self.draw_instanced(gl, &[OBJ_POST, OBJ_PLANK]);
-                // Other riders; yours casts into the close-up map instead.
-                let own = if f.close_vp.is_some() { f.own_bike } else { 0 };
-                self.draw_rider_bikes(gl, own..usize::MAX);
+                self.draw_instanced(gl, &[OBJ_LOOSE]);
                 self.draw_instanced(gl, &BUILDINGS);
-                let p = self.programs.get_mut("sh_skinned").unwrap();
+                // Other riders; yours casts into the close-up map instead.
+                let first = usize::from(f.close_vp.is_some());
+                let p = self.programs.get_mut("sh_figure").unwrap();
                 gl.use_program(Some(p.id));
                 p.m4(gl, "u_vp", &light_vp[k]);
-                let first = usize::from(f.close_vp.is_some());
-                self.draw_skins_of(gl, f, "sh_skinned", first..usize::MAX);
+                let others = &f.bikes[first.min(f.bikes.len())..];
+                self.draw_figures(gl, "sh_figure", |s| s.bike.as_ref(), others, 2);
+                let others = &f.riders[first.min(f.riders.len())..];
+                self.draw_figures(gl, "sh_figure", |s| s.rider.as_ref(), others, 2);
             }
             // Your rider alone, close up: fine enough for the wheels and
             // frame, and their shadow reaching the tyres.
@@ -4947,15 +5071,13 @@ impl GlState {
                 gl.clear_depth_f32(1.0);
                 gl.clear(glow::DEPTH_BUFFER_BIT);
                 gl.polygon_offset(1.5, 2.0);
-                let p = self.programs.get_mut("sh_object").unwrap();
+                let p = self.programs.get_mut("sh_figure").unwrap();
                 gl.use_program(Some(p.id));
                 p.m4(gl, "u_vp", &vp);
-                p.f1(gl, "u_wind", 0.0);
-                self.draw_rider_bikes(gl, 0..f.own_bike);
-                let p = self.programs.get_mut("sh_skinned").unwrap();
-                gl.use_program(Some(p.id));
-                p.m4(gl, "u_vp", &vp);
-                self.draw_skins_of(gl, f, "sh_skinned", 0..1);
+                let own = &f.bikes[..f.bikes.len().min(1)];
+                self.draw_figures(gl, "sh_figure", |s| s.bike.as_ref(), own, 1);
+                let own = &f.riders[..f.riders.len().min(1)];
+                self.draw_figures(gl, "sh_figure", |s| s.rider.as_ref(), own, 1);
             }
             gl.disable(glow::POLYGON_OFFSET_FILL);
             gl.color_mask(true, true, true, true);
@@ -5481,14 +5603,7 @@ impl GlState {
                 self.ready = true;
                 self.make_card_room(gl);
             }
-            if !self.skin_tried {
-                if let Some(skin) = SKIN.get() {
-                    // Without it the bike is still drawn.
-                    self.skin_tried = true;
-                    self.skin = Self::upload_skin(gl, skin).ok();
-                    self.events.push("the rider's body".into());
-                }
-            }
+            self.take_figures(gl);
             if let Some(t) = &f.terrain {
                 self.land_uploads += 1;
                 // The far cascade holds the land that was.
@@ -5541,10 +5656,10 @@ impl GlState {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(road.vbo));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&f.road), glow::STREAM_DRAW);
             road.count = (f.road.len() / 5) as i32;
-            let rider = &mut self.objects[OBJ_RIDER];
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(rider.vbo));
-            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&f.rider), glow::STREAM_DRAW);
-            rider.count = (f.rider.len() / mesh::VERTEX_STRIDE) as i32;
+            let loose = &mut self.objects[OBJ_LOOSE];
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(loose.vbo));
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&f.loose), glow::STREAM_DRAW);
+            loose.count = (f.loose.len() / mesh::VERTEX_STRIDE) as i32;
             self.ensure_card_textures(gl);
             self.split_scattered(gl, f);
             Self::set_instances(gl, &mut self.objects[OBJ_POST], &f.posts, INSTANCE_STRIDE);
@@ -5674,10 +5789,11 @@ impl GlState {
             self.draw_instanced(gl, &STANDING);
             self.draw_instanced(
                 gl,
-                &[OBJ_WALL_FAR, OBJ_POST, OBJ_REFLECTOR, OBJ_PLANK, OBJ_RIDER],
+                &[OBJ_WALL_FAR, OBJ_POST, OBJ_REFLECTOR, OBJ_PLANK, OBJ_LOOSE],
             );
-            self.common(gl, "skinned", f);
-            self.draw_skins(gl, f, "skinned");
+            self.common(gl, "figure", f);
+            self.draw_figures(gl, "figure", |s| s.bike.as_ref(), &f.bikes, 0);
+            self.draw_figures(gl, "figure", |s| s.rider.as_ref(), &f.riders, 0);
 
             // Grass around the camera, before the ground: the ground behind
             // its blades is then never shaded.

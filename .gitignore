@@ -1,3 +1,4 @@
 /target
 /dist
-/tools/rider-body/.cache
+/tools/figures/.cache
+__pycache__/
