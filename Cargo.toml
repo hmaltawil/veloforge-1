@@ -34,6 +34,9 @@ rfd = "0.18"
 # built for Bluetooth: btleplug uses it).
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
+# Finds ALSA's library as the app runs, so building needs none of it
+# (`src/sound/output.rs`; the window library already brings this in).
+libloading = "0.8"
 # The window library eframe already uses, to open the window through
 # XWayland where that shows frames sooner (`src/window.rs`).
 winit = { version = "0.30", default-features = false, features = ["x11"] }
@@ -63,8 +66,8 @@ section = "misc"
 priority = "optional"
 depends = "$auto"
 # Loaded when the app starts, so not found by $auto: the window (X11 or
-# Wayland), OpenGL, Bluetooth and a player for the workout sounds.
-recommends = "libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libgl1, libegl1, bluez, pipewire-bin | pulseaudio-utils | alsa-utils"
+# Wayland), OpenGL, Bluetooth and ALSA for the sounds.
+recommends = "libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libgl1, libegl1, bluez, libasound2, pipewire-alsa | pulseaudio-utils | libasound2-plugins"
 assets = [
     ["target/release/veloforge", "usr/bin/", "755"],
     ["packaging/veloforge.desktop", "usr/share/applications/", "644"],

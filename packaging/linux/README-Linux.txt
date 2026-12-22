@@ -28,7 +28,8 @@ Needs
   newer (any distribution with glibc 2.35 or later).
 - Bluetooth LE, through BlueZ (the "bluez" package).
 - A graphics card with OpenGL 3.3 (almost any from the last ten years).
-- For workout sounds: pw-play, paplay or aplay (usually already installed).
+- For sounds: ALSA's library, with PipeWire's or PulseAudio's plugin for it
+  (libasound2 and pipewire-alsa; usually already installed).
 
 On a laptop with an NVIDIA card, VeloForge opens its window through
 XWayland when the desktop is Wayland: the card's frames reach the screen

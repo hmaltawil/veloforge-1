@@ -800,9 +800,11 @@ impl App {
             for c in crate::world::Camera::ALL {
                 changed |= radio_value(ui, &mut s.camera, c, c.label()).changed();
             }
+            ui.separator();
+            changed |= checkbox(ui, &mut s.ride_sounds, "Ride sounds (M)").changed();
         })
         .response
-        .on_hover_text("Time of day, weather and camera");
+        .on_hover_text("Time of day, weather, camera and sounds");
         if changed {
             self.mark_dirty();
         }
@@ -914,6 +916,9 @@ impl App {
         let gear = crate::gears::shift(s.gear, up);
         if gear != s.gear {
             s.gear = gear;
+            if s.ride_sounds {
+                self.sound.moment(crate::sound::Moment::Shift);
+            }
             self.mark_dirty();
         }
         // Flash even at the end of the gears, so a shift is never silent.

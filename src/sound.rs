@@ -1,9 +1,20 @@
-//! Audio cues for workouts. Tones are rendered to small WAV files once and
-//! played with the desktop's command-line player (PipeWire, PulseAudio or
-//! ALSA) on Linux, afplay on macOS, or with the system's own sound player on
-//! Windows, so no audio libraries are needed at build time.
+//! Everything you hear: the workout's beeps, and the ride itself (the wind,
+//! the bike and the land around you). None of it is recorded: it is worked
+//! out as it plays (`mix.rs`, and `calls.rs` for the birds and the like) on
+//! a thread of its own, and sent straight to the system's sound
+//! (`output.rs`). With nothing to hear the sound card is let go.
 
-use std::path::PathBuf;
+mod calls;
+mod mix;
+mod output;
+
+pub use calls::{Caller, GATE_LEAD};
+pub use mix::{Heard, Moment, Shore, Sounds};
+
+use mix::{Mixer, BLOCK};
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cue {
@@ -18,17 +29,6 @@ pub enum Cue {
 }
 
 impl Cue {
-    const ALL: [Cue; 4] = [Cue::Tick, Cue::Change, Cue::Done, Cue::Alert];
-
-    fn file(self) -> &'static str {
-        match self {
-            Cue::Tick => "tick.wav",
-            Cue::Change => "change.wav",
-            Cue::Done => "done.wav",
-            Cue::Alert => "alert.wav",
-        }
-    }
-
     /// (frequency Hz, duration ms) notes; 0 Hz is a pause.
     fn notes(self) -> &'static [(f32, u32)] {
         match self {
@@ -46,16 +46,13 @@ impl Cue {
     }
 }
 
-const RATE: u32 = 44_100;
-#[cfg(target_os = "macos")]
-const PLAYERS: [&str; 1] = ["afplay"];
-#[cfg(not(any(windows, target_os = "macos")))]
-const PLAYERS: [&str; 3] = ["pw-play", "paplay", "aplay"];
-
-/// What to tell someone who has no audio player: the command that installs
-/// PipeWire's player on their Linux (from /etc/os-release), or a general
+/// What to tell someone whose computer has no way to play sound: on Linux the
+/// command that installs what is missing (from /etc/os-release), or a general
 /// hint where the system is not one we know.
 pub fn install_hint() -> &'static str {
+    if cfg!(any(windows, target_os = "macos")) {
+        return "Check that the computer has a sound output.";
+    }
     static HINT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     HINT.get_or_init(|| {
         let release = ["/etc/os-release", "/usr/lib/os-release"]
@@ -65,7 +62,7 @@ pub fn install_hint() -> &'static str {
     })
 }
 
-const GENERAL_HINT: &str = "No audio player found. Install pw-play (PipeWire), paplay or aplay \
+const GENERAL_HINT: &str = "Install ALSA's library and PipeWire's ALSA plugin (pipewire-alsa) \
                             with your package manager.";
 
 /// The install hint for the system an os-release file describes: its `ID`
@@ -82,14 +79,14 @@ fn install_hint_for(os_release: &str) -> &'static str {
     for name in id.split_whitespace().chain(like.split_whitespace()) {
         let hint = match name {
             "debian" | "ubuntu" => {
-                "No audio player found. Install one with: sudo apt install pipewire-bin"
+                "It may be fixed with: sudo apt install libasound2 pipewire-alsa"
             }
             "fedora" | "rhel" | "centos" => {
-                "No audio player found. Install one with: sudo dnf install pipewire-utils"
+                "It may be fixed with: sudo dnf install alsa-lib pipewire-alsa"
             }
-            "arch" => "No audio player found. Install one with: sudo pacman -S pipewire",
+            "arch" => "It may be fixed with: sudo pacman -S alsa-lib pipewire-alsa",
             n if n == "suse" || n.starts_with("opensuse") => {
-                "No audio player found. Install one with: sudo zypper install pipewire-tools"
+                "It may be fixed with: sudo zypper install libasound2 pipewire-alsa"
             }
             _ => continue,
         };
@@ -98,195 +95,213 @@ fn install_hint_for(os_release: &str) -> &'static str {
     GENERAL_HINT
 }
 
+/// The ride is not heard any more once the app has said nothing about it
+/// for this long (it is busy, or the computer slept).
+const STALE: Duration = Duration::from_secs(4);
+/// How long to wait before trying a sound output that failed again.
+const RETRY: Duration = Duration::from_secs(10);
+
+/// What the app tells the sound thread, and hears back.
+#[derive(Default)]
+struct Shared {
+    heard: Option<(Heard, Instant)>,
+    moments: Vec<Moment>,
+    quit: bool,
+    /// Why there is no sound, if there is not.
+    problem: Option<String>,
+    log: Vec<String>,
+}
+
 pub struct Sound {
-    dir: PathBuf,
-    player: Option<&'static str>,
+    shared: Arc<(Mutex<Shared>, Condvar)>,
     volume: f32,
 }
 
 impl Sound {
-    pub fn new(dir: PathBuf, volume: f32) -> Sound {
-        #[cfg(windows)]
-        let player = Some("Windows audio");
-        #[cfg(not(windows))]
-        let player = PLAYERS.into_iter().find(|p| in_path(p));
-        let s = Sound {
-            dir,
-            player,
-            volume,
-        };
-        s.write_files();
-        s
+    /// `volume` is the beeps'; `old_files` is where earlier versions kept
+    /// them as files, cleared away.
+    pub fn new(old_files: &Path, volume: f32) -> Sound {
+        for f in ["tick.wav", "change.wav", "done.wav", "alert.wav"] {
+            let _ = std::fs::remove_file(old_files.join(f));
+        }
+        let _ = std::fs::remove_dir(old_files);
+        let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        let theirs = shared.clone();
+        let started = std::thread::Builder::new()
+            .name("sound".into())
+            .spawn(move || play_on(&theirs));
+        if let (Err(e), Ok(mut s)) = (started, shared.0.lock()) {
+            s.problem = Some(e.to_string());
+        }
+        Sound { shared, volume }
     }
 
-    /// Name of the audio player in use, if one was found.
-    pub fn player(&self) -> Option<&'static str> {
-        self.player
+    fn tell(&self, f: impl FnOnce(&mut Shared)) {
+        if let Ok(mut s) = self.shared.0.lock() {
+            f(&mut s);
+            self.shared.1.notify_one();
+        }
+    }
+
+    /// Why there is no sound, once it has been tried and failed.
+    pub fn problem(&self) -> Option<String> {
+        self.shared.0.lock().ok().and_then(|s| s.problem.clone())
+    }
+
+    /// Lines for the log since the last call.
+    pub fn take_log(&self) -> Vec<String> {
+        self.shared
+            .0
+            .lock()
+            .map(|mut s| std::mem::take(&mut s.log))
+            .unwrap_or_default()
     }
 
     pub fn set_volume(&mut self, volume: f32) {
-        if (volume - self.volume).abs() > 1e-3 {
-            self.volume = volume;
-            self.write_files();
-        }
+        self.volume = volume;
     }
 
-    #[cfg(windows)]
+    /// One of the workout's beeps.
     pub fn play(&self, cue: Cue) {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Media::Audio::{
-            PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT,
+        self.moment(Moment::Beep(render(cue.notes(), self.volume)));
+    }
+
+    /// Something to be heard now.
+    pub fn moment(&self, m: Moment) {
+        self.tell(|s| {
+            // With no output to play them on they are not saved up.
+            if s.moments.len() < 16 {
+                s.moments.push(m);
+            }
+        });
+    }
+
+    /// What the ride is doing now (told every frame), or that there is none
+    /// to be heard.
+    pub fn hear(&self, heard: Option<Heard>) {
+        self.tell(|s| s.heard = heard.map(|h| (h, Instant::now())));
+    }
+}
+
+impl Drop for Sound {
+    fn drop(&mut self) {
+        self.tell(|s| s.quit = true);
+    }
+}
+
+/// The sound thread: waits until there is something to hear, then plays
+/// until there has been nothing for a while.
+fn play_on((shared, news): &(Mutex<Shared>, Condvar)) {
+    let mut mixer = Mixer::new(std::process::id());
+    let mut known = false;
+    loop {
+        {
+            let Ok(s) = shared.lock() else { return };
+            let Ok(s) = news.wait_while(s, |s| {
+                !s.quit && s.moments.is_empty() && !s.heard.is_some_and(|(h, _)| h.audible())
+            }) else {
+                return;
+            };
+            if s.quit {
+                return;
+            }
+        }
+        let played = match output::Output::open() {
+            Ok(mut out) => {
+                if let Ok(mut s) = shared.lock() {
+                    s.problem = None;
+                    if !known {
+                        known = true;
+                        s.log.push(format!("Sound: {}", out.name()));
+                    }
+                }
+                play(shared, &mut mixer, &mut out)
+            }
+            Err(e) => Err(e),
         };
-        if self.player.is_none() {
-            return;
-        }
-        let file: Vec<u16> = self
-            .dir
-            .join(cue.file())
-            .as_os_str()
-            .encode_wide()
-            .chain([0])
-            .collect();
-        // SAFETY: `file` is NUL-terminated and PlaySound reads the name
-        // before returning; ASYNC plays it in the background.
-        unsafe {
-            PlaySoundW(
-                file.as_ptr(),
-                std::ptr::null_mut(),
-                SND_FILENAME | SND_ASYNC | SND_NODEFAULT,
-            );
-        }
-    }
-
-    #[cfg(not(windows))]
-    pub fn play(&self, cue: Cue) {
-        use std::process::{Command, Stdio};
-        let Some(player) = self.player else { return };
-        let child = Command::new(player)
-            .arg(self.dir.join(cue.file()))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        if let Ok(mut child) = child {
-            // Reap the process so it does not linger as a zombie.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-    }
-
-    fn write_files(&self) {
-        if std::fs::create_dir_all(&self.dir).is_err() {
-            return;
-        }
-        for cue in Cue::ALL {
-            let _ = std::fs::write(
-                self.dir.join(cue.file()),
-                wav(&render(cue.notes(), self.volume)),
-            );
+        match played {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                let Ok(mut s) = shared.lock() else { return };
+                if s.problem.as_ref() != Some(&e) {
+                    s.log.push(format!("No sound: {e}"));
+                }
+                s.problem = Some(e);
+                // Beeps due by now would only come late.
+                s.moments.clear();
+                let Ok((mut s, _)) = news.wait_timeout_while(s, RETRY, |s| !s.quit) else {
+                    return;
+                };
+                if s.quit {
+                    return;
+                }
+                s.moments.clear();
+            }
         }
     }
 }
 
-#[cfg(not(windows))]
-fn in_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|dir| is_executable(&dir.join(program))))
-        .unwrap_or(false)
-}
-
-#[cfg(not(windows))]
-fn is_executable(p: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    p.metadata()
-        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
+/// Play until it has been quiet for a while (true) or the app closes
+/// (false).
+fn play(
+    shared: &Mutex<Shared>,
+    mixer: &mut Mixer,
+    out: &mut output::Output,
+) -> Result<bool, String> {
+    let mut block = [[0.0f32; 2]; BLOCK];
+    let mut samples = [0i16; BLOCK * 2];
+    let (start, mut played) = (Instant::now(), Duration::ZERO);
+    loop {
+        let (heard, moments) = {
+            let Ok(mut s) = shared.lock() else {
+                return Ok(false);
+            };
+            if s.quit {
+                return Ok(false);
+            }
+            let heard = s
+                .heard
+                .filter(|(h, at)| h.audible() && at.elapsed() < STALE)
+                .map(|(h, _)| h);
+            (heard, std::mem::take(&mut s.moments))
+        };
+        for m in moments {
+            mixer.moment(m);
+        }
+        mixer.block(heard.as_ref(), &mut block);
+        if heard.is_none() && mixer.idle() {
+            return Ok(true);
+        }
+        for (o, v) in samples.iter_mut().zip(block.as_flattened()) {
+            *o = (v * i16::MAX as f32) as i16;
+        }
+        out.write(&samples)?;
+        // The output keeps the time, but one that throws the sound away
+        // may not: never run far ahead.
+        played += Duration::from_secs_f32(BLOCK as f32 / calls::RATE);
+        if let Some(ahead) = played.checked_sub(start.elapsed() + Duration::from_millis(500)) {
+            std::thread::sleep(ahead);
+        }
+    }
 }
 
 /// Sine tones with short fades so they do not click.
-fn render(notes: &[(f32, u32)], volume: f32) -> Vec<i16> {
-    let amp = volume.clamp(0.0, 1.0) * 0.8 * i16::MAX as f32;
-    let fade = (RATE / 125) as usize; // 8 ms
+fn render(notes: &[(f32, u32)], volume: f32) -> Vec<f32> {
+    let amp = volume.clamp(0.0, 1.0) * 0.8;
+    let fade = calls::RATE / 125.0; // 8 ms
     let mut out = Vec::new();
     for &(freq, ms) in notes {
-        let n = (RATE * ms / 1000) as usize;
+        let n = (calls::RATE * ms as f32 / 1000.0) as usize;
         for i in 0..n {
-            let env = (i.min(n - 1 - i) as f32 / fade as f32).min(1.0);
-            let v = if freq > 0.0 {
-                (i as f32 * freq * std::f32::consts::TAU / RATE as f32).sin()
-            } else {
-                0.0
-            };
-            out.push((v * env * amp) as i16);
+            let env = (i.min(n - 1 - i) as f32 / fade).min(1.0);
+            // (0 Hz is silent by itself.)
+            let v = (i as f32 * freq * std::f32::consts::TAU / calls::RATE).sin();
+            out.push(v * env * amp);
         }
     }
     out
 }
 
-/// 16-bit mono PCM WAV.
-fn wav(samples: &[i16]) -> Vec<u8> {
-    let data_len = (samples.len() * 2) as u32;
-    let mut b = Vec::with_capacity(44 + data_len as usize);
-    b.extend(b"RIFF");
-    b.extend((36 + data_len).to_le_bytes());
-    b.extend(b"WAVEfmt ");
-    b.extend(16u32.to_le_bytes()); // fmt chunk size
-    b.extend(1u16.to_le_bytes()); // PCM
-    b.extend(1u16.to_le_bytes()); // mono
-    b.extend(RATE.to_le_bytes());
-    b.extend((RATE * 2).to_le_bytes()); // byte rate
-    b.extend(2u16.to_le_bytes()); // block align
-    b.extend(16u16.to_le_bytes()); // bits per sample
-    b.extend(b"data");
-    b.extend(data_len.to_le_bytes());
-    for s in samples {
-        b.extend(s.to_le_bytes());
-    }
-    b
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wav_header_and_length() {
-        let samples = render(Cue::Tick.notes(), 0.5);
-        assert_eq!(samples.len(), (RATE * 110 / 1000) as usize);
-        // Fades in and out: silent at both ends, loud in the middle.
-        assert_eq!(samples[0], 0);
-        assert!(samples.iter().map(|s| s.unsigned_abs()).max().unwrap() > 10_000);
-        let w = wav(&samples);
-        assert_eq!(&w[0..4], b"RIFF");
-        assert_eq!(&w[8..16], b"WAVEfmt ");
-        assert_eq!(
-            u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize,
-            samples.len() * 2
-        );
-        assert_eq!(w.len(), 44 + samples.len() * 2);
-    }
-
-    #[test]
-    fn install_hint_follows_the_system() {
-        let hint = |r: &str| install_hint_for(r);
-        assert!(hint("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n").contains("apt install"));
-        assert!(hint("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n").contains("apt install"));
-        assert!(hint("ID=fedora\nVERSION_ID=41\n").contains("dnf install pipewire-utils"));
-        assert!(hint("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n").contains("dnf"));
-        assert!(hint("ID=manjaro\nID_LIKE=arch\n").contains("pacman"));
-        assert!(hint("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n").contains("zypper"));
-        assert_eq!(hint("ID=nixos\n"), GENERAL_HINT);
-        assert_eq!(hint(""), GENERAL_HINT);
-    }
-
-    #[test]
-    fn missing_player_is_silent() {
-        let dir = std::env::temp_dir().join(format!("veloforge-sound-test-{}", std::process::id()));
-        let mut s = Sound::new(dir.clone(), 0.5);
-        s.player = None;
-        s.play(Cue::Done); // must not panic
-        assert!(dir.join("done.wav").exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
+mod tests;

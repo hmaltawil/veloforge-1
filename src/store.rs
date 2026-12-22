@@ -65,6 +65,11 @@ pub struct Settings {
     /// Audio cues during workouts.
     pub sounds: bool,
     pub volume: f32,
+    /// Hear the ride: the wind and the bike, and the land around you, each
+    /// with its volume (0 to 1).
+    pub ride_sounds: bool,
+    pub bike_volume: f32,
+    pub land_volume: f32,
     /// Render the 3D world on the GPU (false: simple software view).
     pub gpu_3d: bool,
     /// How much detail the GPU view draws.
@@ -246,6 +251,9 @@ impl Default for Settings {
             hr_basis: HrBasis::Max,
             sounds: true,
             volume: 0.6,
+            ride_sounds: true,
+            bike_volume: 0.6,
+            land_volume: 0.6,
             gpu_3d: true,
             gfx_quality: Default::default(),
             gfx_custom: None,

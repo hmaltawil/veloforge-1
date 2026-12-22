@@ -85,6 +85,29 @@ impl Rng {
     }
 }
 
+/// How far along `route` the rings over the road are: a kilometre and a half
+/// or so apart, the first soon after the start, where the road runs straight
+/// and level enough.
+pub fn gates(route: &crate::route::Route) -> Vec<f64> {
+    let mut rng = Rng::new(3, 9, route.seed);
+    let mut out = Vec::new();
+    let mut d = 420.0;
+    while d < route.length - 60.0 {
+        let mut at = d;
+        for k in 0..12 {
+            let s = d + 25.0 * k as f64;
+            let turn = wrap(route.at(s + 25.0).heading - route.at(s - 25.0).heading).abs();
+            if turn < 0.1 {
+                at = s;
+                break;
+            }
+        }
+        out.push(at);
+        d = at + 1100.0 + 1300.0 * rng.next();
+    }
+    out
+}
+
 /// Every wonder of the route `geo` is.
 pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
     let route = &geo.route;
@@ -159,20 +182,8 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
         has_great && along.abs() < reach * 1.3 * great.1 + r && across.abs() < 190.0 * great.1 + r
     };
 
-    // Rings over the road, a kilometre and a half or so apart, the first
-    // soon after the start, where the road runs straight and level enough.
-    let mut rng = Rng::new(3, 9, seed);
-    let mut d = 420.0;
-    while d < route.length - 60.0 {
-        let mut at = d;
-        for k in 0..12 {
-            let s = d + 25.0 * k as f64;
-            let turn = wrap(route.at(s + 25.0).heading - route.at(s - 25.0).heading).abs();
-            if turn < 0.1 {
-                at = s;
-                break;
-            }
-        }
+    // Rings over the road.
+    for at in gates(route) {
         let p = route.at(at);
         out.push(Wonder {
             model: GATE,
@@ -181,7 +192,6 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
             scale: [1.0; 2],
             reach: 20.0,
         });
-        d = at + 1100.0 + 1300.0 * rng.next();
     }
 
     let margin = 2600.0;

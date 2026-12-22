@@ -153,7 +153,8 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 **Sensors and sound**
 
 - Heart rate, power and cadence sensors connect in **Devices**. With power pedals or a crank power meter connected alongside the trainer, your power comes from the power meter (choose **Power from: Trainer** in **Devices** to change it), and cadence from your pedals or cadence sensor. Heart rate zones come from your max or threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored.
-- A 3-2-1 countdown before each interval change, a chime at the end, and a warning if the trainer disconnects.
+- **The ride has its sounds**: the wind and the tyres rise with your speed, the chain follows your cadence, the freewheel ticks when you coast, and behind another rider the wind drops. Each scenery has its own land: skylarks and a cuckoo over the farmland, cowbells in the mountains, surf and gulls on the coast (louder down by the water), a bush warbler by day and evening cicadas in Japan, and in Otherworld a note for each ring of light you send out. They change at sunset and at night, and in the rain. Set the bike and the land apart, or switch them off, in **Settings → Sound**; **M** mutes them while you ride.
+- A 3-2-1 countdown before each interval change, a chime at the end, and a warning if the trainer disconnects. The ride's sounds make way for them.
 
 **Settings worth knowing** (in **Settings → Riding** unless noted)
 
@@ -209,7 +210,7 @@ Wheel-on trainers such as the KICKR SNAP read power more accurately after a **sp
 - **Bluetooth unavailable**: `sudo systemctl enable --now bluetooth`, then `bluetoothctl power on`.
 - **Scan finds nothing**: pedal to wake the trainer, and close the Wahoo app or Zwift on your phone, since a trainer accepts only one controlling app. If a device connects but shows no data, remove ("forget") it in your system's Bluetooth settings and connect again from VeloForge.
 - **Heart rate is hidden or looks wrong**: check the strap's card in **Devices**. It shows skin contact and warns when the strap is measuring noise. Wet the electrodes, wear it snug, and replace its battery (CR2032) if it's old.
-- **No sound**: install a player with `sudo dnf install pipewire-utils`, then test in **Settings → Sound**.
+- **No sound**: test in **Settings → Sound**, which says what is wrong; on Fedora, `sudo dnf install alsa-lib pipewire-alsa` installs what it needs. **Devices → Log** says how the sound is played.
 - **3D view is slow, or the graphics card runs hot**: set **Settings → Display → Frame rate** to *30 fps* (smooth enough for riding, and half the work), and/or lower **Settings → Display → Detail** or **Resolution**. *Medium* detail halves the shadow sharpness, grass and edge smoothing; *Low* drops shadows and grass, for older graphics cards. To set them one by one, turn down **Edge smoothing** first (least noticed on a sharp screen), then **Grass**, then **Resolution** 85%, and **Shadows** last. Edge smoothing Off and Grass Off each save about a sixth of the graphics card's work, Shadows Off a little more and Resolution 85% less. **Whole trees** makes little difference. *Resolution* draws the world at 75% or 50% and enlarges it with a sharpening filter (the numbers and panels stay sharp); on *Automatic* it is full on High and Medium and two thirds on Low.
 - **Laptop with two graphics chips**: started from the app menu, VeloForge asks GNOME or KDE for the dedicated one. **Devices → Log** shows which one it got ("Graphics: …"). From a terminal, start it with `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia veloforge` (NVIDIA driver) or `DRI_PRIME=1 veloforge` (AMD and other cards).
 - **How fast does the 3D view draw?** Run `veloforge --bench` (with the same graphics settings as usual). It rides the Valley Loop for a minute, then prints the frame rate and how long the graphics card spends on shadows, the scene (split into trees and objects, ground and road, grass, sky, water and the rest) and the finishing pass, and how busy it would be at 30 and 60 fps. The result is also saved as `bench.txt` next to your rides. Compare runs before and after changing **Detail** or **Resolution**.
@@ -270,7 +271,7 @@ VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/app/hud.rs` | The glass panels over the 3D view |
 | `src/theme.rs` | Colours, typefaces (Inter, in `assets/fonts/`) and widget styling |
 | `src/world.rs` | Simple software 3D view (fallback), time of day and weather |
-| `src/sound.rs` | Audio cues |
+| `src/sound.rs`, `src/sound/` | Sounds: the workout's beeps, and the ride's, worked out as they play |
 | `src/charts.rs` | Charts and zone colours |
 | `src/units.rs` | Metric and imperial units |
 | `src/platform.rs` | The few differences between Linux, Windows and macOS |
