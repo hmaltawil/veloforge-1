@@ -16,6 +16,9 @@ const STRIP_H: f32 = 98.0;
 /// The size of the frame rate counter.
 const FPS_SIZE: Vec2 = Vec2::new(186.0, 46.0);
 
+/// What the workout itself says, in the banner in the middle.
+pub(super) const NOTE: Color32 = Color32::from_rgb(255, 214, 130);
+
 /// One line of the banner in the middle: text, size, colour, emphasised.
 type Line = (String, f32, Color32, bool);
 
@@ -185,6 +188,13 @@ impl App {
             ];
             if let Some(next) = self.ride.next_step(i, ftp) {
                 lines.push((next, 12.5, dim, false));
+            }
+            // What the workout says at this moment.
+            if let Some(note) = w.note_at(t) {
+                lines.push((String::new(), 2.0, dim, false));
+                for line in text::wrap(note, 56) {
+                    lines.push((line, 17.0, NOTE, true));
+                }
             }
             if ready {
                 lines.push(hint(

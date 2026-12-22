@@ -34,6 +34,7 @@ lipo -archs "$app/Contents/MacOS/veloforge"
 ln -s /Applications "$stage/Applications"
 cp packaging/macos/README-macOS.txt "$stage/"
 cp LICENSE "$stage/LICENSE.txt"
+cp packaging/THIRD-PARTY.txt "$stage/"
 mkdir -p dist
 hdiutil create -volname "VeloForge $version" -srcfolder "$stage" -ov -format UDZO \
     "dist/VeloForge-$version-macos.dmg"

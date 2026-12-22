@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 pub const SIM_ID: &str = "simulated-trainer";
 
@@ -114,6 +114,11 @@ pub enum Cmd {
     RawLog(bool),
     /// Start (true) or cancel (false) a trainer spindown.
     Calibrate(bool),
+    /// A ride is running: no searching for missing devices meanwhile.
+    Riding(bool),
+    /// The app is closing: ease the trainer off, let every device go, then
+    /// say so.
+    Quit(std::sync::mpsc::Sender<()>),
 }
 
 #[derive(Debug, Clone)]
@@ -133,6 +138,11 @@ pub enum Event {
         reading: Reading,
     },
     Calibration(Calibration),
+    /// A device's battery, in percent.
+    Battery {
+        id: String,
+        percent: u8,
+    },
     /// A shift button was pressed (a Zwift Click): up (harder) or down.
     Shift {
         id: String,
@@ -170,7 +180,20 @@ impl DeviceHandle {
     pub fn send(&self, c: Cmd) {
         let _ = self.tx.send(c);
     }
+
+    /// Ease the trainer off and disconnect everything, waiting for it: on
+    /// Linux a device stays connected to the computer after the app that
+    /// connected it is gone, so the trainer would keep holding its last
+    /// target and no other app or phone could connect to it.
+    pub fn quit(&self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.send(Cmd::Quit(tx));
+        let _ = rx.recv_timeout(QUIT_LIMIT);
+    }
 }
+
+/// The longest closing the app waits for the devices.
+const QUIT_LIMIT: Duration = Duration::from_millis(2500);
 
 pub fn spawn(ctx: eframe::egui::Context) -> DeviceHandle {
     let (cmd_tx, cmd_rx) = unbounded_channel();
@@ -244,6 +267,11 @@ struct Controller {
     id: String,
     peripheral: Peripheral,
     kind: ControlKind,
+    /// The targets an FTMS trainer takes, if it says.
+    range: Option<ftms::PowerRange>,
+    /// Told when the trainer stops taking our commands (another app took
+    /// control of it, say).
+    lost: Arc<Notify>,
 }
 
 impl Controller {
@@ -407,7 +435,32 @@ struct State {
     mass: f32,
     scanning_until: Option<Instant>,
     last_auto_scan: Instant,
+    /// The scan going on is a search for remembered devices, not one asked
+    /// for on the Devices screen.
+    searching: bool,
+    /// How long until the next search: longer after each that finds nothing.
+    search_gap: Duration,
+    riding: bool,
     sim: Sim,
+}
+
+/// Remembered devices are searched for again after this long, then after
+/// twice as long each time nothing turns up, to at most `SEARCH_GAP_MAX`.
+const SEARCH_GAP: Duration = Duration::from_secs(45);
+const SEARCH_GAP_MAX: Duration = Duration::from_secs(300);
+
+/// Whether to look again for remembered devices that are not connected: a
+/// trainer still asleep when the app opened, say, while the heart rate
+/// strap is already there. Not during a ride (scanning while connected
+/// upsets some adapters) unless there is nothing connected to upset.
+fn search_now(
+    missing: bool,
+    none_connected: bool,
+    riding: bool,
+    since: Duration,
+    gap: Duration,
+) -> bool {
+    missing && since > gap && (none_connected || !riding)
 }
 
 async fn init_adapter() -> anyhow::Result<Adapter> {
@@ -478,6 +531,9 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
         mass: 85.0,
         scanning_until: None,
         last_auto_scan: Instant::now(),
+        searching: false,
+        search_gap: SEARCH_GAP,
+        riding: false,
         sim: Sim {
             on: false,
             power: 0.0,
@@ -495,6 +551,11 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
     loop {
         tokio::select! {
             cmd = cmd_rx.recv() => match cmd {
+                Some(Cmd::Quit(done)) => {
+                    st.let_go().await;
+                    let _ = done.send(());
+                    return;
+                }
                 Some(c) => {
                     st.handle(c).await;
                     // Bluetooth that was missing at startup and is there now.
@@ -537,14 +598,14 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
                     // A remembered trainer that was asleep at startup still
                     // gets connected once it wakes up.
                     st.last_auto_scan = Instant::now();
+                    st.search_gap = (st.search_gap * 2).min(SEARCH_GAP_MAX);
                     st.start_scan().await;
+                    st.searching = st.scanning_until.is_some();
                 }
             }
         }
     }
-    if let Some(c) = &st.controller {
-        let _ = c.peripheral.disconnect().await;
-    }
+    st.let_go().await;
 }
 
 /// Which Zwift device an advertisement is from, if Zwift's.
@@ -625,7 +686,43 @@ impl State {
             Cmd::SimEffort(w) => self.sim.effort = w,
             Cmd::RawLog(on) => RAW_LOG.store(on, Ordering::Relaxed),
             Cmd::Calibrate(start) => self.calibrate(start),
+            Cmd::Riding(on) => {
+                self.riding = on;
+                if on && self.searching && !self.connected.is_empty() {
+                    self.stop_scan().await;
+                } else if !on {
+                    self.search_gap = SEARCH_GAP;
+                }
+            }
+            // Handled where the commands are received.
+            Cmd::Quit(_) => {}
         }
+    }
+
+    /// The app is closing: the trainer to a flat road, then let go of every
+    /// device, all within `QUIT_LIMIT`.
+    async fn let_go(&mut self) {
+        self.wanted.clear();
+        self.auto.clear();
+        if self.scanning_until.is_some() {
+            self.stop_scan().await;
+        }
+        // No more commands from the ride.
+        self.writer_gen.fetch_add(1, Ordering::SeqCst);
+        CALIBRATING.store(false, Ordering::SeqCst);
+        if let Some(mut c) = self.controller.take() {
+            let never = || false;
+            let ease = write_control(&mut c, Control::Grade(0.0), self.mass, &self.ui, &never);
+            let _ = tokio::time::timeout(Duration::from_millis(1200), ease).await;
+        }
+        let going = self
+            .connected
+            .drain()
+            .filter_map(|id| self.peripherals.get(&id).cloned())
+            .map(|p| async move {
+                let _ = tokio::time::timeout(Duration::from_millis(1000), p.disconnect()).await;
+            });
+        futures::future::join_all(going).await;
     }
 
     fn calibrate(&mut self, start: bool) {
@@ -684,14 +781,17 @@ impl State {
         }
     }
 
-    /// Remembered devices are missing and nothing is connected (scanning while
-    /// connected destabilises some adapters, so only search when idle).
+    /// Remembered devices are missing, and it is a good moment to look.
     fn should_search_remembered(&self) -> bool {
         self.adapter.is_some()
-            && !self.auto.is_empty()
-            && self.connected.is_empty()
             && self.connecting.is_empty()
-            && self.last_auto_scan.elapsed() > Duration::from_secs(45)
+            && search_now(
+                self.auto.iter().any(|id| !self.connected.contains(id)),
+                self.connected.is_empty(),
+                self.riding,
+                self.last_auto_scan.elapsed(),
+                self.search_gap,
+            )
     }
 
     fn enable_sim(&mut self, on: bool) {
@@ -748,6 +848,7 @@ impl State {
 
     async fn stop_scan(&mut self) {
         self.scanning_until = None;
+        self.searching = false;
         if let Some(a) = &self.adapter {
             let _ = a.stop_scan().await;
         }
@@ -903,9 +1004,12 @@ impl State {
                     if let Some(p) = self.peripherals.get(&id) {
                         let _ = p.disconnect().await;
                     }
+                    // The screen was told it had connected.
+                    self.on_disconnected(&id);
                     return;
                 }
                 self.connected.insert(id.clone());
+                self.search_gap = SEARCH_GAP;
                 if let Some(c) = controller {
                     let replace = self.controller.as_ref().is_none_or(|old| old.id == c.id);
                     if replace {
@@ -993,9 +1097,12 @@ impl State {
         let mass = self.mass;
         tokio::spawn(async move {
             let mut held = false;
+            let mut regained: Option<(Instant, Duration)> = None;
             loop {
+                let mut lost = false;
                 tokio::select! {
                     r = rx.changed() => if r.is_err() { break },
+                    _ = ctrl.lost.notified() => lost = true,
                     // While a command is held back, poll for the end of calibration.
                     _ = tokio::time::sleep(Duration::from_millis(500)), if held => {}
                 }
@@ -1006,8 +1113,21 @@ impl State {
                 if !wait.is_zero() {
                     tokio::time::sleep(wait).await;
                 }
+                // Take control again before the target, at once the first
+                // time and then less and less often, so two apps never
+                // fight over the trainer many times a second.
+                if lost {
+                    let gap = regain_gap(regained.map(|(at, gap)| (at.elapsed(), gap)));
+                    if let Some((at, _)) = regained {
+                        tokio::time::sleep(gap.saturating_sub(at.elapsed())).await;
+                    }
+                    regained = Some((Instant::now(), gap));
+                }
                 if gen_cell.load(Ordering::SeqCst) != generation {
                     break;
+                }
+                if lost {
+                    regain_control(&ctrl, &ui).await;
                 }
                 let latest = *rx.borrow_and_update();
                 if CALIBRATING.load(Ordering::SeqCst) {
@@ -1024,6 +1144,42 @@ impl State {
     }
 }
 
+/// How long to leave between two requests for control, given the last one
+/// (how long ago, and the gap it was given): none at first, then 5 s and
+/// twice as long each time, to a minute, and afresh after five quiet minutes.
+fn regain_gap(last: Option<(Duration, Duration)>) -> Duration {
+    match last {
+        None => Duration::ZERO,
+        Some((ago, _)) if ago > Duration::from_secs(300) => Duration::ZERO,
+        Some((_, gap)) => (gap * 2).clamp(Duration::from_secs(5), Duration::from_secs(60)),
+    }
+}
+
+/// Ask an FTMS trainer for control again after it was lost.
+async fn regain_control(ctrl: &Controller, ui: &Ui) {
+    let ControlKind::Ftms(cp) = &ctrl.kind else {
+        return;
+    };
+    ui.log("The trainer stopped taking commands: asking for control again. If another app is using it, close it.");
+    for d in [ftms::request_control(), ftms::start()] {
+        let write = ctrl.peripheral.write(cp, &d, WriteType::WithResponse);
+        match tokio::time::timeout(Duration::from_secs(5), write).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                ui.log(format!(
+                    "Could not take control of the trainer: {}",
+                    friendly_error(&e.to_string())
+                ));
+                return;
+            }
+            Err(_) => {
+                ui.log("Could not take control of the trainer: it did not answer");
+                return;
+            }
+        }
+    }
+}
+
 /// Send `c` to the trainer. The writer only ever sends the latest target
 /// (a watch channel holds just one), so commands never queue up; `newer`
 /// says a newer one has arrived since, so a failing write is not retried.
@@ -1037,7 +1193,11 @@ async fn write_control(
     let p = ctrl.peripheral.clone();
     let (ch, data) = match (&mut ctrl.kind, c) {
         (ControlKind::Ftms(ch), Control::Erg(w)) => {
-            (ch.clone(), vec![ftms::set_target_power(w as i16)])
+            let watts = match ctrl.range {
+                Some(r) => r.nearest(w),
+                None => w.min(i16::MAX as u16) as i16,
+            };
+            (ch.clone(), vec![ftms::set_target_power(watts)])
         }
         (ControlKind::Ftms(ch), Control::Grade(g)) => {
             (ch.clone(), vec![ftms::set_simulation(g, 0.0, 0.004, 0.51)])
@@ -1237,6 +1397,8 @@ async fn setup(
     let data_name = name.clone();
     let data_id = id.clone();
     let data_flag = got_data.clone();
+    let lost = Arc::new(Notify::new());
+    let data_lost = lost.clone();
     tokio::spawn(async move {
         let start = Instant::now();
         let mut cad = CadenceCalc::default();
@@ -1324,7 +1486,19 @@ async fn setup(
                 continue;
             } else if n.uuid == protocol::CSC_MEASUREMENT {
                 r.cadence = protocol::parse_csc(&n.value).map(|c| cad.update(c, now));
+            } else if n.uuid == protocol::BATTERY_LEVEL {
+                if let Some(percent) = protocol::parse_battery(&n.value) {
+                    data_ui.send(Event::Battery {
+                        id: data_id.clone(),
+                        percent,
+                    });
+                }
+                continue;
             } else if n.uuid == protocol::FTMS_STATUS {
+                if ftms::control_lost(&n.value) {
+                    data_lost.notify_one();
+                    continue;
+                }
                 use ftms::SpinDownStatus::*;
                 let event = match ftms::parse_spin_down_status(&n.value) {
                     Some(SpeedUp) => Calibration::SpeedUp,
@@ -1358,6 +1532,9 @@ async fn setup(
                             "{data_name}: trainer rejected command 0x{op:02x} ({})",
                             ftms::result_text(result)
                         ));
+                        if result == ftms::NOT_PERMITTED && op != ftms::OP_REQUEST_CONTROL {
+                            data_lost.notify_one();
+                        }
                     }
                 }
                 continue;
@@ -1424,12 +1601,29 @@ async fn setup(
             }
         }
         p.subscribe(&cp).await?;
+        // The targets it takes, if it says: it need not answer.
+        let range = match find(protocol::FTMS_POWER_RANGE) {
+            Some(ch) => tokio::time::timeout(Duration::from_secs(3), p.read(&ch))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|b| ftms::PowerRange::parse(&b)),
+            None => None,
+        };
+        if let Some(r) = &range {
+            ui.log(format!(
+                "{name}: takes targets from {} to {} W",
+                r.min, r.max
+            ));
+        }
         write(cp.clone(), ftms::request_control()).await?;
         write(cp.clone(), ftms::start()).await?;
         Some(Controller {
             id: id.clone(),
             peripheral: p.clone(),
             kind: ControlKind::Ftms(cp),
+            range,
+            lost,
         })
     } else if let Some(ch) = wahoo_ch {
         let _ = p.subscribe(&ch).await;
@@ -1454,6 +1648,8 @@ async fn setup(
                 sim_mode: true,
                 last_write,
             },
+            range: None,
+            lost,
         })
     } else {
         None
@@ -1468,6 +1664,7 @@ async fn setup(
             None => "no resistance control (sensor only)",
         }
     ));
+    let battery_id = id.clone();
     ui.send(Event::Link {
         id,
         name,
@@ -1475,7 +1672,29 @@ async fn setup(
         caps,
         controllable: controller.is_some(),
     });
+    if let Some(ch) = find(protocol::BATTERY_LEVEL) {
+        read_battery(p, ch, battery_id, ui);
+    }
     Ok(controller)
+}
+
+/// Ask a device for its battery level, and to say when it changes. On its
+/// own, after everything else, so that a device slow to answer (or one that
+/// refuses) never holds up the ride.
+fn read_battery(p: Peripheral, ch: Characteristic, id: String, ui: Ui) {
+    tokio::spawn(async move {
+        let read = tokio::time::timeout(Duration::from_secs(5), p.read(&ch)).await;
+        if let Some(percent) = read
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|b| protocol::parse_battery(&b))
+        {
+            ui.send(Event::Battery { id, percent });
+        }
+        if ch.properties.contains(CharPropFlags::NOTIFY) {
+            let _ = tokio::time::timeout(Duration::from_secs(5), p.subscribe(&ch)).await;
+        }
+    });
 }
 
 /// A Zwift controller (a Click) being connected: where it listens, how to
@@ -1918,5 +2137,36 @@ mod sim_tests {
             &[protocol::FTMS_SERVICE]
         ));
         assert_eq!(zwift_kind(&HashMap::new()), None);
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    /// The strap connects at once, the trainer wakes minutes later: it is
+    /// still looked for, but not once the ride is on.
+    #[test]
+    fn a_trainer_that_wakes_late_is_still_found() {
+        let secs = Duration::from_secs;
+        let gap = SEARCH_GAP;
+        // Nothing missing: no search.
+        assert!(!search_now(false, true, false, secs(1000), gap));
+        // The trainer missing, the strap connected.
+        assert!(search_now(true, false, false, secs(46), gap));
+        assert!(!search_now(true, false, false, secs(44), gap));
+        assert!(!search_now(true, false, true, secs(1000), gap));
+        // Nothing connected: a ride has nothing to lose by it.
+        assert!(search_now(true, true, true, secs(46), gap));
+    }
+
+    #[test]
+    fn control_is_asked_for_again_at_once_then_less_often() {
+        let secs = Duration::from_secs;
+        assert_eq!(regain_gap(None), secs(0));
+        assert_eq!(regain_gap(Some((secs(1), secs(0)))), secs(5));
+        assert_eq!(regain_gap(Some((secs(6), secs(5)))), secs(10));
+        assert_eq!(regain_gap(Some((secs(70), secs(60)))), secs(60));
+        assert_eq!(regain_gap(Some((secs(301), secs(60)))), secs(0));
     }
 }

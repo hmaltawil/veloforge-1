@@ -27,9 +27,6 @@ pub(super) struct SavedRide {
     efforts_from: usize,
     /// The calendar entry it ticked off.
     plan_ticked: Option<usize>,
-    /// Uploads waiting until it can no longer be resumed.
-    icu: bool,
-    strava: bool,
 }
 
 /// "Resume ride", counting down the seconds left to.
@@ -257,21 +254,21 @@ impl App {
         let zones = self.store.settings.hr_zones();
         let mut summary = self.ride.summary(ftp, &zones, file.display().to_string());
         summary.route_id = Some(self.routes[self.route_idx].id.clone());
+        self.mark_to_send(&mut summary);
         let plan_ticked = self.tick_off_plan(
             summary.workout_id.as_deref(),
             self.ride.plan_date,
             started.date_naive(),
         );
         self.store.history.push(summary.clone());
+        // Not left out by what History was last searched for.
+        self.history_find = Default::default();
         let efforts_from = self.store.efforts.len();
         self.store.efforts.append(&mut self.ride_efforts);
         self.save_now();
         self.modal = Some(Modal::Saved(Box::new(summary.clone())));
         let tracker = std::mem::take(&mut self.seg_tracker);
         let ride = self.reset_ride();
-        // Uploads wait until the ride can no longer be resumed, so a ride
-        // taken back never reaches Strava or intervals.icu half done.
-        let set = &self.store.settings;
         self.finished = Some(Finished {
             ride,
             tracker,
@@ -280,8 +277,6 @@ impl App {
             route_idx: self.route_idx,
             at: Instant::now(),
             saved: Some(SavedRide {
-                icu: set.icu_upload,
-                strava: set.strava_upload,
                 summary,
                 efforts_from,
                 plan_ticked,
@@ -340,32 +335,24 @@ impl App {
         Some(s.summary.file.as_str())
     }
 
-    /// Once the ride just finished can no longer be resumed, let it go:
-    /// send it to Strava and intervals.icu if they are set to take it.
+    /// Mark a ride about to be saved to go where rides are set to go.
+    fn mark_to_send(&self, s: &mut Summary) {
+        let set = &self.store.settings;
+        s.icu_waiting = set.icu_upload && self.icu_creds.is_set();
+        s.strava_waiting = set.strava_upload && self.strava_creds.is_connected();
+    }
+
+    /// Once the ride just finished can no longer be resumed, let it go
+    /// (`send_waiting` then sends it to Strava and intervals.icu).
     pub(super) fn check_resume_window(&mut self) {
         if self.finished.is_some() && self.resume_left().is_none() {
             self.settle_finish();
         }
     }
 
-    /// The ride just finished is final: send its uploads.
+    /// The ride just finished is final.
     pub(super) fn settle_finish(&mut self) {
-        let Some(f) = self.finished.take() else {
-            return;
-        };
-        let Some(s) = f.saved else {
-            return;
-        };
-        // Deleted from History meanwhile: nothing to send.
-        if !self.store.history.iter().any(|h| h.file == s.summary.file) {
-            return;
-        }
-        if s.icu {
-            self.icu_upload(s.summary.file.clone(), s.summary.name.clone());
-        }
-        if s.strava && !self.strava_pending.contains(&s.summary.file) {
-            self.strava_upload(&s.summary);
-        }
+        self.finished = None;
     }
 
     /// Take back a Finish pressed by mistake: the ride comes back paused
@@ -424,7 +411,22 @@ impl App {
             self.checkpoint();
         }
         self.log_line(format!("Resumed “{}”", self.ride.title()));
-        self.notify("Ride resumed: press Resume (or Space) to carry on");
+        self.notify("Your ride is back: press Resume (or Space) to carry on");
+    }
+
+    /// Put the finished ride's card away for the phone, unless it has
+    /// something to set at the computer (a new FTP, say).
+    pub(super) fn close_saved_card(&mut self) {
+        let max_hr = self.store.settings.max_hr;
+        let done = |s: &Summary| {
+            s.ftp_estimate.is_none()
+                && s.ftp_suggestion.is_none()
+                && s.lthr_estimate.is_none()
+                && s.max_hr.is_none_or(|m| m <= max_hr)
+        };
+        if matches!(&self.modal, Some(Modal::Saved(s)) if done(s)) {
+            self.modal = None;
+        }
     }
 
     /// A practice ride just finished: says it was not saved, with Resume
@@ -623,16 +625,11 @@ impl App {
         );
         let _ = crate::disk::write(
             &file.with_extension("fit"),
-            &crate::fit::activity(&activity.samples, &[0], summary.np),
+            &crate::fit::activity(&activity.samples, &activity.laps, summary.np),
         );
         summary.route_id = info["route_id"].as_str().map(String::from);
         self.tick_off_plan(workout_id.as_deref(), plan_date, started.date_naive());
-        if self.store.settings.icu_upload {
-            self.icu_upload(summary.file.clone(), summary.name.clone());
-        }
-        if self.store.settings.strava_upload {
-            self.strava_upload(&summary);
-        }
+        self.mark_to_send(&mut summary);
         self.store.history.push(summary);
         self.store.history.sort_by_key(|h| h.start);
         self.save_now();
@@ -640,6 +637,48 @@ impl App {
             "Recovered your unfinished ride “{name}” from {}",
             text::short_date_time(started.naive_local())
         ));
+    }
+
+    /// Put rides back in History from their files (Settings › Data): what
+    /// the file has, worked out with today's FTP and zones.
+    pub(super) fn bring_back_rides(&mut self, files: &[std::path::PathBuf]) {
+        let ftp = self.store.settings.ftp;
+        let zones = self.store.settings.hr_zones();
+        let (mut added, mut failed) = (0, 0);
+        for f in files {
+            let read = std::fs::read_to_string(f)
+                .ok()
+                .and_then(|x| crate::activity::parse_tcx(&x).ok())
+                .filter(|a| !a.samples.is_empty());
+            let Some(a) = read else {
+                failed += 1;
+                self.log_line(format!("Could not read {}", f.display()));
+                continue;
+            };
+            let meta = ride::SummaryMeta {
+                start: a.samples[0].time.with_timezone(&Local),
+                name: a.name.unwrap_or_else(|| "Ride".into()),
+                workout_id: None,
+            };
+            let file = f.display().to_string();
+            self.store
+                .history
+                .push(ride::summarize(&a.samples, meta, ftp, &zones, file));
+            added += 1;
+        }
+        self.store.history.sort_by_key(|h| h.start);
+        self.mark_dirty();
+        let rides = |n: usize| match n {
+            1 => "1 ride".to_string(),
+            n => format!("{n} rides"),
+        };
+        self.notify(match failed {
+            0 => format!("Added {} to History", rides(added)),
+            _ => format!(
+                "Added {} to History; {failed} could not be read",
+                rides(added)
+            ),
+        });
     }
 
     pub(super) fn import_file(&mut self, path: &Path, bytes: Option<&[u8]>) {

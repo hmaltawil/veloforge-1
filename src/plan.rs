@@ -13,6 +13,31 @@ pub struct PlannedWorkout {
     /// Missed and deliberately skipped.
     #[serde(default)]
     pub skipped: bool,
+    /// For a ride planned on intervals.icu: the day it was on there when
+    /// last looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icu_date: Option<NaiveDate>,
+}
+
+impl PlannedWorkout {
+    pub fn new(date: NaiveDate, workout_id: String) -> PlannedWorkout {
+        PlannedWorkout {
+            date,
+            workout_id,
+            done: false,
+            skipped: false,
+            icu_date: None,
+        }
+    }
+
+    /// intervals.icu has this ride on `theirs`. A ride moved there moves
+    /// here too; one you moved here stays where you put it.
+    pub fn follow(&mut self, theirs: NaiveDate) {
+        if self.icu_date != Some(theirs) {
+            self.date = theirs;
+            self.icu_date = Some(theirs);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,12 +187,7 @@ pub fn generate(cfg: &PlanConfig) -> Vec<PlannedWorkout> {
             {
                 id = "ramp-test".into();
             }
-            out.push(PlannedWorkout {
-                date,
-                workout_id: id,
-                done: false,
-                skipped: false,
-            });
+            out.push(PlannedWorkout::new(date, id));
         }
         if !recovery_week {
             level += 1;
@@ -336,12 +356,7 @@ mod tests {
     #[test]
     fn missed_key_sessions_move_and_easy_ones_drop() {
         let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
-        let pw = |date: &str, id: &str| PlannedWorkout {
-            date: d(date),
-            workout_id: id.into(),
-            done: false,
-            skipped: false,
-        };
+        let pw = |date: &str, id: &str| PlannedWorkout::new(d(date), id.into());
         let lib = builtin();
         let cat = |id: &str| lib.iter().find(|w| w.id == id).map(|w| w.category);
         let today = d("2026-11-05"); // Thursday
@@ -418,5 +433,20 @@ mod tests {
             NaiveDate::from_ymd_opt(2025, 12, 1).unwrap()
         );
         assert_eq!(month_grid_start(d).weekday(), Weekday::Mon);
+    }
+
+    #[test]
+    fn a_ride_you_moved_stays_moved() {
+        let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        let mut p = PlannedWorkout::new(d("2026-12-22"), "icu-7".into());
+        p.follow(d("2026-12-22"));
+        // Moved a day later here: the next look at intervals.icu, where it
+        // is still on the 22nd, leaves it.
+        p.date = d("2026-12-23");
+        p.follow(d("2026-12-22"));
+        assert_eq!(p.date, d("2026-12-23"));
+        // Moved there: it moves here.
+        p.follow(d("2026-12-26"));
+        assert_eq!(p.date, d("2026-12-26"));
     }
 }

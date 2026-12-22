@@ -725,7 +725,7 @@ impl App {
             );
             return;
         }
-        let mut open = false;
+        let mut open = None;
         egui::Frame::new()
             .fill(CARD)
             .corner_radius(14)
@@ -746,7 +746,10 @@ impl App {
                     }
                     let (rect, resp) = ui
                         .allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
-                    open |= resp.clicked();
+                    if resp.clicked() {
+                        open = Some((*h).clone());
+                    }
+                    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                     let p = ui.painter();
                     if resp.hovered() {
                         p.rect_filled(rect, CornerRadius::same(8), Color32::from_white_alpha(7));
@@ -805,8 +808,8 @@ impl App {
                     }
                 }
             });
-        if open {
-            self.tab = Tab::History;
+        if let Some(ride) = open {
+            self.open_ride(ride);
         }
     }
 }

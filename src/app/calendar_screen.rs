@@ -236,7 +236,8 @@ impl App {
             let start = plan::month_grid_start(self.month);
             let mut clicked_day = None;
             for row in 0..6 {
-                let mut week_tss = 0.0;
+                // What the week's plan adds up to, and what was ridden.
+                let (mut planned, mut ridden) = (0.0, 0.0);
                 for col in 0..7 {
                     let date = start + Duration::days(row * 7 + col);
                     let r = Rect::from_min_size(
@@ -294,7 +295,9 @@ impl App {
                         let Some(w) = by_id(&p.workout_id) else {
                             continue;
                         };
-                        week_tss += w.load().1;
+                        if !p.skipped {
+                            planned += w.load().1;
+                        }
                         if yy + 16.0 > r.bottom() {
                             break;
                         }
@@ -342,8 +345,18 @@ impl App {
                         .store
                         .history
                         .iter()
-                        .filter(|h| h.start.date_naive() == date && h.workout_id.is_none())
+                        .filter(|h| h.start.date_naive() == date)
                     {
+                        ridden += h.tss;
+                        // A planned workout ticked off is above already.
+                        let ticked = self.store.plan.iter().any(|p| {
+                            p.done
+                                && p.date == date
+                                && Some(p.workout_id.as_str()) == h.workout_id.as_deref()
+                        });
+                        if ticked {
+                            continue;
+                        }
                         if yy + 16.0 > r.bottom() {
                             break;
                         }
@@ -380,30 +393,13 @@ impl App {
                     ),
                     Vec2::new(62.0, ch - 4.0),
                 );
-                if week_tss > 0.0 {
-                    painter.text(
-                        wr.center() - Vec2::new(0.0, 7.0),
-                        Align2::CENTER_CENTER,
-                        format!("{week_tss:.0}"),
-                        theme::semibold(14.0),
-                        theme::TEXT_DIM,
-                    );
-                    painter.text(
-                        wr.center() + Vec2::new(0.0, 9.0),
-                        Align2::CENTER_CENTER,
-                        "TSS",
-                        theme::regular(11.0),
-                        theme::TEXT_FAINT,
-                    );
-                } else {
-                    painter.text(
-                        wr.center(),
-                        Align2::CENTER_CENTER,
-                        "—",
-                        theme::regular(13.0),
-                        theme::TEXT_FAINT,
-                    );
-                }
+                week_total(
+                    ui,
+                    wr,
+                    planned,
+                    ridden,
+                    start + Duration::days(row * 7) <= today,
+                );
             }
             if let Some(d) = clicked_day {
                 self.sel_day = d;
@@ -440,12 +436,10 @@ impl App {
                                 .on_disabled_hover_text("Choose a workout first")
                                 .clicked()
                             {
-                                self.store.plan.push(PlannedWorkout {
-                                    date: self.sel_day,
-                                    workout_id: std::mem::take(&mut self.add_workout),
-                                    done: false,
-                                    skipped: false,
-                                });
+                                self.store.plan.push(PlannedWorkout::new(
+                                    self.sel_day,
+                                    std::mem::take(&mut self.add_workout),
+                                ));
                                 self.mark_dirty();
                             }
                             let shown = match by_id(&self.add_workout) {
@@ -594,6 +588,56 @@ impl App {
             }
         });
     }
+}
+
+/// Beside each week: the training load ridden, "of" what was planned; for a
+/// week still to come, what is planned.
+fn week_total(ui: &mut egui::Ui, r: Rect, planned: f32, ridden: f32, begun: bool) {
+    let painter = ui.painter().clone();
+    let line = |dy: f32, text: String, font: FontId, colour: Color32| {
+        painter.text(
+            r.center() + Vec2::new(0.0, dy),
+            Align2::CENTER_CENTER,
+            text,
+            font,
+            colour,
+        );
+    };
+    let tip = if begun && (ridden > 0.0 || planned > 0.0) {
+        line(
+            -7.0,
+            format!("{ridden:.0}"),
+            theme::semibold(14.0),
+            theme::measure::LOAD,
+        );
+        let under = match planned {
+            p if p > 0.0 => format!("of {p:.0}"),
+            _ => "TSS".to_string(),
+        };
+        line(9.0, under, theme::regular(11.0), theme::TEXT_FAINT);
+        match planned {
+            p if p > 0.0 => format!("{ridden:.0} TSS ridden, {p:.0} planned"),
+            _ => format!("{ridden:.0} TSS ridden"),
+        }
+    } else if planned > 0.0 {
+        line(
+            -7.0,
+            format!("{planned:.0}"),
+            theme::semibold(14.0),
+            theme::TEXT_DIM,
+        );
+        line(9.0, "TSS".into(), theme::regular(11.0), theme::TEXT_FAINT);
+        format!("{planned:.0} TSS planned")
+    } else {
+        line(0.0, "—".into(), theme::regular(13.0), theme::TEXT_FAINT);
+        return;
+    };
+    ui.interact(
+        r,
+        ui.scope_id().with(("week", r.top() as i32)),
+        Sense::hover(),
+    )
+    .on_hover_text(tip);
 }
 
 /// A small card in the plan's side panel: a title over what `add` puts in.

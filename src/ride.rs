@@ -47,11 +47,25 @@ impl HrControl {
         }
     }
 
-    /// Advance the controller; returns the power target.
-    pub fn update(&mut self, clock: f64, dt: f64, hr: Option<f32>, ftp: f32) -> f32 {
+    /// Advance the controller; returns the power target. While you are not
+    /// pedalling it holds: your heart rate falls as you rest, whatever the
+    /// power, and following it would have a much harder target waiting for
+    /// you when you start again.
+    pub fn update(
+        &mut self,
+        clock: f64,
+        dt: f64,
+        hr: Option<f32>,
+        ftp: f32,
+        pedalling: bool,
+    ) -> f32 {
         let (lo, hi) = (0.35 * ftp, 1.05 * ftp);
         let p = *self.power.get_or_insert(0.5 * ftp);
         self.missing = if hr.is_some() { 0.0 } else { self.missing + dt };
+        if !pedalling {
+            self.last_adjust = clock;
+            return p;
+        }
         if clock - self.last_adjust < Self::PERIOD {
             return p;
         }
@@ -271,6 +285,11 @@ pub struct Summary {
     /// Strava activity id once uploaded.
     #[serde(default)]
     pub strava_id: Option<String>,
+    /// Still to be sent to intervals.icu, and to Strava (`upload`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub icu_waiting: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strava_waiting: bool,
     /// Best average power per power-curve duration: (seconds, watts).
     #[serde(default)]
     pub best: Vec<(u32, f32)>,
@@ -447,6 +466,8 @@ pub fn summarize(
             .fold(None, |m, h| Some(m.map_or(h, |m: f32| m.max(h)))),
         icu_id: None,
         strava_id: None,
+        icu_waiting: false,
+        strava_waiting: false,
         best: crate::progress::best_curve(samples),
         route_id: None,
         skips: None,
@@ -885,7 +906,10 @@ impl Ride {
             Mode::Route => self.free_ride(road, live, &phys, dt),
             Mode::Slope => self.free_ride(self.manual_grade, live, &phys, dt),
             Mode::HeartRate if running => {
-                let p = self.hr_control.update(self.clock, dt, live.hr, ftp);
+                let pedalling = live.power > 0.0 || live.cadence.is_some_and(|c| c > 0.0);
+                let p = self
+                    .hr_control
+                    .update(self.clock, dt, live.hr, ftp, pedalling);
                 (erg(p * share), false)
             }
             Mode::HeartRate => (Control::Grade(0.0), false),
@@ -1607,6 +1631,7 @@ mod tests {
             id: "laps".into(),
             name: "Laps".into(),
             description: String::new(),
+            notes: Vec::new(),
             category: Category::Custom,
             steps: vec![
                 Step::Ramp {
@@ -1831,10 +1856,27 @@ mod tests {
     #[test]
     fn heart_rate_mode_holds_power_without_a_signal() {
         let mut c = HrControl::new(140.0);
-        let p0 = c.update(0.0, 0.1, None, 200.0);
-        let p1 = c.update(60.0, 60.0, None, 200.0);
+        let p0 = c.update(0.0, 0.1, None, 200.0, true);
+        let p1 = c.update(60.0, 60.0, None, 200.0, true);
         assert_eq!(p0, p1);
         assert!(c.missing >= 60.0);
+    }
+
+    /// Stopping for a drink lets the heart rate fall; the power must not
+    /// climb meanwhile, or the trainer is far too hard to start again.
+    #[test]
+    fn heart_rate_mode_holds_power_while_you_are_stopped() {
+        let mut c = HrControl::new(140.0);
+        let p0 = c.update(0.0, 0.1, Some(139.0), 200.0, true);
+        let mut p = p0;
+        for i in 1..180 {
+            p = c.update(i as f64, 1.0, Some(140.0 - i as f32 * 0.3), 200.0, false);
+        }
+        assert_eq!(p, p0);
+        // Pedalling again it waits its usual ten seconds, then steps gently.
+        assert_eq!(c.update(181.0, 1.0, Some(90.0), 200.0, true), p0);
+        let after = c.update(192.0, 1.0, Some(95.0), 200.0, true);
+        assert!(after > p0 && after - p0 <= HrControl::MAX_UP, "{after}");
     }
 
     #[test]
@@ -1864,6 +1906,7 @@ mod tests {
             id: "t".into(),
             name: "t".into(),
             description: String::new(),
+            notes: Vec::new(),
             category: workout::Category::Custom,
             steps: vec![workout::Step::Steady {
                 secs: 3600,

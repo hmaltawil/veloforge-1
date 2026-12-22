@@ -13,12 +13,14 @@ pub const FTMS_SERVICE: Uuid = uuid16(0x1826);
 pub const INDOOR_BIKE_DATA: Uuid = uuid16(0x2AD2);
 pub const FTMS_CONTROL_POINT: Uuid = uuid16(0x2AD9);
 pub const FTMS_STATUS: Uuid = uuid16(0x2ADA);
+pub const FTMS_POWER_RANGE: Uuid = uuid16(0x2AD8);
 pub const CPS_SERVICE: Uuid = uuid16(0x1818);
 pub const CPS_MEASUREMENT: Uuid = uuid16(0x2A63);
 pub const HR_SERVICE: Uuid = uuid16(0x180D);
 pub const HR_MEASUREMENT: Uuid = uuid16(0x2A37);
 pub const CSC_SERVICE: Uuid = uuid16(0x1816);
 pub const CSC_MEASUREMENT: Uuid = uuid16(0x2A5B);
+pub const BATTERY_LEVEL: Uuid = uuid16(0x2A19);
 /// Wahoo's proprietary trainer control characteristic (inside the Cycling
 /// Power service) used by KICKR/SNAP units on firmware without FTMS.
 pub const WAHOO_TRAINER: Uuid = Uuid::from_u128(0xa026e005_0a7d_4ab3_97fa_f1500f9feb8b);
@@ -44,10 +46,12 @@ pub fn describe_uuid(u: Uuid) -> String {
         0x1816 => "Cycling Speed and Cadence service",
         0x1818 => "Cycling Power service",
         0x1826 => "Fitness Machine service (FTMS)",
+        0x2A19 => "battery level",
         0x2A37 => "heart rate",
         0x2A5B => "speed/cadence",
         0x2A63 => "cycling power",
         0x2AD2 => "indoor bike data",
+        0x2AD8 => "FTMS power range",
         0x2AD9 => "FTMS control point",
         0x2ADA => "FTMS status",
         _ => "",
@@ -285,6 +289,17 @@ pub fn parse_csc(b: &[u8]) -> Option<CrankData> {
     }
 }
 
+/// Parse a Battery Level reading: percent left.
+pub fn parse_battery(b: &[u8]) -> Option<u8> {
+    b.first().copied().filter(|p| *p <= 100)
+}
+
+/// With no turn of the cranks or wheel for this long, they have stopped.
+/// The sensors count time on a clock that starts again every 32 or 64 s, so
+/// the turn that ends a stop says nothing about the speed: it could be read
+/// as anything. The next two turns do.
+const STOPPED_SECS: f64 = 3.0;
+
 /// Turns cumulative crank revolution events into a cadence in rpm.
 #[derive(Debug, Default)]
 pub struct CadenceCalc {
@@ -297,6 +312,13 @@ impl CadenceCalc {
     pub fn update(&mut self, c: CrankData, now_s: f64) -> f32 {
         match self.last {
             Some(prev) if prev.revs != c.revs && prev.time != c.time => {
+                // The first turn after a stop.
+                if now_s - self.last_event_s > STOPPED_SECS {
+                    self.cadence = 0.0;
+                    self.last = Some(c);
+                    self.last_event_s = now_s;
+                    return 0.0;
+                }
                 let revs = c.revs.wrapping_sub(prev.revs) as f32;
                 let dt = c.time.wrapping_sub(prev.time) as f32 / 1024.0;
                 let rpm = revs * 60.0 / dt;
@@ -307,7 +329,7 @@ impl CadenceCalc {
                 self.last_event_s = now_s;
             }
             Some(_) => {
-                if now_s - self.last_event_s > 3.0 {
+                if now_s - self.last_event_s > STOPPED_SECS {
                     self.cadence = 0.0;
                 }
             }
@@ -345,6 +367,13 @@ impl WheelSpeedCalc {
     pub fn update(&mut self, w: WheelData, now_s: f64) -> f32 {
         match self.last {
             Some(prev) if prev.revs != w.revs && prev.time != w.time => {
+                // The first turn after a stop.
+                if now_s - self.last_event_s > STOPPED_SECS {
+                    self.speed = 0.0;
+                    self.last = Some(w);
+                    self.last_event_s = now_s;
+                    return 0.0;
+                }
                 let revs = w.revs.wrapping_sub(prev.revs) as f32;
                 let dt = w.time.wrapping_sub(prev.time) as f32 / 2048.0;
                 let kmh = revs * self.circumference / dt * 3.6;
@@ -355,7 +384,7 @@ impl WheelSpeedCalc {
                 self.last_event_s = now_s;
             }
             Some(_) => {
-                if now_s - self.last_event_s > 3.0 {
+                if now_s - self.last_event_s > STOPPED_SECS {
                     self.speed = 0.0;
                 }
             }
@@ -376,6 +405,8 @@ pub mod ftms {
     pub const OP_SET_SIM: u8 = 0x11;
     pub const OP_SPIN_DOWN: u8 = 0x13;
     pub const OP_RESPONSE: u8 = 0x80;
+    /// The result code for a command from an app that is not in control.
+    pub const NOT_PERMITTED: u8 = 0x05;
     /// Fitness Machine Status opcode for spin down progress.
     pub const STATUS_SPIN_DOWN: u8 = 0x14;
 
@@ -418,6 +449,54 @@ pub mod ftms {
         }
     }
 
+    /// The trainer says it lost whoever was controlling it (another app
+    /// took over, or it reset): it ignores commands until asked again.
+    pub fn control_lost(status: &[u8]) -> bool {
+        status.first() == Some(&0xFF)
+    }
+
+    /// The targets a trainer takes, in watts.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct PowerRange {
+        pub min: i16,
+        pub max: i16,
+        /// The smallest change it makes.
+        pub step: u16,
+    }
+
+    impl PowerRange {
+        /// From the Supported Power Range characteristic; None where it
+        /// makes no sense (some trainers leave it all zeros).
+        pub fn parse(b: &[u8]) -> Option<PowerRange> {
+            let &[l0, l1, h0, h1, s0, s1, ..] = b else {
+                return None;
+            };
+            let r = PowerRange {
+                min: i16::from_le_bytes([l0, l1]),
+                max: i16::from_le_bytes([h0, h1]),
+                step: u16::from_le_bytes([s0, s1]),
+            };
+            (r.min >= 0 && r.max >= 200 && r.min < 100).then_some(r)
+        }
+
+        /// `watts`, or the nearest the trainer takes: one outside its range
+        /// is turned down and leaves the target before it in place.
+        pub fn nearest(&self, watts: u16) -> i16 {
+            let w = watts.min(i16::MAX as u16) as i16;
+            let w = match self.step {
+                // Every trainer that says so takes steps of a few watts; a
+                // bigger one is a mistake.
+                s @ 2..=25 => {
+                    let s = s as i32;
+                    let up = w as i32 - self.min as i32;
+                    ((up + s / 2).div_euclid(s) * s + self.min as i32).min(i16::MAX as i32) as i16
+                }
+                _ => w,
+            };
+            w.clamp(self.min, self.max)
+        }
+    }
+
     pub fn start() -> Vec<u8> {
         vec![OP_START]
     }
@@ -455,7 +534,7 @@ pub mod ftms {
             0x02 => "not supported",
             0x03 => "invalid parameter",
             0x04 => "operation failed",
-            0x05 => "control not permitted",
+            NOT_PERMITTED => "control not permitted",
             _ => "unknown result",
         }
     }
@@ -676,6 +755,58 @@ mod tests {
             ),
             0.0
         );
+    }
+
+    /// After a stop the sensor's clock has gone round an unknown number of
+    /// times: the turn that ends it must not read as 200 rpm (or as 5).
+    #[test]
+    fn the_first_turn_after_a_stop_is_not_a_cadence() {
+        let mut c = CadenceCalc::default();
+        let at = |revs, time| CrankData { revs, time };
+        c.update(at(10, 1000), 0.0);
+        assert_eq!(c.update(at(11, 1768), 0.75), 80.0);
+        // Stopped for 64.3 s, the clock's 64 s and a little more.
+        assert_eq!(c.update(at(11, 1768), 30.0), 0.0);
+        assert_eq!(c.update(at(12, 1768 + 307), 65.05), 0.0);
+        // From the next turn on it counts again.
+        assert_eq!(c.update(at(13, 1768 + 307 + 1024), 66.05), 60.0);
+
+        let mut w = WheelSpeedCalc::default();
+        let at = |revs, time| WheelData { revs, time };
+        w.update(at(100, 0), 0.0);
+        assert!(w.update(at(104, 2048), 1.0) > 30.0);
+        assert_eq!(w.update(at(104, 2048), 10.0), 0.0);
+        assert_eq!(w.update(at(105, 2448), 33.2), 0.0);
+        assert!((w.update(at(109, 4496), 34.2) - 30.312).abs() < 0.01);
+    }
+
+    #[test]
+    fn targets_stay_in_the_trainers_range() {
+        use ftms::PowerRange;
+        let mut b = 25i16.to_le_bytes().to_vec();
+        b.extend(800i16.to_le_bytes());
+        b.extend(5u16.to_le_bytes());
+        let r = PowerRange::parse(&b).unwrap();
+        assert_eq!((r.min, r.max, r.step), (25, 800, 5));
+        assert_eq!(r.nearest(10), 25);
+        assert_eq!(r.nearest(183), 185);
+        assert_eq!(r.nearest(1200), 800);
+        assert_eq!(r.nearest(u16::MAX), 800);
+        // To the watt.
+        let fine = PowerRange { step: 1, ..r };
+        assert_eq!(fine.nearest(183), 183);
+        // Nonsense is left alone.
+        assert_eq!(PowerRange::parse(&[0; 6]), None);
+        assert_eq!(PowerRange::parse(&b[..4]), None);
+        assert!(ftms::control_lost(&[0xFF]));
+        assert!(!ftms::control_lost(&[0x08, 0x64, 0x00]));
+    }
+
+    #[test]
+    fn battery_levels() {
+        assert_eq!(parse_battery(&[87]), Some(87));
+        assert_eq!(parse_battery(&[255]), None);
+        assert_eq!(parse_battery(&[]), None);
     }
 
     #[test]

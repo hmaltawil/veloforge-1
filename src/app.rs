@@ -28,6 +28,7 @@ use std::time::Instant;
 mod bench;
 mod calendar_screen;
 mod devices_screen;
+mod history_find;
 mod history_screen;
 mod home_screen;
 mod hud;
@@ -62,12 +63,22 @@ enum Tab {
 /// Seconds of pedalling before a ride starts by itself (auto-start).
 const AUTO_START: f32 = 10.0;
 
+/// With no ride on and nothing touched for this long, the 3D view slows to
+/// a frame every `REST_FRAME`.
+const REST_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+const REST_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
+
 struct LinkInfo {
     name: String,
     link: Link,
     caps: Vec<Capability>,
     controllable: bool,
+    /// Its battery, in percent, if it says.
+    battery: Option<u8>,
 }
+
+/// A battery this low (percent) is worth a word before a long ride.
+const BATTERY_LOW: u8 = 15;
 
 #[derive(Clone)]
 struct Metric {
@@ -189,6 +200,8 @@ enum Modal {
     ConfirmDeleteWorkout(String, String),
     /// Removing every planned workout from today on (how many).
     ConfirmClearPlan(usize),
+    /// Something the rider should know about, in a sentence or two.
+    Notice(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -213,6 +226,9 @@ pub struct App {
     dev: DeviceHandle,
     store: Store,
     paths: Paths,
+    /// Whether this window has the data folder to itself. One that hasn't
+    /// saves nothing, and is only good for `--demo` and `--bench`.
+    lock: crate::store::Lock,
     dirty: bool,
     /// Whether the window was maximized last frame (`follow_window`).
     was_maximized: Option<bool>,
@@ -243,6 +259,8 @@ pub struct App {
     editing: bool,
     builder: crate::builder::Builder,
     workout_filter: String,
+    /// What History is narrowed down to.
+    history_find: history_find::Find,
     schedule_date: NaiveDate,
 
     plan_cfg: PlanConfig,
@@ -278,8 +296,23 @@ pub struct App {
     strava_edit: crate::strava::Credentials,
     strava_status: Option<Result<String, String>>,
     strava_busy: bool,
-    /// Rides (by file) on their way to Strava.
-    strava_pending: Vec<String>,
+    /// Rides on their way to each service, and when to try again.
+    strava_queue: crate::upload::Queue,
+    icu_queue: crate::upload::Queue,
+    /// Rides (by file) the rider was told could not be sent yet: once each.
+    told_waiting: std::collections::HashSet<String>,
+    /// Ride files not in History, and when they were looked for (Settings ›
+    /// Data).
+    orphans: Option<(Instant, Vec<std::path::PathBuf>)>,
+    /// When to try intervals.icu again after it could not be reached.
+    icu_retry: Option<Instant>,
+    /// The window was asked to close, at this moment, with rides on their
+    /// way: it closes once they have gone (`closing_card`).
+    closing: Option<Instant>,
+    /// When something last moved on the ride screen (`resting`).
+    stirred: Instant,
+    /// What `Cmd::Riding` last told the devices.
+    told_riding: bool,
     /// The selected route's segments (worked out once per route).
     segments: (String, Vec<crate::segment::Segment>),
     seg_tracker: crate::segment::Tracker,
@@ -332,6 +365,8 @@ pub struct App {
     egui_ctx: egui::Context,
     remote: Option<crate::remote::Remote>,
     remote_url: String,
+    /// When this computer's address was last looked up for it.
+    remote_looked: Instant,
     remote_error: Option<String>,
     remote_pushed: Instant,
     settings_page: settings_ui::SettingsPage,
@@ -361,6 +396,9 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, depth_buffer: bool) -> App {
+        // Each start is a fresh one: Home opens at its top, not scrolled
+        // down to where it was left (a version before this one saved that).
+        cc.egui_ctx.memory_mut(|m| m.data.clear());
         theme::apply(&cc.egui_ctx);
         install_fallback_font(&cc.egui_ctx);
         // Drawn at 128 pixels so it stays sharp in the top bar at any scale.
@@ -374,7 +412,10 @@ impl App {
         );
 
         let paths = Paths::new();
-        let mut store = Store::load(&paths.state_file());
+        let lock = paths.lock();
+        let ours = matches!(lock, crate::store::Lock::Ours(_));
+        let loaded = Store::load(&paths.state_file(), &paths.backups());
+        let mut store = loaded.store;
         let dropped = store.drop_workout_efforts();
         // People who already ride with VeloForge do not need the welcome.
         if !store.history.is_empty() || !store.settings.auto_connect.is_empty() {
@@ -386,13 +427,14 @@ impl App {
         let dev = devices::spawn(cc.egui_ctx.clone());
         let s = &store.settings;
         dev.send(Cmd::SetMass(s.rider_kg + s.bike_kg));
-        if !s.auto_connect.is_empty() {
+        if ours && !s.auto_connect.is_empty() {
             dev.send(Cmd::AutoConnect(s.auto_connect.clone()));
         }
         let today = Local::now().date_naive();
         let mut app = App {
             dev,
             paths,
+            lock,
             dirty: false,
             was_maximized: None,
             last_save: Instant::now(),
@@ -417,6 +459,7 @@ impl App {
             editing: false,
             builder: Default::default(),
             workout_filter: String::new(),
+            history_find: Default::default(),
             schedule_date: today,
             plan_cfg: PlanConfig {
                 goal: Goal::FtpBuilder,
@@ -456,7 +499,15 @@ impl App {
             strava_edit: Default::default(),
             strava_status: None,
             strava_busy: false,
-            strava_pending: Vec::new(),
+            strava_queue: Default::default(),
+            icu_queue: Default::default(),
+            told_waiting: Default::default(),
+            icu_retry: None,
+            orphans: None,
+            closing: None,
+            told_riding: false,
+            stirred: Instant::now(),
+            remote_looked: Instant::now(),
             segments: (String::new(), Vec::new()),
             seg_tracker: Default::default(),
             ride_efforts: Vec::new(),
@@ -501,6 +552,16 @@ impl App {
             store,
         };
         app.rebuild_routes();
+        for line in loaded.log {
+            app.log_line(line);
+        }
+        app.modal = loaded.tell.map(Modal::Notice);
+        if let Some(bytes) = loaded.sound.filter(|_| ours) {
+            let today = Local::now().date_naive();
+            if let Err(e) = crate::store::keep_backup(&app.paths.backups(), today, &bytes) {
+                app.log_line(format!("Could not keep a copy of the saved data: {e}"));
+            }
+        }
         if dropped > 0 {
             app.log_line(format!(
                 "Forgot {dropped} climb times set in workouts: only free rides set climb records now"
@@ -536,20 +597,22 @@ impl App {
         app.strava_edit = app.strava_creds.clone();
         app.icu_creds = crate::icu::Credentials::load(&app.paths.credentials_file());
         app.icu_edit = app.icu_creds.clone();
-        if app.icu_creds.is_set() {
+        if ours && app.icu_creds.is_set() {
             app.icu_busy = true;
             app.icu
                 .send(crate::icu::Request::Test(app.icu_creds.clone()));
         }
-        if app.store.settings.check_updates {
+        if ours && app.store.settings.check_updates {
             app.check_for_update();
         }
-        app.recover_checkpoint();
+        if ours {
+            app.recover_checkpoint();
+        }
         // A ride brought back from a checkpoint opens where it is ridden.
         if app.ride_active() {
             app.tab = Tab::Ride;
         }
-        if app.store.settings.remote_enabled {
+        if ours && app.store.settings.remote_enabled {
             app.start_remote();
         }
         // `--demo`: ride the simulator straight away, no hardware needed.
@@ -740,7 +803,7 @@ impl App {
     }
 
     fn library(&self) -> Vec<Workout> {
-        let mut v = workout::builtin();
+        let mut v = workout::builtins().to_vec();
         v.extend(self.store.custom_workouts.iter().cloned());
         v
     }
@@ -788,9 +851,9 @@ impl App {
         self.store
             .custom_workouts
             .iter()
+            .chain(workout::builtins())
             .find(|w| w.id == id)
             .cloned()
-            .or_else(|| workout::builtin().into_iter().find(|w| w.id == id))
     }
 
     fn notify(&mut self, s: impl Into<String>) {
@@ -824,11 +887,21 @@ impl App {
         }
     }
 
+    /// Another window has this data folder open: this one must not write
+    /// there, or each would save over the other's rides.
+    fn second_window(&self) -> bool {
+        matches!(self.lock, crate::store::Lock::Taken)
+    }
+
     fn mark_dirty(&mut self) {
         self.dirty = true;
     }
 
     fn save_now(&mut self) {
+        if self.second_window() {
+            self.dirty = false;
+            return;
+        }
         self.record_ftp();
         match self.store.to_json() {
             Ok(json) => self.disk.write(self.paths.state_file(), json),
@@ -895,9 +968,21 @@ impl App {
         match a {
             Action::Toggle => match self.ride.state {
                 ride::State::Running => self.ride.state = ride::State::Paused,
-                _ if self.can_start() => self.ride.start(),
+                _ if self.can_start() => {
+                    // From the phone it may still be over the ride screen.
+                    self.close_saved_card();
+                    self.ride.start();
+                }
                 _ => {}
             },
+            Action::Resume if self.resume_left().is_none() => {
+                self.notify("Too late to resume: the ride is finished");
+            }
+            Action::Resume => self.resume_ride(),
+            Action::Done => {
+                self.close_saved_card();
+                self.settle_finish();
+            }
             Action::Skip => {
                 if self.ride.mode == Mode::Workout
                     && self.ride_active()
@@ -981,6 +1066,7 @@ impl App {
                         link,
                         caps: vec![],
                         controllable: false,
+                        battery: None,
                     });
                     let was_controlling = entry.controllable && entry.link == Link::Connected;
                     entry.name = name;
@@ -995,6 +1081,17 @@ impl App {
                     } else if was_controlling && self.ride.state == ride::State::Running {
                         self.cue(Cue::Alert);
                         self.notify(format!("{name} disconnected — reconnecting…"));
+                    }
+                }
+                Event::Battery { id, percent } => {
+                    let Some(l) = self.links.get_mut(&id) else {
+                        continue;
+                    };
+                    let before = l.battery.replace(percent);
+                    if percent <= BATTERY_LOW && before.is_none_or(|b| b > BATTERY_LOW) {
+                        let msg = format!("{}: battery low ({percent}%)", l.name);
+                        self.log_line(msg.clone());
+                        self.notify(msg);
                     }
                 }
                 Event::Calibration(c) => self.on_calibration(c),
@@ -1105,6 +1202,23 @@ impl App {
         );
     }
 
+    /// Nobody is riding, or has touched anything for a while: the 3D view
+    /// goes on moving, but at a rate that lets the graphics card (and its
+    /// fan) rest. Any movement of the mouse, key or pedal ends it.
+    fn resting(&mut self, ctx: &egui::Context) -> bool {
+        let now = Instant::now();
+        let stirred = self.ride.state == ride::State::Running
+            || self.bench.is_some()
+            || self.finished.is_some()
+            || fresh(&self.metrics.power).unwrap_or(0.0) > 0.0
+            || fresh(&self.metrics.cadence).unwrap_or(0.0) > 0.0
+            || ctx.input(|i| !i.events.is_empty() || i.pointer.any_down());
+        if stirred {
+            self.stirred = now;
+        }
+        now.duration_since(self.stirred) >= REST_AFTER
+    }
+
     fn frame_wait(&self) -> std::time::Duration {
         if self.bench.is_some() {
             return std::time::Duration::ZERO;
@@ -1125,7 +1239,7 @@ impl App {
             && self.ride.state == ride::State::Ready
             && self.can_start()
             && self.trainer_link().is_some()
-            && self.modal.is_none();
+            && !self.dialog_open();
         if !(ready && pedalling) {
             self.pedalling_since = None;
             return;
@@ -1187,6 +1301,11 @@ impl App {
         }
         if let Some(c) = control {
             self.dev.send(Cmd::Control(c));
+        }
+        let riding = self.ride.state == ride::State::Running;
+        if riding != self.told_riding {
+            self.told_riding = riding;
+            self.dev.send(Cmd::Riding(riding));
         }
         // A ride with the simulator on at any point is practice, even with
         // a real trainer connected too.
@@ -1293,6 +1412,11 @@ struct RideDetails {
 // ----------------------------------------------------------------------
 
 impl eframe::App for App {
+    /// Scroll positions and the like are not kept (see `App::new`).
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     /// Ride timing, trainer control and saving live here rather than in `ui`
     /// because eframe keeps calling `logic` while the window is minimised.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -1327,7 +1451,17 @@ impl eframe::App for App {
         self.check_picked_file();
         self.pump_icu();
         self.pump_strava();
+        self.send_waiting();
+        self.wait_to_close(ctx);
         self.pump_update();
+        if self.icu_retry.is_some_and(|t| now >= t) && !self.icu_busy {
+            self.icu_retry = None;
+            if self.icu_creds.is_set() {
+                self.icu_busy = true;
+                self.icu
+                    .send(crate::icu::Request::Test(self.icu_creds.clone()));
+            }
+        }
         if self.icu_creds.is_set()
             && self.store.settings.icu_sync_plan
             && !self.icu_busy
@@ -1382,15 +1516,20 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // A ride finished just before: its uploads go now.
-        self.settle_finish();
-        // Never lose a ride by closing the window.
+        // Never lose a ride by closing the window. (Rides not sent yet are
+        // marked so, and go the next time the app opens.)
         if self.ride_active() && self.ride.samples.len() >= 10 {
             self.finish_ride();
         }
-        self.dev.send(Cmd::Control(devices::Control::Grade(0.0)));
         if self.dirty {
             self.save_now();
+        }
+        if self
+            .links
+            .iter()
+            .any(|(id, l)| id != SIM_ID && l.link != Link::Disconnected)
+        {
+            self.dev.quit();
         }
         // Closing waits for the files still being written.
         self.disk.flush();
@@ -1401,6 +1540,10 @@ impl eframe::App for App {
 impl App {
     fn ui_frame(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.second_window() && !self.demo {
+            self.already_open(ui);
+            return;
+        }
 
         // Drag & drop import.
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -1412,8 +1555,9 @@ impl App {
             }
         }
 
-        // Keyboard shortcuts while riding.
-        if self.tab == Tab::Ride && !ctx.egui_wants_keyboard_input() {
+        // Keyboard shortcuts while riding (not behind a dialog: Space there
+        // would start a ride nobody can see).
+        if self.tab == Tab::Ride && !self.dialog_open() && !ctx.egui_wants_keyboard_input() {
             // Consume the keys so a focused button is not activated as well.
             let (space, up, down, v, n, c, f) = ctx.input_mut(|i| {
                 let none = egui::Modifiers::NONE;
@@ -1488,6 +1632,7 @@ impl App {
         self.modals(&ctx);
         self.auto_finish_card(&ctx);
         self.resume_card(&ctx);
+        self.closing_card(&ctx);
 
         if let Some((msg, at)) = &self.toast {
             if at.elapsed().as_secs_f32() < 4.0 {
@@ -1517,8 +1662,17 @@ impl App {
             }
         }
 
-        if self.tab == Tab::Ride || self.ride.state == ride::State::Running {
-            ctx.request_repaint_after(self.frame_wait());
+        if self.tab == Tab::Ride {
+            let wait = self.frame_wait();
+            ctx.request_repaint_after(if self.resting(&ctx) {
+                wait.max(REST_FRAME)
+            } else {
+                wait
+            });
+        } else if self.ride.state == ride::State::Running {
+            // Another page while the ride goes on: its numbers, and the
+            // trainer kept up with, without drawing at the screen's rate.
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         } else {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }

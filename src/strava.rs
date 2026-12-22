@@ -1,13 +1,15 @@
 //! Strava: upload finished rides.
 //!
 //! Strava only lets an app connect accounts it has approved, so VeloForge
-//! uses your own (free) Strava API application: you create it once at
+//! uses your own Strava API application (which Strava gives only to its
+//! subscribers since June 2026): you create it once at
 //! strava.com/settings/api and paste its Client ID and Client Secret.
 //! Connecting opens Strava in your browser, which sends you back to
 //! VeloForge on this computer with a code; VeloForge trades it for access
 //! tokens, renews them when they expire, and uploads rides as FIT files.
 //! Requests run on a background thread; results come back over a channel.
 
+use crate::upload::Failure;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
@@ -88,17 +90,30 @@ impl Client {
     fn check(status: u16, body: &str) -> Result<()> {
         match status {
             200..=299 => Ok(()),
-            400 if body.contains("invalid") => bail!(
-                "Strava did not accept the Client ID or Client Secret. Copy them again from strava.com/settings/api."
-            ),
-            401 | 403 => bail!(
-                "Strava did not accept VeloForge's access. Reconnect in Settings → Connections → Strava."
-            ),
-            429 => bail!("Strava asked us to slow down; try again in a quarter of an hour."),
-            _ => bail!(
-                "Strava replied {status}: {}",
-                body.chars().take(200).collect::<String>()
-            ),
+            400 if body.contains("invalid") => Err(Failure::reconnect(
+                "Strava did not accept the Client ID or Client Secret. Copy them again from strava.com/settings/api.",
+            )
+            .into()),
+            401 => Err(Failure::reconnect(
+                "Strava did not accept VeloForge's access. Reconnect in Settings → Connections → Strava.",
+            )
+            .into()),
+            402 | 403 => Err(Failure::reconnect(
+                "Strava refused access. Connecting an app this way takes a paid Strava subscription now; if you have one, reconnect in Settings → Connections → Strava.",
+            )
+            .into()),
+            429 => Err(Failure::later(
+                "Strava asked us to slow down; try again in a quarter of an hour.",
+            )
+            .into()),
+            _ => Err(Failure::status(
+                status,
+                format!(
+                    "Strava replied {status}: {}",
+                    body.chars().take(200).collect::<String>()
+                ),
+            )
+            .into()),
         }
     }
 
@@ -121,7 +136,7 @@ impl Client {
             .post(&format!("{}/oauth/token", self.base))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .send(form.as_bytes())
-            .map_err(|e| anyhow!("could not reach Strava: {e}"))?;
+            .map_err(|e| Failure::later(format!("could not reach Strava: {e}")))?;
         let status = resp.status().as_u16();
         let body = resp.body_mut().read_to_string().unwrap_or_default();
         Self::check(status, &body)?;
@@ -209,7 +224,7 @@ impl Client {
                 &format!("multipart/form-data; boundary={boundary}"),
             )
             .send(&body[..])
-            .map_err(|e| anyhow!("could not reach Strava: {e}"))?;
+            .map_err(|e| Failure::later(format!("could not reach Strava: {e}")))?;
         let status = resp.status().as_u16();
         let text = resp.body_mut().read_to_string().unwrap_or_default();
         Self::check(status, &text)?;
@@ -235,7 +250,11 @@ impl Client {
                 bail!("Strava could not read the ride: {e}");
             }
             if Instant::now() > deadline {
-                bail!("Strava is still processing the ride; it should appear there shortly.");
+                // Asked again later, Strava says it has it ("duplicate of").
+                return Err(Failure::later(
+                    "Strava is still processing the ride; it should appear there shortly.",
+                )
+                .into());
             }
             std::thread::sleep(poll_every);
             let mut resp = self
@@ -243,7 +262,7 @@ impl Client {
                 .get(&format!("{}/api/v3/uploads/{id}", self.base))
                 .header("Authorization", &bearer)
                 .call()
-                .map_err(|e| anyhow!("could not reach Strava: {e}"))?;
+                .map_err(|e| Failure::later(format!("could not reach Strava: {e}")))?;
             let status = resp.status().as_u16();
             let text = resp.body_mut().read_to_string().unwrap_or_default();
             Self::check(status, &text)?;
@@ -340,7 +359,7 @@ pub enum Reply {
     Connected(Result<Credentials, String>),
     Uploaded {
         key: String,
-        result: Result<String, String>,
+        result: Result<String, Failure>,
         /// Renewed tokens, to keep.
         creds: Option<Credentials>,
     },
@@ -375,7 +394,7 @@ impl Worker {
                             match client.fresh(&creds, now) {
                                 Err(e) => Reply::Uploaded {
                                     key,
-                                    result: Err(format!("{e:#}")),
+                                    result: Err(e.into()),
                                     creds: None,
                                 },
                                 Ok(fresh) => {
@@ -394,7 +413,7 @@ impl Worker {
                                                 Duration::from_secs(2),
                                             )
                                         })
-                                        .map_err(|e| format!("{e:#}"));
+                                        .map_err(Failure::from);
                                     Reply::Uploaded {
                                         key,
                                         result,
