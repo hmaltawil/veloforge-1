@@ -1123,9 +1123,21 @@ impl App {
             );
             changed |= row(
                 ui,
-                "You and your bike",
-                "The wind at your speed, the tyres, the chain at your cadence, the freewheel \
-                 when you coast, and gear changes.",
+                "Wind",
+                "The air past your ears, louder the faster you ride and softer behind another \
+                 rider.",
+                |ui| slider(ui, &mut s.wind_volume, 0.0),
+            );
+            changed |= row(
+                ui,
+                "Chain",
+                "The chain at your cadence, and the freewheel when you coast.",
+                |ui| slider(ui, &mut s.chain_volume, 0.0),
+            );
+            changed |= row(
+                ui,
+                "Tyres and gears",
+                "The tyres on the road, and gear changes.",
                 |ui| slider(ui, &mut s.bike_volume, 0.0),
             );
             changed |= row(

@@ -38,8 +38,11 @@ pub enum Shore {
 /// What the ride is doing, as far as it can be heard.
 #[derive(Debug, Clone, Copy)]
 pub struct Heard {
-    /// How loud your bike and the wind are, and the land around you.
+    /// How loud your bike is (its tyres and gears), its chain and freewheel,
+    /// the wind, and the land around you.
     pub bike: f32,
+    pub chain: f32,
+    pub wind: f32,
     pub land: f32,
     /// The clock is running (else only the land is heard, softer).
     pub riding: bool,
@@ -264,6 +267,8 @@ pub struct Mixer {
     r: Rng,
     // How loud each part is now, on its way to what is asked for.
     bike: Ease,
+    chain_loud: Ease,
+    wind_loud: Ease,
     land: Ease,
     duck: Ease,
     speed: Ease,
@@ -310,7 +315,7 @@ pub struct Mixer {
 impl Heard {
     /// Whether any of it is turned up.
     pub fn audible(&self) -> bool {
-        self.bike > 0.0 || self.land > 0.0
+        self.bike.max(self.chain).max(self.wind).max(self.land) > 0.0
     }
 }
 
@@ -333,6 +338,8 @@ impl Mixer {
             .collect();
         Mixer {
             bike: Ease(0.0),
+            chain_loud: Ease(0.0),
+            wind_loud: Ease(0.0),
             land: Ease(0.0),
             duck: Ease(1.0),
             speed: Ease(0.0),
@@ -463,18 +470,22 @@ impl Mixer {
             if beeping { 0.03 } else { 0.4 },
         );
         let riding = heard.is_some_and(|h| h.riding);
-        let bike = self.bike.to(heard.map_or(0.0, |h| LOUD * h.bike), 0.12) * duck;
+        let asked = heard.map_or([0.0; 3], |h| [h.bike, h.chain, h.wind]);
+        let bike = self.bike.to(LOUD * asked[0], 0.12) * duck;
+        let chain = self.chain_loud.to(LOUD * asked[1], 0.12) * duck;
+        let wind = self.wind_loud.to(LOUD * asked[2], 0.12) * duck;
         let land = heard.map_or(0.0, |h| {
             1.3 * LOUD * h.land * if riding { 1.0 } else { 0.55 }
         });
         let land = self.land.to(land, 0.35) * duck;
+        let loudest = bike.max(chain).max(wind).max(land);
         let mut far = [0.0f32; BLOCK];
 
         if let Some(h) = heard {
-            self.ride(h, bike, out);
+            self.ride(h, [bike, chain, wind], out);
             self.land(h, land, out);
             self.call(h);
-        } else if bike.max(land) > 1e-4 {
+        } else if loudest > 1e-4 {
             // Going quiet: the beds stop by themselves, a block at a time.
             self.stop(out);
         }
@@ -501,15 +512,13 @@ impl Mixer {
                 peak = peak.max(v.abs());
             }
         }
-        let silent = peak < 2e-5
-            && self.voices.is_empty()
-            && self.making.is_empty()
-            && bike.max(land) < 1e-3;
+        let silent =
+            peak < 2e-5 && self.voices.is_empty() && self.making.is_empty() && loudest < 1e-3;
         self.quiet = if silent { self.quiet + BLOCK_SECS } else { 0.0 };
     }
 
-    /// You and your bike.
-    fn ride(&mut self, h: &Heard, bike: f32, out: &mut [[f32; 2]]) {
+    /// You and your bike, each part as loud as it should be.
+    fn ride(&mut self, h: &Heard, [bike, chain, wind]: [f32; 3], out: &mut [[f32; 2]]) {
         let on = f32::from(u8::from(h.riding));
         let speed = self.speed.to(h.speed * on, 0.25);
         let turning = h.riding && h.cadence > 1.0;
@@ -533,7 +542,7 @@ impl Mixer {
             hollow,
             0.55,
             900.0 + 130.0 * air,
-            bike * 0.2 * push,
+            wind * 0.2 * push,
             pan,
         );
         self.rumble.add(
@@ -541,7 +550,7 @@ impl Mixer {
             95.0,
             0.7,
             240.0,
-            bike * 0.28 * push * (0.6 + 0.8 * gust),
+            wind * 0.28 * push * (0.6 + 0.8 * gust),
             -pan,
         );
 
@@ -559,8 +568,8 @@ impl Mixer {
         self.grit
             .add(out, 3100.0, 0.7, 7000.0, bike * 0.028 * roll * wet, 0.0);
 
-        self.chain.add(out, pedals, effort, bike);
-        self.hub.add(out, speed, bike * coast);
+        self.chain.add(out, pedals, effort, chain);
+        self.hub.add(out, speed, chain * coast);
     }
 
     /// The land around you.
@@ -758,6 +767,8 @@ impl Mixer {
     fn stop(&mut self, out: &mut [[f32; 2]]) {
         let quiet = Heard {
             bike: 0.0,
+            chain: 0.0,
+            wind: 0.0,
             land: 0.0,
             riding: false,
             speed: 0.0,
@@ -769,8 +780,9 @@ impl Mixer {
             rain: false,
             water: None,
         };
-        let (bike, land) = (self.bike.0, self.land.0);
-        self.ride(&quiet, bike, out);
+        let land = self.land.0;
+        let ride = [self.bike.0, self.chain_loud.0, self.wind_loud.0];
+        self.ride(&quiet, ride, out);
         self.land(&quiet, land, out);
     }
 }

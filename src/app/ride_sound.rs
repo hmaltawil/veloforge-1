@@ -134,6 +134,8 @@ impl App {
         let spec = route.scenery.spec();
         let mut heard = Heard {
             bike: gain(s.bike_volume),
+            chain: gain(s.chain_volume),
+            wind: gain(s.wind_volume),
             land: gain(s.land_volume),
             riding: self.ride.state == ride::State::Running,
             speed: self.ride.speed as f32,

@@ -4,6 +4,8 @@ use calls::Rng;
 fn ride(scenery: crate::route::Scenery) -> Heard {
     Heard {
         bike: 1.0,
+        chain: 1.0,
+        wind: 1.0,
         land: 1.0,
         riding: true,
         speed: 9.0,
@@ -76,6 +78,8 @@ fn write_sounds() {
         for (hour, when) in ["day", "sunset", "night"].into_iter().enumerate() {
             let h = Heard {
                 bike: usual,
+                chain: usual,
+                wind: usual,
                 land: usual,
                 speed: 8.0,
                 hour,
@@ -98,6 +102,8 @@ fn write_sounds() {
     }
     let quiet = Heard {
         bike: usual,
+        chain: usual,
+        wind: usual,
         land: 0.0,
         ..ride(crate::route::Scenery::Hills)
     };
