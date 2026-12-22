@@ -1269,14 +1269,6 @@ impl App {
         let connected = self.strava_creds.is_connected();
         card(ui, "Connect", |ui| {
             if !connected {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Set up once, in two minutes:").weak());
-                    help_tip(
-                        ui,
-                        "Strava lets each person connect apps through their own Strava API \
-                         application.",
-                    );
-                });
                 ui.label(
                     RichText::new(
                         "Strava asks for a paid subscription for this since June 2026. \
@@ -1285,6 +1277,15 @@ impl App {
                     )
                     .weak(),
                 );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Set up once, in two minutes:").weak());
+                    help_tip(
+                        ui,
+                        "Strava lets each person connect apps through their own Strava API \
+                         application.",
+                    );
+                });
                 for (i, step) in [
                     "Open strava.com/settings/api (the button below) and sign in.",
                     "Fill in the form: any name (e.g. VeloForge), category Training, any \

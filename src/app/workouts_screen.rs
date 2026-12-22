@@ -56,6 +56,7 @@ impl App {
                                     cadence: None,
                                 },
                             ],
+                            notes: Vec::new(),
                         });
                         self.selected_workout = Some(id);
                         self.editing = true;

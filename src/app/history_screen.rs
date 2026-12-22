@@ -59,6 +59,11 @@ impl App {
                 // Clear of the scroll bar floating over the right edge.
                 ui.set_max_width(ui.available_width() - 14.0);
                 let wide = ui.available_width() > 1150.0;
+                // Room for where each ride was uploaded, if any is.
+                let uploads = icu
+                    || self.strava_creds.is_connected()
+                    || (self.store.history.iter())
+                        .any(|h| h.icu_id.is_some() || h.strava_id.is_some());
                 // Newest first, a card for each month.
                 let order: Vec<usize> = (0..self.store.history.len()).rev().collect();
                 for month in order.chunk_by(|&a, &b| {
@@ -120,7 +125,7 @@ impl App {
                                     );
                                 }
                                 let h = &self.store.history[i];
-                                match self.history_row(ui, h, wide, icu) {
+                                match self.history_row(ui, h, wide, icu, uploads) {
                                     RowAction::Open => open = Some(i),
                                     RowAction::Upload => upload = Some(h.file.clone()),
                                     RowAction::UploadStrava => strava = Some(h.file.clone()),
@@ -179,6 +184,7 @@ impl App {
         h: &ride::Summary,
         wide: bool,
         icu: bool,
+        uploads: bool,
     ) -> RowAction {
         let units = self.store.settings.units;
         let (rect, resp) =
@@ -235,7 +241,7 @@ impl App {
         });
         // Uploads: a tick where it went, where it is still to go, or a
         // button to send it.
-        let status_w = 150.0;
+        let status_w = if uploads { 150.0 } else { 0.0 };
         let status = Rect::from_min_max(
             Pos2::new(right - status_w, rect.top()),
             Pos2::new(right, rect.bottom()),

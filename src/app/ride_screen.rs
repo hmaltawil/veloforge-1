@@ -1541,6 +1541,30 @@ impl App {
             .map(|s| s.hr.filter(|h| *h > 0.0))
             .collect();
         charts::live_chart(painter, chart, &p, &target, &hr, ftp, 600, theme::CARD);
+
+        // What the workout says at this moment, across the top of the chart.
+        let note = match (&self.ride.workout, self.ride.mode) {
+            (Some(w), Mode::Workout) => w.note_at(t),
+            _ => None,
+        };
+        if let Some(note) = note {
+            let width = (chart.width() - 60.0).min(760.0);
+            let mut job = egui::text::LayoutJob::simple(
+                note.to_string(),
+                theme::semibold(18.0),
+                hud::NOTE,
+                width,
+            );
+            job.halign = egui::Align::Center;
+            job.wrap.max_rows = 3;
+            let g = painter.layout_job(job);
+            let card = Rect::from_center_size(
+                Pos2::new(chart.center().x, chart.top() + 32.0 + g.size().y / 2.0),
+                g.size() + Vec2::new(36.0, 20.0),
+            );
+            painter.rect_filled(card, CornerRadius::same(10), theme::CARD_HI);
+            painter.galley(Pos2::new(card.center().x, card.top() + 10.0), g, hud::NOTE);
+        }
         self.trainer_warning(painter, Self::banner_rect(rect, false));
     }
 }

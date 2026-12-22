@@ -1631,6 +1631,7 @@ mod tests {
             id: "laps".into(),
             name: "Laps".into(),
             description: String::new(),
+            notes: Vec::new(),
             category: Category::Custom,
             steps: vec![
                 Step::Ramp {
@@ -1905,6 +1906,7 @@ mod tests {
             id: "t".into(),
             name: "t".into(),
             description: String::new(),
+            notes: Vec::new(),
             category: workout::Category::Custom,
             steps: vec![workout::Step::Steady {
                 secs: 3600,
