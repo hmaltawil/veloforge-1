@@ -1492,7 +1492,7 @@ void main() {
     // The glow of the ground all round, and of each ring of light as it
     // leaves the wheels: you stand out against the dark.
     lit += (matt * (0.14 + 0.3 * clamp(0.5 - 0.7 * n.y, 0.0, 1.0)) + 0.3 * pow(1.0 - nv, 3.0)) * GLOW * u_life * ao;
-    lit += (matt + 0.04) * pulse_col() * u_pulse.z * u_life * 0.5 * exp(-5.0 * u_pulse.x) * clamp(0.7 - n.y, 0.0, 1.0) * ao;
+    lit += (matt + 0.04) * u_pulse_col * u_pulse.z * u_life * 0.5 * exp(-5.0 * u_pulse.x) * clamp(0.7 - n.y, 0.0, 1.0) * ao;
 #endif
     vec2 m = mirrored(rough, nv);
     float open = clamp(ao * ao + ao * (0.4 + nv) * 0.6, 0.0, 1.0);
@@ -1770,7 +1770,7 @@ void main() {
         gust = smoothstep(0.55, 0.9, gust);
         lit += (GLOW * 0.14 + v_col * 1.2) * u_life * v_h * v_h * (0.1 + 1.1 * gust);
     }
-    lit += pulse_col() * pulse_wave(v_base) * v_h * v_h * 1.3;
+    lit += u_pulse_col * pulse_wave(v_base) * v_h * v_h * 1.3;
 #endif
     frag = out_col(apply_fog(lit, v_pos));
 }

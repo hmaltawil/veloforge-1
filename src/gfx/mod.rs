@@ -333,6 +333,17 @@ fn other_look(l: &mut Look, time: TimeOfDay) {
     }
 }
 
+/// The colour Otherworld answers in at `effort` (1 at threshold): cool when
+/// you ride easy, gold at threshold, red above it.
+fn pulse_colour(effort: f32) -> V3 {
+    let gold = mix3(
+        [0.09, 0.8, 0.74],
+        [1.0, 0.62, 0.12],
+        smoothstep(0.82, 1.04, effort),
+    );
+    mix3(gold, [1.0, 0.16, 0.12], smoothstep(1.12, 1.5, effort))
+}
+
 fn dir(azimuth: f32, elevation: f32) -> V3 {
     norm([
         azimuth.sin() * elevation.cos(),
@@ -758,6 +769,10 @@ pub struct GpuWorld {
     /// how hard you ride, eased (its light answers it).
     wonders: Arc<Vec<wonders::Wonder>>,
     pulse: f32,
+    /// How far its next ring of light has got (0 to 1), and the cranks' angle
+    /// it was worked out from.
+    rings: f32,
+    crank: f32,
     /// Frames drawn since the route's first land arrived (see
     /// [`GpuWorld::land_ready`]).
     land_frames: u32,
@@ -792,6 +807,8 @@ impl Default for GpuWorld {
             land: None,
             wonders: Default::default(),
             pulse: 0.0,
+            rings: 0.0,
+            crank: 0.0,
             land_frames: 0,
         }
     }
@@ -1669,14 +1686,23 @@ impl GpuWorld {
         }
 
         let look = look(route.scenery, scene.sky);
-        // How the world answers you: with every turn of the pedals, as hard as
-        // you push,
+        // How the world answers you: as you turn the pedals, as hard as you
+        // push,
         // easing off when you stop.
         let you = scene.riders.first();
         let effort = you.map_or(0.0, |r| if r.pedalling { r.effort } else { 0.0 });
         self.pulse += (effort - self.pulse) * (1.0 - (-dt as f32 * 1.2).exp());
+        if let Some(r) = you {
+            // One ring for every other turn, so they roll out unhurried. (The
+            // cranks ease level when coasting: that sends none.)
+            let turned = (r.crank - self.crank).rem_euclid(std::f32::consts::TAU);
+            if r.pedalling && turned < std::f32::consts::PI {
+                self.rings = (self.rings + turned / (2.0 * std::f32::consts::TAU)).fract();
+            }
+            self.crank = r.crank;
+        }
         let pulse = [
-            you.map_or(0.0, |r| (r.crank / std::f32::consts::TAU).rem_euclid(1.0)),
+            self.rings,
             self.pulse,
             (0.3 + 0.9 * self.pulse).min(1.5)
                 * smoothstep(0.05, 0.3, self.pulse)
@@ -5021,6 +5047,7 @@ impl GlState {
             if f.otherworld {
                 p.v3(gl, "u_rider", f.rider);
                 p.v3(gl, "u_pulse", f.pulse);
+                p.v3(gl, "u_pulse_col", pulse_colour(f.pulse[1]));
                 p.v3(gl, "u_planet", planet_dir());
                 p.v3(gl, "u_planet_sun", planet_sun(l));
                 p.f1(gl, "u_rider_d", f.rider_d);

@@ -10,11 +10,13 @@ pub const OTHERWORLD: &str = "#define OTHERWORLD\n";
 /// The world's own light (after `LIGHT`): what glows, how it answers the
 /// rider, its banded stone, and the planet.
 pub const OTHER: &str = r#"
-// Where your rider is; how far round the pedal stroke they are (in half
-// turns), how hard they ride (1 at threshold) and how strongly the ground
+// Where your rider is; how far the next ring of light has got (0 to 1),
+// how hard they ride (1 at threshold) and how strongly the ground
 // answers them; and how far along the road they are.
 uniform vec3 u_rider;
 uniform vec3 u_pulse;
+// The colour the world answers in (`pulse_colour`).
+uniform vec3 u_pulse_col;
 uniform float u_rider_d;
 // How much everything glows: a little by day, fully after dark.
 uniform float u_life;
@@ -26,27 +28,21 @@ uniform float u_planet_lum;
 const vec3 GLOW = vec3(0.09, 0.8, 0.74);
 const vec3 EMBER = vec3(1.0, 0.42, 0.09);
 
-// The colour the world answers in: cool when you ride easy, gold at
-// threshold, red above it.
-vec3 pulse_col() {
-    vec3 c = mix(GLOW, vec3(1.0, 0.62, 0.12), smoothstep(0.82, 1.04, u_pulse.y));
-    return mix(c, vec3(1.0, 0.16, 0.12), smoothstep(1.12, 1.5, u_pulse.y));
-}
-// Rings of light running out from the rider, one with every turn of the
-// pedals (slow enough never to flicker), fading over some thirty metres.
+// Rings of light running out from the rider, one for every other turn
+// of the pedals (slow enough never to flicker), fading over some thirty
+// metres.
 float pulse_wave(vec3 p) {
     float d = length(p.xz - u_rider.xz);
-    if (d > 90.0) return 0.0;
-    float s = fract(d / 11.0 - u_pulse.x);
+    if (d > 70.0) return 0.0;
+    float s = fract(d / 14.0 - u_pulse.x);
     float ring = pow(s, 9.0) * (1.0 - smoothstep(0.95, 1.0, s));
     return u_pulse.z * exp(-d / 15.0) * (0.03 + ring) * smoothstep(0.6, 2.4, d);
 }
 
 // Banded stone: layers of cream, rose, plum and rust, each its own
-// thickness, bending a little across the land.
-vec3 banded_stone(vec3 p, vec2 w, float soft) {
-    float bend = vnoise(w * 0.011) * 9.0 + vnoise(w * 0.05 + 3.0) * 2.2;
-    float y = p.y * 0.21 + bend * 0.35;
+// thickness, bending a little across the land;
+// `y` is how far up through them.
+vec3 stone_layers(float y, float soft) {
     float a = vnoise(vec2(y, 1.7));
     float b = vnoise(vec2(y * 3.1, 8.3));
     vec3 cream = vec3(0.56, 0.43, 0.32);
@@ -59,6 +55,9 @@ vec3 banded_stone(vec3 p, vec2 w, float soft) {
     // Thin seams between the layers.
     float seam = smoothstep(0.1, 0.0, abs(fract(y * 1.7) - 0.5)) * (1.0 - soft);
     return mix(c * (0.82 + 0.36 * b), cream * 1.15, seam * 0.35);
+}
+vec3 banded_stone(vec3 p, vec2 w, float soft) {
+    return stone_layers(p.y * 0.21 + vnoise(w * 0.011) * 3.15 + vnoise(w * 0.05 + 3.0) * 0.77, soft);
 }
 
 // ---- the planet ------------------------------------------------------------
@@ -271,6 +270,13 @@ void main() {
     vec3 n = normalize(v_nrm);
     vec2 w = world_xz(v_pos);
     float dcam = length(v_pos - u_cam);
+    // The bed of the lake, seen through so much water that none of its light
+    // gets out (`WATER_FS` leaves it out past 26 m): most of the lake's.
+    float deep = u_water - v_pos.y;
+    if (deep > 0.0 && dcam * deep > 34.0 * (u_cam.y - v_pos.y)) {
+        frag = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
     float detail = 1.0 - smoothstep(40.0, 260.0, dcam);
     float near = 1.0 - smoothstep(10.0, 90.0, dcam);
     vec3 gm;
@@ -299,11 +305,16 @@ void main() {
     float rock = smoothstep(0.88, 0.7, n.y + (n2 - 0.5) * 0.12);
     if (rock > 0.0) {
         float soft = smoothstep(200.0, 900.0, dcam);
-        vec3 stone = banded_stone(v_pos, w, soft);
+        // (The ground's own slow noises, read already, bend the layers.)
+        float patchy = mapped ? gm.b : fbm3(w * 0.021 + 9.0);
+        vec3 stone = stone_layers(v_pos.y * 0.21 + n1 * 3.6 + patchy * 1.4, soft);
         float fl = length(n.xz);
         vec2 t = fl > 1e-3 ? vec2(-n.z, n.x) / fl : vec2(1.0, 0.0);
         vec2 fc = vec2(dot(w, vec2(t.x, -t.y)), v_pos.y);
-        float grain = mix(0.5, vnoise(fc * vec2(0.35, 0.9)) * 0.6 + vnoise(fc * vec2(1.6, 2.6)) * 0.4, detail);
+        float grain = 0.5;
+        if (detail > 0.0) {
+            grain = mix(0.5, vnoise(fc * vec2(0.35, 0.9)) * 0.6 + vnoise(fc * vec2(1.6, 2.6)) * 0.4, detail);
+        }
         col = mix(col, stone * (0.72 + 0.56 * grain), rock);
     }
     // Pale sand by the water, rippled.
@@ -325,8 +336,8 @@ void main() {
         float wander = 0.25 + 0.75 * pow(0.5 + 0.5 * sin(u_time * 0.45 + w.x * 0.021 + w.y * 0.017 + n1 * 31.0), 3.0);
         vec3 hue = mix(GLOW, mix(vec3(0.5, 0.2, 0.95), EMBER, step(0.62, coarse)), smoothstep(0.5, 0.75, n1));
         lit += hue * vein * wander * u_life * 0.5 * (1.0 - rock) * (1.0 - below) * (0.35 + 0.65 * some);
-        // Motes of light in the mould under the trees.
-        if (near > 0.0) {
+        // Motes of light in the mould under the trees (lost in daylight).
+        if (near > 0.0 && u_life > 0.15) {
             vec2 cell = floor(w * 1.6);
             float h = hash12(cell);
             if (h > 0.86) {
@@ -341,7 +352,7 @@ void main() {
         lit += GLOW * lap * u_life * 0.35;
     }
     float wave = pulse_wave(v_pos);
-    if (wave > 0.002) lit += pulse_col() * wave * (0.1 + 0.9 * n3 * n4) * (1.0 - below);
+    if (wave > 0.002) lit += u_pulse_col * wave * (0.1 + 0.9 * n3 * n4) * (1.0 - below);
     frag = out_col(apply_fog(lit, v_pos));
 }
 "#;
@@ -367,6 +378,33 @@ vec3 slab(vec2 p) {
     vec2 q = abs(g);
     return vec3(0.5 - max(q.x, dot(q, vec2(0.5, 0.8660254))), floor((p - g) * 2.0 + 0.5));
 }
+// The planet as polished stone shows it: its disc, its bands and its rings,
+// without the fine weather, which the slabs would break up anyway.
+vec4 planet_mirrored(vec3 d) {
+    float s = dot(d, u_planet);
+    if (s < 0.905) return vec4(0.0);
+    vec3 X = normalize(cross(vec3(0.0, 1.0, 0.0), u_planet));
+    vec3 Y = cross(u_planet, X);
+    vec3 U = X * 0.927 + Y * 0.375;
+    vec3 V = Y * 0.927 - X * 0.375;
+    vec2 q = vec2(dot(d, U), dot(d, V)) / (s * PLANET_R);
+    vec3 L = vec3(dot(u_planet_sun, U), dot(u_planet_sun, V), -dot(u_planet_sun, u_planet));
+    float r = length(q);
+    float rr = length(vec2(q.x, q.y / RING_OPEN));
+    float ring = smoothstep(RING_IN, 1.5, rr) * smoothstep(RING_OUT, 2.15, rr) * 0.7;
+    if (r > 1.0 || q.y < 0.0) {
+        if (r > 1.0) return vec4(vec3(0.74, 0.58, 0.49) * u_planet_lum, ring * smoothstep(0.02, 0.3, u_planet_lum));
+    } else {
+        ring = 0.0;
+    }
+    float z = sqrt(1.0 - r * r);
+    float lat = q.y * 0.973 + z * RING_OPEN;
+    float lit = smoothstep(-0.1, 0.55, dot(vec3(q, z), L));
+    vec3 c = mix(vec3(0.66, 0.34, 0.21), vec3(0.9, 0.74, 0.54), 0.5 + 0.5 * sin(lat * 13.0 + 2.0 * sin(lat * 5.0)));
+    c = mix(c * lit * (0.55 + 0.45 * z), vec3(0.74, 0.58, 0.49), ring);
+    float solid = mix(0.12 + 0.88 * smoothstep(0.0, 0.25, lit), 1.0, u_night);
+    return vec4(c * u_planet_lum, max(solid, ring) * smoothstep(0.02, 0.3, u_planet_lum));
+}
 void main() {
     float u = v_uv.x;
     float a = abs(u);
@@ -383,8 +421,10 @@ void main() {
     vec3 stone = mix(vec3(0.035, 0.04, 0.058), vec3(0.075, 0.062, 0.085), id * id);
     stone = mix(vec3(0.05, 0.048, 0.068), stone, detail) * (0.75 + 0.35 * g + 0.2 * fine);
     // Gold runs through a few of them.
-    float vein = smoothstep(0.02, 0.0, abs(vnoise_hash(vec2(u, v) * 1.7 + id * 40.0) - 0.5)) * step(0.72, id) * near;
-    stone = mix(stone, vec3(0.42, 0.27, 0.1), vein * 0.8);
+    if (id > 0.72 && near > 0.0) {
+        float vein = smoothstep(0.02, 0.0, abs(vnoise_hash(vec2(u, v) * 1.7 + id * 40.0) - 0.5)) * near;
+        stone = mix(stone, vec3(0.42, 0.27, 0.1), vein * 0.8);
+    }
     float hw = max(fwidth(v) * 0.6, 0.004);
     float joint = (1.0 - smoothstep(0.018, 0.018 + hw, h.x)) * detail;
     vec3 col = mix(stone, vec3(0.014, 0.014, 0.02), joint * 0.85);
@@ -399,9 +439,11 @@ void main() {
     float inlaid = max(edge, stud);
     col = mix(col, vec3(0.62, 0.58, 0.56) * (0.85 + 0.25 * fine), inlaid);
     // A kerb of pale stone, then the moss.
-    vec3 kerb = vec3(0.25, 0.235, 0.26) * (0.7 + 0.35 * fine + 0.25 * hash12(vec2(floor(v / 0.8), sign(u))));
-    kerb *= 1.0 - 0.6 * (1.0 - smoothstep(0.02, 0.05, abs(fract(v / 0.8) - 0.0))) * near;
-    col = mix(col, kerb, smoothstep(3.14, 3.18 + hu, a));
+    if (a > 3.1) {
+        vec3 kerb = vec3(0.25, 0.235, 0.26) * (0.7 + 0.35 * fine + 0.25 * hash12(vec2(floor(v / 0.8), sign(u))));
+        kerb *= 1.0 - 0.6 * (1.0 - smoothstep(0.02, 0.05, abs(fract(v / 0.8) - 0.0))) * near;
+        col = mix(col, kerb, smoothstep(3.14, 3.18 + hu, a));
+    }
     vec2 w = world_xz(v_pos);
     vec3 gm;
     float n1 = ground_map(v_pos, gm) ? gm.r : fbm(w * 0.012);
@@ -411,36 +453,40 @@ void main() {
     col *= 1.0 - 0.3 * u_wet * (1.0 - smoothstep(3.6, 4.2, a));
 
     float vis = sun_vis(v_pos, up);
-    vec3 lit = shade(col, up, 1.0, vis) + col * lamp_light(v_pos, up);
+    vec3 lamp = lamp_light(v_pos, up);
+    vec3 lit = shade(col, up, 1.0, vis) + col * lamp;
     vec3 view = normalize(u_cam - v_pos);
-    // Polished: the sky shows in it, each slab a little differently.
-    vec2 tilt = (vec2(hash12(h.yz + 3.1), hash12(h.yz + 8.7)) - 0.5) * 0.035 * detail;
-    if (u_wet > 0.0) {
-        tilt += (vec2(vnoise(vec2(u, v) * 2.5 + u_time * 0.5), vnoise(vec2(v, u) * 2.5 - u_time * 0.4)) - 0.5) * 0.12 * u_wet;
+    if (paved > 0.0) {
+        // Polished: the sky shows in it, each slab a little differently.
+        vec2 tilt = (fract(id * vec2(57.31, 91.73)) - 0.5) * 0.035 * detail;
+        if (u_wet > 0.0) {
+            tilt += (vec2(vnoise(vec2(u, v) * 2.5 + u_time * 0.5), vnoise(vec2(v, u) * 2.5 - u_time * 0.4)) - 0.5) * 0.12 * u_wet;
+        }
+        vec3 nr = normalize(vec3(tilt.x, 1.0, tilt.y));
+        float fres = 0.04 + 0.96 * pow(1.0 - max(dot(view, nr), 0.0), 5.0);
+        vec3 r = reflect(-view, nr);
+        r.y = abs(r.y);
+        vec3 mirror = sky_color(r);
+        vec4 pl = planet_mirrored(r);
+        mirror = mix(mirror, pl.rgb, 0.5 * pl.a);
+        lit = mix(lit, mirror, fres * paved * (0.5 + 0.4 * u_wet) * (1.0 - 0.5 * joint));
+        vec3 hv3 = normalize(view + u_sun);
+        lit += u_sun_col * vis * pow(max(dot(nr, hv3), 0.0), 380.0) * fres * 6.0 * paved;
     }
-    vec3 nr = normalize(vec3(tilt.x, 1.0, tilt.y));
-    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(view, nr), 0.0), 5.0);
-    vec3 r = reflect(-view, nr);
-    r.y = abs(r.y);
-    vec3 mirror = sky_color(r);
-    vec4 pl = planet(r);
-    mirror = mix(mirror, pl.rgb, 0.5 * pl.a);
-    lit = mix(lit, mirror, fres * paved * (0.5 + 0.4 * u_wet) * (1.0 - 0.5 * joint));
-    vec3 hv3 = normalize(view + u_sun);
-    lit += u_sun_col * vis * pow(max(dot(nr, hv3), 0.0), 380.0) * fres * 6.0 * paved;
     // After dark the quartz carries light, and sparks of it run on ahead
     // of the rider.
     float ahead = v - u_rider_d;
-    float spark = pow(fract(ahead / 34.0 - u_time * 0.55), 14.0);
-    spark *= smoothstep(-6.0, 4.0, ahead) * (1.0 - smoothstep(60.0, 220.0, ahead));
-    vec3 pc = pulse_col();
-    float flow = 0.7 + 0.3 * sin(v * 0.12 - u_time * 1.4);
-    lit += mix(GLOW, pc, exp(-abs(ahead) / 45.0)) * inlaid * u_life * (0.62 * flow + 2.6 * spark);
-    lit += pc * inlaid * spark * 0.5 * (1.0 - u_life);
+    vec3 pc = u_pulse_col;
+    if (inlaid > 0.0) {
+        float spark = pow(fract(ahead / 34.0 - u_time * 0.55), 14.0);
+        spark *= smoothstep(-6.0, 4.0, ahead) * (1.0 - smoothstep(60.0, 220.0, ahead));
+        float flow = 0.7 + 0.3 * sin(v * 0.12 - u_time * 1.4);
+        lit += mix(GLOW, pc, exp(-abs(ahead) / 45.0)) * inlaid * u_life * (0.62 * flow + 2.6 * spark);
+        lit += pc * inlaid * spark * 0.5 * (1.0 - u_life);
+    }
     float wave = pulse_wave(v_pos);
-    lit += pc * wave * paved * (joint * 2.2 + 0.1);
-    lit += pc * wave * (1.0 - paved) * (0.12 + 0.4 * fine * fine);
-    lit += vec3(0.6) * lamp_light(v_pos, up) * inlaid * 1.5;
+    lit += pc * wave * mix(0.12 + 0.4 * fine * fine, joint * 2.2 + 0.1, paved);
+    lit += lamp * inlaid * 0.9;
     frag = out_col(apply_fog(lit, v_pos));
 }
 "#;
@@ -494,7 +540,7 @@ void main() {
     // Lit from behind, down shines.
     float back = 0.35 + 1.6 * pow(max(dot(view, u_sun), 0.0), 4.0);
     vec3 c = u_sun_col * back * 0.42 * (1.0 - u_night) + hue * u_life * 2.4;
-    c += pulse_col() * pulse_wave(v_at) * 2.0;
+    c += u_pulse_col * pulse_wave(v_at) * 2.0;
     c *= a * max(v_fade, 0.0);
     if (u_encode > 0.5) c = tonemap(c);
     frag = vec4(c, 1.0);
@@ -536,7 +582,7 @@ void main() {
         float line = smoothstep(0.09, 0.0, abs(fract(rip * 3.0 + r * 2.0 - u_time * 0.12) - 0.5));
         float away = length(v_pos.xz - u_rider.xz);
         float open = smoothstep(2.0, 26.0, away);
-        c = mix(pulse_col(), vec3(0.45, 0.35, 0.95), 0.35 + 0.35 * sin(r * 5.0 - u_time * 0.5));
+        c = mix(u_pulse_col, vec3(0.45, 0.35, 0.95), 0.35 + 0.35 * sin(r * 5.0 - u_time * 0.5));
         c *= 0.35 + 0.7 * u_life;
         a = (0.04 + 0.5 * pow(r, 7.0) + 0.2 * line * (0.35 + 0.65 * r)) * mix(0.25, 1.0, open);
         a *= smoothstep(320.0, 160.0, length(v_pos - u_cam)) * (0.55 + 0.45 * u_life);
