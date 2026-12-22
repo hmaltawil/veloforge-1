@@ -86,10 +86,10 @@ fn write_sounds() {
                 },
                 ..ride(scenery)
             };
-            // A ring of light every other turn of the pedals.
+            // A ring of light every third turn of the pedals.
             let mut then: Vec<(f32, Moment)> = Vec::new();
             if h.sounds.hum {
-                then.extend((1..20).map(|k| (k as f32 * 1.36, Moment::Ring(0.75))));
+                then.extend((1..15).map(|k| (k as f32 * 2.0, Moment::Ring(0.75))));
                 then.push((13.0, Moment::Gate));
             }
             let name = format!("{scenery:?}-{when}").to_lowercase();

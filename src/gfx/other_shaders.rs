@@ -28,7 +28,7 @@ uniform float u_planet_lum;
 const vec3 GLOW = vec3(0.09, 0.8, 0.74);
 const vec3 EMBER = vec3(1.0, 0.42, 0.09);
 
-// Rings of light running out from the rider, one for every other turn
+// Rings of light running out from the rider, one for every three turns
 // of the pedals (slow enough never to flicker), fading over some thirty
 // metres.
 float pulse_wave(vec3 p) {

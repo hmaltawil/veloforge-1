@@ -1698,11 +1698,11 @@ impl GpuWorld {
         let effort = you.map_or(0.0, |r| if r.pedalling { r.effort } else { 0.0 });
         self.pulse += (effort - self.pulse) * (1.0 - (-dt as f32 * 1.2).exp());
         if let Some(r) = you {
-            // One ring for every other turn, so they roll out unhurried. (The
+            // One ring for every three turns, so they roll out unhurried. (The
             // cranks ease level when coasting: that sends none.)
             let turned = (r.crank - self.crank).rem_euclid(std::f32::consts::TAU);
             if r.pedalling && turned < std::f32::consts::PI {
-                self.rings += turned / (2.0 * std::f32::consts::TAU);
+                self.rings += turned / (3.0 * std::f32::consts::TAU);
                 if self.rings >= 1.0 {
                     self.rings = self.rings.fract();
                     self.rings_sent = self.rings_sent.wrapping_add(1);
