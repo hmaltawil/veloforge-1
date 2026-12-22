@@ -546,9 +546,8 @@ impl App {
             },
             camera,
             dt,
-            bike: s.bike_colour,
+            bike: s.bike(),
             kit: s.worn(),
-            bottle: s.bottle_colour,
         }
     }
 

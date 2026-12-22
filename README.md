@@ -148,7 +148,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 **Your rider**
 
 - Pedals with natural ankle movement, breathes harder as the effort rises, stands on steep climbs, tucks on descents and moves their hands between the hoods, the tops and the drops.
-- Choose your bike's frame colour, and your jersey, helmet, gloves, socks and shoes in **Settings → Profile**.
+- Choose the colours of your bike's frame, top tube, fork and bottle, and your jersey, helmet, gloves, socks and shoes in **Settings → Profile**.
 
 **Sensors and sound**
 

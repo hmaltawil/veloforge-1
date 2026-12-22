@@ -364,14 +364,22 @@ def facing(p, n, tri):
     return tri
 
 
-def lathe(name, profile, segs, paint, c=(0, 0, 0), start=0.0, sweep=TAU, crease=0.6, closed=False, **kw):
+def lathe(name, profile, segs, paint, c=(0, 0, 0), start=0.0, sweep=TAU, crease=0.6, closed=False, faces=0, **kw):
     """An outline of (radius, offset to the right) turned about an axle
     across the bike, `sweep` radians on from `start` (0 at the top, growing
     forward). Creased where the outline turns more than `crease` radians.
+    It faces away from the axle, whichever way the outline is given; or,
+    with `faces` 1 or -1, to the outside of an outline running rightwards,
+    or to its inside (dished or flat pieces, and rings seen from within).
     `local` is the angle and how far along the outline."""
     pr = np.asarray(profile, float)
     if closed:
         pr = np.vstack([pr, pr[:1]])
+    # (what the outline encloses with the axle: more than nothing if it
+    # runs rightwards)
+    area = (pr[:-1, 0] * pr[1:, 1] - pr[1:, 0] * pr[:-1, 1]).sum() + pr[-1, 0] * pr[-1, 1] - pr[0, 0] * pr[0, 1]
+    if (faces or area) < 0:
+        pr = pr[::-1]
     e = np.diff(pr, axis=0)
     ln = np.linalg.norm(e, axis=1)
     en = np.stack([e[:, 1], -e[:, 0]], 1) / ln[:, None]    # (dr, dz) turned
@@ -384,7 +392,6 @@ def lathe(name, profile, segs, paint, c=(0, 0, 0), start=0.0, sweep=TAU, crease=
     cuts.append(len(e))
     th = start + np.linspace(0, sweep, segs + 1)
     parts = []
-    area = sum(pr[i, 0] * pr[i + 1, 1] - pr[i + 1, 0] * pr[i, 1] for i in range(len(e)))
     for a, b in zip(cuts[:-1], cuts[1:]):
         q = pr[a:b + 1]
         nn = np.zeros_like(q)

@@ -225,24 +225,10 @@ pub fn bike_bones(p: &RiderPose, j: &Joints) -> [M4; BIKE_BONES] {
     ]
 }
 
-/// The bike's colours, from the one its rider chose for the frame: white
-/// (or nearly) has a blue top tube and an orange fork, any other its own
-/// darker and lighter shades; the name is black or white, whichever reads.
-/// Then the bottle's body and cap.
-pub fn bike_slots(paint: V3, bottle: V3, cap: V3) -> Slots {
-    let light = dot(paint, [0.21, 0.72, 0.07]);
-    let (most, least) = (
-        paint[0].max(paint[1]).max(paint[2]),
-        paint[0].min(paint[1]).min(paint[2]),
-    );
-    let grey = most - least < 0.25 * most.max(0.02);
-    let (accent, flame) = if grey && light > 0.35 {
-        ([0.007, 0.168, 0.644], [1.0, 0.127, 0.007])
-    } else if grey {
-        ([0.10, 0.10, 0.11], [1.0, 0.127, 0.007])
-    } else {
-        (scale(paint, 0.3), [0.86, 0.87, 0.89])
-    };
+/// The bike's colours, and its bottle's cap (linear). The name on the frame
+/// and the bottle is black or white, whichever reads.
+pub fn bike_slots(bike: &crate::kit::Bike, cap: V3) -> Slots {
+    let s = |c: [u8; 3]| srgb(c[0], c[1], c[2]);
     let ink = |c: V3| {
         if dot(c, [0.21, 0.72, 0.07]) > 0.16 {
             [0.010, 0.010, 0.012]
@@ -250,11 +236,17 @@ pub fn bike_slots(paint: V3, bottle: V3, cap: V3) -> Slots {
             [0.80, 0.80, 0.80]
         }
     };
+    let (frame, top, fork, bottle) = (
+        s(bike.frame),
+        s(bike.top_tube),
+        s(bike.fork),
+        s(bike.bottle),
+    );
     [
-        paint,
-        accent,
-        flame,
-        ink(paint),
+        frame,
+        top,
+        fork,
+        ink(frame),
         bottle,
         cap,
         bottle,
@@ -589,12 +581,15 @@ mod tests {
             p
         };
         let q = std::f32::consts::FRAC_PI_2;
+        let mut tops = with(0.0, 0.0, 0.6, 0.4);
+        (tops.fwd, tops.up) = ([0.9965, 0.0834, 0.0], [-0.0834, 0.9965, 0.0]);
         let all = [
             ("rest", rest),
             ("low", with(0.0, 1.0, 0.8, q)),
             ("steady", with(0.0, 0.0, 0.6, 0.4)),
             ("stand", with(1.0, 0.0, 1.0, q)),
             ("sprint", with(1.0, 0.0, 2.0, 2.6)),
+            ("tops", tops),
         ];
         let mut out = String::from("{\n");
         for (k, (name, p)) in all.iter().enumerate() {

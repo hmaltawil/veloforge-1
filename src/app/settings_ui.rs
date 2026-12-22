@@ -409,6 +409,12 @@ impl App {
             changed |= row(ui, "Frame colour", "", |ui| {
                 colour_button(ui, &mut s.bike_colour).changed()
             });
+            changed |= row(ui, "Top tube", "", |ui| {
+                colour_button(ui, &mut s.top_tube_colour).changed()
+            });
+            changed |= row(ui, "Fork and seat tube", "", |ui| {
+                colour_button(ui, &mut s.fork_colour).changed()
+            });
             changed |= row(ui, "Water bottle", "", |ui| {
                 colour_button(ui, &mut s.bottle_colour).changed()
             });
@@ -443,8 +449,7 @@ impl App {
             let look = crate::gfx::Preview {
                 jersey: s.jersey,
                 kit: s.worn(),
-                bike: s.bike_colour,
-                bottle: s.bottle_colour,
+                bike: s.bike(),
                 yaw: self.preview_yaw,
                 time: ui.input(|i| i.time),
             };

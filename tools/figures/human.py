@@ -304,7 +304,7 @@ def close_hands(b, curls, thumb):
                     # (given in the hand's own: along it, out of its back, across)
                     along = unit(k(3, 1) - b.joint[f"wrist.{s}____head"])
                     back = np.cross(across, along) * sign
-                    axis = axis[0] * along * sign + axis[1] * back * sign + axis[2] * across
+                    axis = axis[0] * along + axis[1] * back + axis[2] * across
                     m = m @ turn_about(k(f, j), axis * sign, np.radians(a))
                 else:
                     a, spread = curls[f][j - 1], curls[f][3] if j == 1 else 0

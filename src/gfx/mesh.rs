@@ -1469,8 +1469,8 @@ pub struct Joints {
     /// (on the hoods, the tops or the drops).
     pub grip: [V3; 2],
     /// The hand's sideways direction (index finger towards pinky, for the
-    /// right hand; mirrored for the left): with the wrist and grip it turns
-    /// the hand to the bar it holds.
+    /// right hand; mirrored for the left): with the wrist and grip it lays
+    /// the hand on the bar it holds.
     pub hand_side: [V3; 2],
     pub neck_base: V3,
     pub head: V3,
@@ -1490,13 +1490,14 @@ impl Joints {
 }
 
 /// A way of holding the bar, in the bike's terms for the right hand: the
-/// middle of the bar inside the fist, and the way the bar runs through the
-/// hand (from the index finger towards the little finger). The hand rolls
-/// round the bar to follow the forearm, as a rider's does.
+/// middle of its fist, the way the hand reaches from the wrist, and its
+/// sideways direction (index finger towards little finger). A hand stays
+/// as it is on the bar, its fingers closed round it, and the wrist gives.
 #[derive(Clone, Copy)]
 struct Grip {
     at: V3,
-    bar: V3,
+    reach: V3,
+    side: V3,
 }
 
 /// Where the bars sit from where they are drawn (forward, up, in the
@@ -1512,32 +1513,38 @@ pub const fn on_bars(p: V3) -> V3 {
     [p[0] + BAR_SHIFT[0], p[1] + BAR_SHIFT[1], p[2]]
 }
 
-/// On the brake hoods: the fingers curl over the front of the hood and
-/// round the top of the brake lever, which run across the hand; index
-/// finger on the inside by the thumb, the back of the hand up and turned
-/// out a little.
+// Each of these lays the hand of `tools/figures/rider.py`, closed as it is,
+// on the bars of `bike.py`: the palm and the pads of the fingers a few
+// millimetres off at most, and nothing inside the bar.
+
+/// On the brake hoods, as the hand is modelled: the palm along the hood, the
+/// thumb round its inside, two fingers over the lever and two under it.
 const GRIP_HOODS: Grip = Grip {
     at: on_bars([0.607, 0.884, 0.2]),
-    bar: [-0.2, -0.32, 0.93],
+    reach: [0.8373, -0.4299, -0.3379],
+    side: [0.0935, -0.4963, 0.8631],
 };
 /// On the tops, either side of the stem: the bar runs across the hand,
 /// index finger towards the stem.
 const GRIP_TOPS: Grip = Grip {
-    at: on_bars([0.497, 0.864, 0.11]),
-    bar: [0.0, 0.0, 1.0],
+    at: on_bars([0.4734, 0.8801, 0.1098]),
+    reach: [0.6060, -0.7375, -0.2981],
+    side: [0.7033, 0.3217, 0.6340],
 };
 /// In the drops, tucked: round the hook of the drop, where it curves down
 /// and back across the hand, index finger at the top (the forearms lie
 /// low, and stay in line with the hands).
 const GRIP_HOOK: Grip = Grip {
-    at: on_bars([0.598, 0.764, 0.208]),
-    bar: [-0.62, -0.78, 0.0],
+    at: on_bars([0.5738, 0.7926, 0.2036]),
+    reach: [0.8120, -0.5328, -0.2383],
+    side: [-0.1826, -0.6198, 0.7632],
 };
 /// In the drops, sprinting out of the saddle: along the bottom of the
 /// drop, index finger in front (the arms come down to it from above).
 const GRIP_DROPS: Grip = Grip {
-    at: on_bars([0.565, 0.744, 0.21]),
-    bar: [-1.0, -0.1, 0.0],
+    at: on_bars([0.5643, 0.7833, 0.2031]),
+    reach: [0.6844, -0.7028, -0.1943],
+    side: [-0.3502, -0.5505, 0.7578],
 };
 /// From the wrist to the middle of the bar in the fist.
 pub const HAND_REACH: f32 = 0.058;
@@ -1547,11 +1554,6 @@ const REACH_MOST: f32 = 0.975;
 /// How far the shoulders go with the bike as it rocks under a standing
 /// rider (the share of the bike's own movement at their height).
 const SHOULDERS_ROCK: f32 = 0.12;
-/// How far the bar runs diagonally across the palm (radians off square to
-/// the hand): from the base of the index finger to the heel of the hand,
-/// as in any firm grip.
-pub const GRIP_SLANT: f32 = 0.35;
-
 /// Where the rider is looking at `time` seconds: how far the head tips
 /// down and turns right (radians). Every 9 to 23 seconds a glance: down
 /// at the computer, or over a shoulder, held a second or so; in between,
@@ -1715,19 +1717,20 @@ pub fn joints(p: &RiderPose) -> Joints {
             .to_radians();
 
     // Where each hand holds the bar, in the bike's terms (the right hand's;
-    // the left's mirrored), and the way the bar runs through it.
+    // the left's mirrored), and which way it lies there.
     let mut grip = [[0.0; 3]; 2];
-    let mut bars = [[0.0; 3]; 2];
+    let mut wrist = [[0.0; 3]; 2];
+    let mut hand_side = [[0.0; 3]; 2];
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-        let mut at = [0.0f32; 3];
-        let mut bar = [0.0f32; 3];
-        for (w, g) in held {
-            at = add(at, scale(g.at, w));
-            bar = add(bar, scale(g.bar, w));
-        }
-        let mirror = |v: V3| bike.dir(v[0], v[1], side * v[2]);
-        grip[k] = add(bike.pos, mirror(at));
-        bars[k] = norm(mirror(bar));
+        let mix = |of: fn(&Grip) -> V3| {
+            let v = held
+                .iter()
+                .fold([0.0; 3], |sum, (w, g)| add(sum, scale(of(g), *w)));
+            bike.dir(v[0], v[1], side * v[2])
+        };
+        grip[k] = add(bike.pos, mix(|g| g.at));
+        wrist[k] = sub(grip[k], scale(norm(mix(|g| g.reach)), HAND_REACH));
+        hand_side[k] = scale(norm(mix(|g| g.side)), side);
     }
 
     // The back arches from the pelvis to the shoulders; the chest breathes,
@@ -1798,37 +1801,20 @@ pub fn joints(p: &RiderPose) -> Joints {
     // Arms, to the hands on the bar.
     let mut shoulder = [[0.0; 3]; 2];
     let mut elbow = [[0.0; 3]; 2];
-    let mut wrist = [[0.0; 3]; 2];
-    let mut hand_side = [[0.0; 3]; 2];
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         shoulder[k] = shoulder_at(shoulders, side);
-        let bar = bars[k];
-        // The hand rolls round the bar to line up with the forearm as
-        // closely as the grip lets it (a rider keeps the wrist straight):
-        // its reach from the wrist is square to nothing but the slant of
-        // the bar across the palm. The arm then follows the wrist, and the
-        // hand the arm, until they agree.
-        let (sin, cos) = GRIP_SLANT.sin_cos();
-        let mut forearm = norm(sub(grip[k], shoulder[k]));
-        for _ in 0..4 {
-            let along = norm(sub(forearm, scale(bar, dot(forearm, bar))));
-            let reach = add(scale(bar, -sin), scale(along, cos));
-            hand_side[k] = scale(add(bar, scale(reach, sin)), side / cos);
-            wrist[k] = sub(grip[k], scale(reach, HAND_REACH));
-            elbow[k] = ik(
-                shoulder[k],
-                wrist[k],
-                UPPER_ARM,
-                FOREARM,
-                // (tucked in along the sides sprinting, back past the knees)
-                body.dir(
-                    -0.4 + 0.25 * tuck - 0.3 * sprint,
-                    -0.6,
-                    side * (0.25 - 0.15 * sprint),
-                ),
-            );
-            forearm = norm(sub(wrist[k], elbow[k]));
-        }
+        elbow[k] = ik(
+            shoulder[k],
+            wrist[k],
+            UPPER_ARM,
+            FOREARM,
+            // (tucked in along the sides sprinting, back past the knees)
+            body.dir(
+                -0.4 + 0.25 * tuck - 0.3 * sprint,
+                -0.6,
+                side * (0.25 - 0.15 * sprint),
+            ),
+        );
     }
 
     // The head, tipped a little down, the eyes looking up the road; now
@@ -2126,9 +2112,8 @@ mod tests {
         );
     }
 
-    /// Riders keep their wrists near straight: the hand rolls round the
-    /// bar to follow the forearm, wherever it holds it (hoods, tops, drops)
-    /// and in between.
+    /// Riders keep their wrists near straight, wherever they hold the bar
+    /// (hoods, tops, drops) and in between.
     #[test]
     fn wrists_stay_near_straight() {
         let mut worst = (0.0f32, String::new());

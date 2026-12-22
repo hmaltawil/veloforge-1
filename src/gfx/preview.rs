@@ -10,9 +10,7 @@ use super::*;
 pub struct Preview {
     pub jersey: [u8; 3],
     pub kit: crate::kit::Worn,
-    /// The bike's frame colour.
-    pub bike: [u8; 3],
-    pub bottle: [u8; 3],
+    pub bike: crate::kit::Bike,
     /// Angle round the rider: 0 from their right side, growing towards
     /// the front.
     pub yaw: f32,
@@ -208,7 +206,7 @@ impl GpuWorld {
             cam,
             bike: [Posed {
                 bones: figure::bike_bones(&pose, &joints).to_vec(),
-                slots: figure::bike_slots(s(look.bike), s(look.bottle), jersey),
+                slots: figure::bike_slots(&look.bike, jersey),
                 lod: 0,
             }],
             rider: [Posed {

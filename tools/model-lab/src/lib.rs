@@ -130,10 +130,18 @@ pub extern "C" fn figure_len(which: usize, part: usize) -> u32 {
 }
 
 /// Choose the colours (0xRRGGBB): the jersey, the helmet, the bike's
-/// frame; and whether gloves are worn.
+/// frame, top tube, fork and bottle; and whether gloves are worn.
 #[cfg(lab_figures)]
 #[no_mangle]
-pub extern "C" fn set_colours(jersey: u32, helmet: u32, frame: u32, gloves: u32) {
+pub extern "C" fn set_colours(
+    jersey: u32,
+    helmet: u32,
+    frame: u32,
+    top_tube: u32,
+    fork: u32,
+    bottle: u32,
+    gloves: u32,
+) {
     let rgb = |c: u32| [(c >> 16) as u8, (c >> 8) as u8, c as u8];
     let s = |c: [u8; 3]| srgb(c[0], c[1], c[2]);
     let worn = kit::Worn {
@@ -143,7 +151,13 @@ pub extern "C" fn set_colours(jersey: u32, helmet: u32, frame: u32, gloves: u32)
     };
     let jersey = s(rgb(jersey));
     let rider = figure::rider_slots(&figure::Kit::new(jersey, &worn));
-    let bike = figure::bike_slots(s(rgb(frame)), srgb(58, 60, 65), jersey);
+    let bike = kit::Bike {
+        frame: rgb(frame),
+        top_tube: rgb(top_tube),
+        fork: rgb(fork),
+        bottle: rgb(bottle),
+    };
+    let bike = figure::bike_slots(&bike, jersey);
     LAB.with(|l| l.borrow_mut().slots = rider.iter().chain(&bike).flatten().copied().collect());
 }
 

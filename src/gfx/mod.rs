@@ -1307,14 +1307,9 @@ impl GpuWorld {
             };
             let joints = mesh::joints(&pose);
             let lod = figure_lod(len(sub(add(pos, scale(up_r, 0.9)), eye)));
-            let (c, b) = (scene.bike, scene.bottle);
             bikes.push(Posed {
                 bones: figure::bike_bones(&pose, &joints).to_vec(),
-                slots: figure::bike_slots(
-                    srgb(c[0], c[1], c[2]),
-                    srgb(b[0], b[1], b[2]),
-                    pose.jersey,
-                ),
+                slots: figure::bike_slots(&scene.bike, pose.jersey),
                 lod,
             });
             // Your kit as you chose it; other riders in the usual kit.

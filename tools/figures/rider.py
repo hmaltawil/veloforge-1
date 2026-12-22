@@ -30,10 +30,14 @@ JERSEY, SECOND, DARK, LIGHT = range(4)
 GLOVES, SOCKS, SHOES, SHORTS = range(4)
 HELMET, BAND, TINT, HAIR = range(4)
 
-# How the hands close on the hoods (`human.py`).
-CURLS = {2: (35, 52, 32, 0), 3: (37, 52, 30, 0), 4: (50, 70, 40, 0), 5: (50, 75, 40, 0)}
-THUMB = [(1, 0, 0, -15), (0, 0, 1, 15), (0, 0, 1, 25)]
-HAND_AT = (-0.022, -0.006, 0.018, 16, 66, 2)
+# How the hands close on the hoods (`human.py`): each finger's joints
+# (degrees) and how far it is spread, the thumb's (axis and degrees), and
+# where the hand is. Worked out from the distance to the hood, the lever and
+# the bar of `bike.py`: the pads of the fingers, the thumb and the palm lie
+# on them, and nothing goes more than about a millimetre in.
+CURLS = {2: (48, 73, 34, 0), 3: (45, 65, 33, 0), 4: (57, 57, 36, 0), 5: (45, 37, 32, 1)}
+THUMB = [(-0.114, -0.461, 0.86, 16.8), (-0.553, -0.868, -0.072, 25.9), (-0.553, -0.868, -0.072, 26.6)]
+HAND_AT = (-0.0235, -0.0063, 0.0037, 17.6, 66.9, -7.8)
 
 
 # --- a fine surface to read from ------------------------------------------------
@@ -67,6 +71,11 @@ def _nearest(p, near, start, fans, pos, tri, out_t, out_b):
                     out_b[i, 0], out_b[i, 1], out_b[i, 2] = u1, v1, w1
 
 
+# How far apart (metres) two walls of a fold count as being, on top of the
+# way between them, for facing opposite ways (half of it each).
+FACING = 0.012
+
+
 class Source:
     """A fine mesh in the riding pose, with what is known at each vertex."""
 
@@ -75,28 +84,34 @@ class Source:
         self.nrm = H.normals(mesh.pos, mesh.tri) if normal is None else normal
         self.corner = corner
         self.tree = cKDTree(mesh.pos)
+        self.facing = cKDTree(np.hstack([mesh.pos, self.nrm * FACING]))
         order = np.argsort(mesh.tri.ravel(), kind="stable")
         self.fans = (order // 3).astype(np.int64)
         self.start = np.searchsorted(mesh.tri.ravel()[order], np.arange(len(mesh.pos) + 1))
         self.last = None
 
-    def at(self, p):
-        """The triangle nearest each point, and where on it."""
-        key = (len(p), p[0, 0], p[-1, 2], p[len(p) // 2, 1])
+    def at(self, p, n=None):
+        """The triangle nearest each point, and where on it. In a fold (the
+        hip, two fingers side by side) the wall across it can be the nearer:
+        `n`, the way each point faces, tells them apart."""
+        key = (len(p), p[0, 0], p[-1, 2], p[len(p) // 2, 1], n is None)
         if self.last and self.last[0] == key:
             return self.last[1:]
-        _, near = self.tree.query(p, k=2, workers=-1)
+        if n is None:
+            _, near = self.tree.query(p, k=2, workers=-1)
+        else:
+            _, near = self.facing.query(np.hstack([p, n * FACING]), k=2, workers=-1)
         t, b = np.zeros(len(p), np.int64), np.zeros((len(p), 3))
         _nearest(np.ascontiguousarray(p, float), near, self.start, self.fans, self.m.pos, self.m.tri.astype(np.int64), t, b)
         self.last = (key, t, b)
         return t, b
 
-    def of(self, p, values):
-        t, b = self.at(p)
+    def of(self, p, values, n=None):
+        t, b = self.at(p, n)
         return np.einsum("ij,ij...->i...", b, values[self.m.tri[t]])
 
-    def texture(self, p):
-        t, b = self.at(p)
+    def texture(self, p, n=None):
+        t, b = self.at(p, n)
         return np.einsum("ij,ijk->ik", b, self.corner[t])
 
 
@@ -112,8 +127,9 @@ def skinned(name, src, mesh, faces, paint, detail=None, rim=0.0, **kw):
         pos, tri = np.asarray(pos, float), np.asarray(tri).astype(int)
         t = np.cross(pos[tri[:, 1]] - pos[tri[:, 0]], pos[tri[:, 2]] - pos[tri[:, 0]])
         tri = tri[np.linalg.norm(t, axis=1) > 1e-12]
-    n = unit(src.of(pos, src.nrm))
-    normal = detail or (lambda p, _: unit(src.of(p, src.nrm)))
+    rough = H.normals(pos, tri)
+    n = unit(src.of(pos, src.nrm, rough))
+    normal = detail or (lambda p, n: unit(src.of(p, src.nrm, n)))
     if rim:
         # A folded edge: a strip from each open edge back under itself.
         e = H.Mesh(pos, tri, np.zeros((len(pos), 1)), {}).border()
@@ -142,7 +158,7 @@ def skinned(name, src, mesh, faces, paint, detail=None, rim=0.0, **kw):
     if rim:
         parts.append(edge)
     for q in parts:
-        q.bones, q.weights = four(src.of(q.pos, src.m["w"]))
+        q.bones, q.weights = four(src.of(q.pos, src.m["w"], q.nrm if q is part else None))
     return parts
 
 
@@ -270,14 +286,14 @@ def skin_parts(f, arm, leg, collar):
     across, up = unit(across), unit(up)
     src = f.skin
 
-    def normal(p, _):
-        n = unit(src.of(p, src.nrm))
-        a, b = src.of(p, across), src.of(p, up)
+    def normal(p, way):
+        n = unit(src.of(p, src.nrm, way))
+        a, b = src.of(p, across, way), src.of(p, up, way)
         a = unit(a - n * (a * n).sum(1, keepdims=True))
         b = unit(b - n * (b * n).sum(1, keepdims=True))
-        uv = src.texture(p)
+        uv = src.texture(p, way)
         g = H.look_up(bumps, uv[:, 0], uv[:, 1])
-        w = src.of(p, m["w"])
+        w = src.of(p, m["w"], way)
         deep = np.where(w[:, H.HEAD] + w[:, H.NECK] > 0.5, 0.35, 1.5)[:, None]
         return unit(n + (a * g[:, :1] + b * g[:, 1:2]) * deep)
 
@@ -286,7 +302,7 @@ def skin_parts(f, arm, leg, collar):
 
     def paint(t):
         p = t.p
-        uv = src.texture(p)
+        uv = src.texture(p, t.n)
         c = to_linear(H.look_up(colour, uv[:, 0], uv[:, 1]))
         # Sun-browned rather than orange.
         c = (c / mean) ** 0.9 * np.array([0.44, 0.262, 0.186])
@@ -294,7 +310,7 @@ def skin_parts(f, arm, leg, collar):
         c = mix(np.stack([grey] * 3, 1), c, 0.88)
         c = c * (0.94 + 0.12 * noise(p, 900, 2, 3))[:, None]
         h = f.to_head(p)
-        w = src.of(p, m["w"])
+        w = src.of(p, m["w"], t.n)
         face = smooth(0.4, 0.8, w[:, H.HEAD])
         rough = 0.50 + 0.10 * noise(p, 60, 2, 9)
         height = -0.00012 * smooth(0.55, 0.8, noise(p, 1500, 1, 5))
@@ -430,8 +446,8 @@ def suit(f, arm, leg, collar):
     half = abs(sh[0][2])
 
     def paint(t):
-        d = src.of(t.p, np.hstack([q, np.stack([arm, leg, collar], 1)]))
-        n0 = src.of(t.p, stand_n)
+        d = src.of(t.p, np.hstack([q, np.stack([arm, leg, collar], 1)]), t.n)
+        n0 = src.of(t.p, stand_n, t.n)
         s, y, x = -d[:, 2], d[:, 1] - low, d[:, 0]       # s: to the rider's left
         A, L, C = d[:, 3], d[:, 4], d[:, 5]
         k = (top - low) / 0.50                           # drawn for a 50 cm back
