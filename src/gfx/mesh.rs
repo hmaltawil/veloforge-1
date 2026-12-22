@@ -49,9 +49,6 @@ impl Frame {
             ..*self
         }
     }
-    fn axes(&self) -> [V3; 3] {
-        [self.fwd, self.up, self.right]
-    }
 }
 
 #[derive(Default)]
@@ -1394,10 +1391,6 @@ fn ik(a: V3, c: V3, l1: f32, l2: f32, hint: V3) -> V3 {
     add(add(a, scale(dir, x)), scale(bend, h))
 }
 
-/// The front hub, forward of the bottom bracket's ground point (the rear
-/// hub is 0.5 m behind it).
-const FRONT_HUB: f32 = 0.57;
-
 /// The rider's measurements, in metres: those of the body they are drawn
 /// with (`body.rs`, from MakeHuman's), so that it bends where its joints
 /// are. Bone lengths (hip to knee, knee to ankle, shoulder to elbow, elbow
@@ -1893,275 +1886,6 @@ pub fn joints(p: &RiderPose) -> Joints {
     }
 }
 
-/// The bike for the pose `j`: frame, wheels, bars, cranks and pedals (the
-/// Model Lab's and the tests'; the app colours the bottle).
-#[allow(dead_code)]
-pub fn bike(p: &RiderPose, j: &Joints) -> Mesh {
-    bike_with(p, j, [0.78, 0.78, 0.78])
-}
-
-/// The bike for the pose `j`, its bottle coloured `bottle`.
-pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
-    use std::f32::consts::{PI, TAU};
-    let mut m = Mesh::default();
-    let bike = j.bike;
-    let at = |x: f32, y: f32, z: f32| bike.at(x, y, z);
-    let rubber = [0.012, 0.012, 0.014];
-    let frame = [0.028, 0.03, 0.036];
-    let metal = [0.22, 0.22, 0.23];
-    let white = bottle;
-    let jersey = p.jersey;
-
-    // Wheels: tyre, rim, hub and spokes that turn with the road.
-    for x in [-0.5f32, FRONT_HUB] {
-        let hub = at(x, 0.34, 0.0);
-        m.mat = MAT_MATT;
-        m.torus(hub, bike.right, 0.326, 0.016, 28, 6, rubber);
-        m.mat = MAT_GLOSS;
-        m.torus(hub, bike.right, 0.296, 0.013, 28, 5, [0.06, 0.06, 0.065]);
-        m.tube(
-            at(x, 0.34, -0.035),
-            at(x, 0.34, 0.035),
-            0.018,
-            0.018,
-            6,
-            metal,
-        );
-        for k in 0..10 {
-            let a = p.wheel + k as f32 / 10.0 * TAU;
-            let z = if k % 2 == 0 { 0.022 } else { -0.022 };
-            let rim = at(x + a.sin() * 0.288, 0.34 + a.cos() * 0.288, 0.0);
-            m.tube(
-                add(hub, scale(bike.right, z)),
-                rim,
-                0.0045,
-                0.0045,
-                3,
-                metal,
-            );
-        }
-    }
-    // Frame, fork and stays.
-    m.mat = MAT_GLOSS;
-    let bb = at(-0.02, 0.28, 0.0);
-    let seat_top = at(-0.17, 0.82, 0.0);
-    // The head tube lies along the steering axis (73 degrees), which
-    // passes a fork offset behind the front hub; the fork crown and the
-    // tubes stay clear of the tyre.
-    let steer = |y: f32| at(FRONT_HUB - 0.047 - (y - 0.34) * 0.306, y, 0.0);
-    let head_top = steer(0.86);
-    let head_bot = steer(0.7);
-    let tube = |m: &mut Mesh, a: V3, b: V3, r: f32| m.tube(a, b, r, r, 7, frame);
-    tube(&mut m, bb, seat_top, 0.018);
-    tube(&mut m, at(-0.155, 0.775, 0.0), steer(0.83), 0.017);
-    tube(&mut m, bb, steer(0.74), 0.024);
-    tube(&mut m, head_bot, head_top, 0.022);
-    for z in [-0.045f32, 0.045] {
-        tube(&mut m, bb, at(-0.5, 0.34, z), 0.012);
-        tube(&mut m, at(-0.16, 0.76, 0.0), at(-0.5, 0.34, z), 0.009);
-        m.tube(
-            add(head_bot, scale(bike.right, z * 0.6)),
-            at(FRONT_HUB, 0.34, z),
-            0.014,
-            0.009,
-            7,
-            frame,
-        );
-    }
-    // Seat post and saddle (its top 0.98 m up, as the aero bike's).
-    m.tube(
-        seat_top,
-        at(-0.206, 0.945, 0.0),
-        0.013,
-        0.013,
-        6,
-        [0.02, 0.02, 0.022],
-    );
-    m.mat = MAT_MATT;
-    m.ellipsoid_in(
-        at(-0.216, 0.96, 0.0),
-        bike.axes(),
-        [0.13, 0.02, 0.065],
-        3,
-        7,
-        rubber,
-    );
-    // Stem and drop handlebar with hoods.
-    m.mat = MAT_GLOSS;
-    let bar = |x: f32, y: f32, z: f32| {
-        let [x, y, z] = on_bars([x, y, z]);
-        at(x, y, z)
-    };
-    let spacer = add(head_top, scale(bike.up, 0.015 + BAR_SHIFT[1]));
-    m.tube(head_top, spacer, 0.018, 0.018, 7, [0.02, 0.02, 0.022]);
-    m.tube(
-        spacer,
-        bar(0.5, 0.86, 0.0),
-        0.014,
-        0.014,
-        6,
-        [0.02, 0.02, 0.022],
-    );
-    m.mat = MAT_MATT;
-    let tape = [0.02, 0.02, 0.022];
-    m.tube(
-        bar(0.5, 0.86, -0.2),
-        bar(0.5, 0.86, 0.2),
-        0.012,
-        0.012,
-        6,
-        tape,
-    );
-    for z in [-0.2f32, 0.2] {
-        m.tube(
-            bar(0.5, 0.86, z),
-            bar(0.585, 0.855, z),
-            0.012,
-            0.012,
-            6,
-            tape,
-        );
-        m.tube(
-            bar(0.585, 0.855, z),
-            bar(0.6, 0.78, z),
-            0.012,
-            0.012,
-            6,
-            tape,
-        );
-        m.tube(bar(0.6, 0.78, z), bar(0.53, 0.73, z), 0.012, 0.012, 6, tape);
-        m.tube(
-            bar(0.575, 0.855, z),
-            bar(0.606, 0.9, z),
-            0.017,
-            0.011,
-            6,
-            rubber,
-        );
-    }
-    // Bottle, chainring, lights.
-    m.tube(
-        at(0.1, 0.4, 0.0),
-        at(0.21, 0.54, 0.0),
-        0.034,
-        0.034,
-        7,
-        white,
-    );
-    m.tube(
-        at(0.21, 0.54, 0.0),
-        at(0.235, 0.572, 0.0),
-        0.02,
-        0.016,
-        6,
-        jersey,
-    );
-    m.mat = MAT_GLOSS;
-    m.disc(
-        add(bb, scale(bike.right, 0.05)),
-        0.095,
-        bike.right,
-        14,
-        [0.05, 0.05, 0.055],
-    );
-    m.mat = MAT_LAMP;
-    m.cuboid_at(
-        at(-0.2, 0.83, 0.0),
-        &bike,
-        [0.012, 0.02, 0.02],
-        [0.9, 0.03, 0.02],
-    );
-    m.cuboid_at(
-        bar(0.53, 0.84, 0.0),
-        &bike,
-        [0.015, 0.014, 0.02],
-        [0.9, 0.85, 0.7],
-    );
-    m.mat = MAT_MATT;
-
-    // Cranks and pedals (the feet are the body's).
-    for side in [1.0f32, -1.0] {
-        let th = p.crank + if side > 0.0 { 0.0 } else { PI };
-        let spindle = at(-0.02 + 0.17 * th.sin(), 0.28 + 0.17 * th.cos(), side * 0.1);
-        m.tube(
-            at(-0.02, 0.28, side * 0.07),
-            spindle,
-            0.011,
-            0.009,
-            5,
-            metal,
-        );
-        // Clipped in, the pedal tilts with the shoe.
-        let k = if side > 0.0 { 0 } else { 1 };
-        let pedal = Frame {
-            pos: spindle,
-            fwd: j.foot_fwd[k],
-            up: j.foot_up[k],
-            right: bike.right,
-        };
-        m.cuboid_at(spindle, &pedal, [0.04, 0.008, 0.038], rubber);
-    }
-    m.mat = MAT_MATT;
-    m
-}
-
-impl Mesh {
-    /// Small box centred on `c`, aligned with `p`.
-    fn cuboid_at(&mut self, c: V3, p: &Frame, half: V3, col: V3) {
-        let corner = |x: f32, y: f32, z: f32| {
-            add(
-                c,
-                add(
-                    add(scale(p.fwd, x * half[0]), scale(p.up, y * half[1])),
-                    scale(p.right, z * half[2]),
-                ),
-            )
-        };
-        let faces: [[(f32, f32, f32); 4]; 6] = [
-            [
-                (1.0, -1.0, -1.0),
-                (1.0, -1.0, 1.0),
-                (1.0, 1.0, 1.0),
-                (1.0, 1.0, -1.0),
-            ],
-            [
-                (-1.0, -1.0, 1.0),
-                (-1.0, -1.0, -1.0),
-                (-1.0, 1.0, -1.0),
-                (-1.0, 1.0, 1.0),
-            ],
-            [
-                (-1.0, 1.0, -1.0),
-                (1.0, 1.0, -1.0),
-                (1.0, 1.0, 1.0),
-                (-1.0, 1.0, 1.0),
-            ],
-            [
-                (-1.0, -1.0, 1.0),
-                (1.0, -1.0, 1.0),
-                (1.0, -1.0, -1.0),
-                (-1.0, -1.0, -1.0),
-            ],
-            [
-                (-1.0, -1.0, 1.0),
-                (-1.0, 1.0, 1.0),
-                (1.0, 1.0, 1.0),
-                (1.0, -1.0, 1.0),
-            ],
-            [
-                (1.0, -1.0, -1.0),
-                (1.0, 1.0, -1.0),
-                (-1.0, 1.0, -1.0),
-                (-1.0, -1.0, -1.0),
-            ],
-        ];
-        for f in faces {
-            let q: Vec<V3> = f.iter().map(|&(x, y, z)| corner(x, y, z)).collect();
-            self.quad(q[0], q[1], q[2], q[3], col);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2249,8 +1973,6 @@ mod tests {
             breath: 0.25,
         };
         let j = joints(&pose);
-        let r = bike(&pose, &j);
-        assert!(r.v.iter().all(|v| v.is_finite()));
         // The rider's head is about 1.55 m up, sitting up over the bar:
         // with the helmet, about 1.65 m.
         assert!((1.48..1.62).contains(&j.head[1]), "{:?}", j.head);
@@ -2306,9 +2028,6 @@ mod tests {
             for k in 0..8 {
                 let p = pose(k as f32, stand, tuck);
                 let j = joints(&p);
-                let r = bike(&p, &j);
-                assert_eq!(r.v.len() % (VERTEX_STRIDE * 3), 0);
-                assert!(r.v.iter().all(|v| v.is_finite()), "{stand} {tuck} {k}");
                 for m in crate::gfx::body::skinning(&crate::gfx::body::rest_inverse(), &j) {
                     assert!(m.iter().all(|x| x.is_finite()), "{stand} {tuck} {k}");
                 }

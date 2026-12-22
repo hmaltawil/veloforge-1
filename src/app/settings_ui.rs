@@ -406,21 +406,9 @@ impl App {
         let s = &mut self.store.settings;
         let mut changed = false;
         card(ui, "Your bike", |ui| {
-            changed |= row(ui, "Bike", "", |ui| {
-                segmented(
-                    ui,
-                    &mut s.aero_bike,
-                    &[
-                        (true, "Aero", "A modern aero road bike with deep wheels"),
-                        (false, "Classic", "A round-tubed road bike"),
-                    ],
-                )
+            changed |= row(ui, "Frame colour", "", |ui| {
+                colour_button(ui, &mut s.bike_colour).changed()
             });
-            if s.aero_bike {
-                changed |= row(ui, "Frame colour", "", |ui| {
-                    colour_button(ui, &mut s.bike_colour).changed()
-                });
-            }
             changed |= row(ui, "Water bottle", "", |ui| {
                 colour_button(ui, &mut s.bottle_colour).changed()
             });
@@ -455,7 +443,7 @@ impl App {
             let look = crate::gfx::Preview {
                 jersey: s.jersey,
                 kit: s.worn(),
-                bike: s.aero_bike.then_some(s.bike_colour),
+                bike: s.bike_colour,
                 bottle: s.bottle_colour,
                 yaw: self.preview_yaw,
                 time: ui.input(|i| i.time),

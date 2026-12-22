@@ -169,7 +169,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
         <div class="row"><label for="effort">Effort</label><input id="effort" type="range" min="0" max="2" step="0.05" value="1"><output id="effort-o"></output></div>
         <div class="row"><label for="jersey">Jersey</label><input id="jersey" type="color" value="#e8204e"><output></output></div>
         <div class="row"><label for="helmet">Helmet</label><input id="helmet" type="color" value="#4d5055"><output></output></div>
-        <div class="row"><label for="bikekind">Bike</label><select id="bikekind"><option value="1" selected>Race bike</option><option value="0">Classic</option></select><output></output></div>
         <div class="row"><label for="paint">Frame</label><input id="paint" type="color" value="#eeeff2"><output></output></div>
       </section>
       <section style="margin-top:18px">
@@ -301,76 +300,10 @@ for (let x = -150; x < 2000; x += 6) {
   d.rotation.x = -Math.PI / 2; d.position.set(x, 0.002, -1.4); d.receiveShadow = true; scene.add(d);
 }
 
-// The app draws both sides of every triangle, so its models do not keep
-// to one winding. Here each triangle is turned to face along its normals,
-// so both sides can be drawn and lit correctly.
-function faces(a, b, c, P) {
-  const ax = P[a * 10], ay = P[a * 10 + 1], az = P[a * 10 + 2];
-  const ux = P[b * 10] - ax, uy = P[b * 10 + 1] - ay, uz = P[b * 10 + 2] - az;
-  const vx = P[c * 10] - ax, vy = P[c * 10 + 1] - ay, vz = P[c * 10 + 2] - az;
-  const nx = P[a * 10 + 3] + P[b * 10 + 3] + P[c * 10 + 3];
-  const ny = P[a * 10 + 4] + P[b * 10 + 4] + P[c * 10 + 4];
-  const nz = P[a * 10 + 5] + P[b * 10 + 5] + P[c * 10 + 5];
-  return (uy * vz - uz * vy) * nx + (uz * vx - ux * vz) * ny + (ux * vy - uy * vx) * nz >= 0;
-}
-function fixTriangles(P) {
-  for (let i = 0; i < P.length / 10; i += 3) {
-    if (!faces(i, i + 1, i + 2, P)) {
-      for (let f = 0; f < 10; f++) { const k = P[(i + 1) * 10 + f]; P[(i + 1) * 10 + f] = P[(i + 2) * 10 + f]; P[(i + 2) * 10 + f] = k; }
-    }
-  }
-}
 // The app's wind, copied from its shaders when this page is built.
 const WIND_GLSL = `/*__WIND_GLSL__*/`;
 // 0.6: the app's wind in clear weather (0.9 cloudy, 1.4 rain, 0.25 fog).
 const windU = { uT: { value: 0 }, uWind: { value: 0.6 }, uNew: { value: 1 } };
-
-function material(glow = 0, sway = null) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.0, side: THREE.DoubleSide });
-  m.onBeforeCompile = (sh) => {
-    // Leaves let light through: the app lights them from both sides. A
-    // share of their own colour stands in for that here.
-    if (glow > 0) {
-      sh.fragmentShader = sh.fragmentShader.replace(
-        "vec3 totalEmissiveRadiance = emissive;",
-        `vec3 totalEmissiveRadiance = emissive + vColor * ${glow.toFixed(2)};`);
-    }
-    if (sway) {
-      Object.assign(sh.uniforms, windU, { uAt: { value: sway } });
-      sh.vertexShader = sh.vertexShader
-        .replace("#include <common>", `#include <common>
-attribute float aMat;
-uniform float uT, uWind, uNew;
-uniform vec2 uAt;
-${WIND_GLSL}`)
-        .replace("#include <begin_vertex>", `#include <begin_vertex>
-{
-    // As the app's tree shader (OBJECT_VS), in the model's own units.
-    float sway, ph, gust;
-    vec3 ap = position;
-    if (uNew > 0.5) {
-        ph = hash12(floor(uAt * 0.5)) * 6.2832;
-        gust = gust_at(uAt, uT);
-        sway = uWind * ap.y * ap.y * ((0.35 + 0.9 * gust) * sway_at(uT, ph) + 1.1 * gust);
-    } else {
-        // Before: two fixed swings, timed from where the tree stood
-        // relative to the loaded patch of ground.
-        ph = uAt.x * 0.13 - uAt.y * 0.07;
-        gust = 0.5;
-        sway = uWind * ap.y * ap.y * (sin(uT * 1.1 + ph) + 0.4 * sin(uT * 2.3 + ph * 1.7));
-    }
-    transformed.x += sway * 0.011;
-    transformed.z += sway * 0.007;
-    if (aMat > 4.5 && uWind > 0.0) {
-        float fl = sin(uT * 3.1 + ap.x * 37.0 + ap.z * 29.0 + ph * 3.0) + sin(uT * 4.7 + ap.y * 41.0 + ph);
-        float k = uNew > 0.5 ? 0.3 + 1.2 * gust : 1.0;
-        transformed += normalize(normal) * fl * 0.011 * uWind * k;
-    }
-}`);
-    }
-  };
-  return m;
-}
 
 // ---- meadow: the app's grass tufts, waving as in its grass shader ------
 let meadow = null;
@@ -438,24 +371,13 @@ ${WIND_GLSL}`)
   meadow.receiveShadow = true;
   scene.add(meadow);
 }
-// The models' vertices are 10 floats: position, normal, colour, material.
-function interleaved(array) {
-  const buf = new THREE.InterleavedBuffer(array, 10);
-  buf.setUsage(THREE.DynamicDrawUsage);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.InterleavedBufferAttribute(buf, 3, 0));
-  g.setAttribute("normal", new THREE.InterleavedBufferAttribute(buf, 3, 3));
-  g.setAttribute("color", new THREE.InterleavedBufferAttribute(buf, 3, 6));
-  return g;
-}
 
 // The pose rig: the whole figure turns with the road's gradient and lean
 // inside the wasm code; this group only places it in the scene.
 const rig = new THREE.Group();
 scene.add(rig);
-// The textured rider and race bike, and the classic bike.
-let riderFig = null, raceFig = null, bikeMesh = null, bikeBuf = null;
-const bikeMat = material();
+// The textured rider and race bike.
+let riderFig = null, raceFig = null;
 const jointDots = new THREE.Group(); rig.add(jointDots);
 
 let wasm = null, mem = null, bodyStats = "";
@@ -569,7 +491,6 @@ async function boot() {
   const t0 = performance.now();
   riderFig = figure(0); raceFig = figure(1);
   setColours(); posePose();
-  makeBike();
   buildMeadow();
   $("status").hidden = true;
   bootMs = Math.round(performance.now() - t0);
@@ -581,39 +502,21 @@ async function boot() {
 // ---- pose -------------------------------------------------------------
 const P = { cad: 88, crank: 90, stand: 0, tuck: 0, lean: 0, grade: 0, effort: 1 };
 let time = 0;
-function srgbToLinear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
-let bikeKind = 1;
-const linear = (id) => [1, 3, 5].map((i) => srgbToLinear(parseInt($(id).value.substr(i, 2), 16) / 255));
+const hex = (id) => parseInt($(id).value.slice(1), 16);
 function setColours() {
-  wasm.set_colours(...linear("jersey"), ...linear("helmet"), ...linear("paint"), $("gloves").checked ? 1 : 0);
+  wasm.set_colours(hex("jersey"), hex("helmet"), hex("paint"), $("gloves").checked ? 1 : 0);
   for (const f of [riderFig, raceFig]) f.uniforms.u_slots.value.set(f32(wasm.slots_ptr() + 4 * f.slots, 36));
 }
 function posePose() {
   wasm.pose(P.crank * Math.PI / 180, P.stand, P.tuck, P.lean, P.grade, P.effort, time);
 }
-function makeBike() {
-  const n = wasm.bike_len();
-  bikeBuf = new Float32Array(n);
-  bikeBuf.set(f32(wasm.bike_ptr(), n));
-  fixTriangles(bikeBuf);
-  if (bikeMesh) { rig.remove(bikeMesh); bikeMesh.geometry.dispose(); }
-  bikeMesh = new THREE.Mesh(interleaved(bikeBuf), bikeMat);
-  bikeMesh.castShadow = true; bikeMesh.receiveShadow = true;
-  rig.add(bikeMesh);
-  showParts();
-}
 function showParts() {
   riderFig.mesh.visible = $("showbody").checked;
-  raceFig.mesh.visible = $("showbike").checked && bikeKind === 1;
-  bikeMesh.visible = $("showbike").checked && bikeKind === 0;
+  raceFig.mesh.visible = $("showbike").checked;
 }
 function updateMeshes() {
   posePose();
   placeFigure(riderFig); placeFigure(raceFig);
-  if (!bikeKind) {
-    if (wasm.bike_len() !== bikeBuf.length) makeBike();
-    else { bikeBuf.set(f32(wasm.bike_ptr(), bikeBuf.length)); fixTriangles(bikeBuf); bikeMesh.geometry.attributes.position.data.needsUpdate = true; }
-  }
   if ($("bones").checked) drawJoints();
 }
 function drawJoints() {
@@ -641,10 +544,9 @@ for (const k of Object.keys(P)) {
   show();
 }
 function setVal(k, v) { P[k] = v; $(k).value = v; $(`${k}-o`).textContent = fmt[k](v); }
-$("bikekind").addEventListener("change", (e) => { bikeKind = +e.target.value; updateMeshes(); showParts(); });
 $("detail").addEventListener("change", (e) => setDetail(+e.target.value));
 for (const id of ["jersey", "helmet", "paint", "gloves"]) $(id).addEventListener("input", setColours);
-$("wire").addEventListener("change", (e) => { for (const m of [riderFig.mesh.material, raceFig.mesh.material, bikeMat]) m.wireframe = e.target.checked; });
+$("wire").addEventListener("change", (e) => { for (const m of [riderFig.mesh.material, raceFig.mesh.material]) m.wireframe = e.target.checked; });
 for (const id of ["showbike", "showbody"]) $(id).addEventListener("change", showParts);
 $("bones").addEventListener("change", (e) => { if (!e.target.checked) jointDots.clear(); });
 

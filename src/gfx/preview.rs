@@ -10,8 +10,8 @@ use super::*;
 pub struct Preview {
     pub jersey: [u8; 3],
     pub kit: crate::kit::Worn,
-    /// The aero bike in this frame colour, or the classic bike.
-    pub bike: Option<[u8; 3]>,
+    /// The bike's frame colour.
+    pub bike: [u8; 3],
     pub bottle: [u8; 3],
     /// Angle round the rider: 0 from their right side, growing towards
     /// the front.
@@ -24,76 +24,12 @@ pub struct Preview {
 pub(super) struct PreviewFrame {
     vp: M4,
     cam: V3,
-    /// The classic bike, if that is the one.
-    bike: Vec<f32>,
-    /// The race bike, if that is.
-    race: Vec<Posed>,
+    bike: [Posed; 1],
     rider: [Posed; 1],
 }
 
-/// The studio light: a warm key from above and in front, a cool fill, a
-/// sky-and-floor ambient and a rim; no shadows or fog. (Its vertex shader
-/// for the classic bike.)
-pub(super) const PREVIEW_OBJ_VS: &str = r#"
-in vec3 a_pos;
-in vec3 a_nrm;
-in vec3 a_col;
-in float a_mat;
-uniform mat4 u_vp;
-out vec3 v_pos;
-out vec3 v_nrm;
-out vec3 v_col;
-out float v_mat;
-out float v_h;
-void main() {
-    v_pos = a_pos;
-    v_nrm = a_nrm;
-    v_col = a_col;
-    v_mat = a_mat;
-    v_h = 0.5;
-    gl_Position = u_vp * vec4(a_pos, 1.0);
-}
-"#;
-
-pub(super) const PREVIEW_FS: &str = r#"
-in vec3 v_pos;
-in vec3 v_nrm;
-in vec3 v_col;
-in float v_mat;
-in float v_h;
-uniform vec3 u_cam;
-out vec4 frag;
-void main() {
-    vec3 albedo = v_col;
-    vec3 n = normalize(v_nrm);
-    vec3 v = normalize(u_cam - v_pos);
-    if (dot(n, v) < 0.0) n = -n;
-    vec3 key = normalize(vec3(0.45, 0.85, 0.35));
-    vec3 fill = normalize(vec3(-0.6, 0.35, -0.5));
-    float d = max(dot(n, key), 0.0);
-    float f = max(dot(n, fill), 0.0);
-    float hemi = 0.5 + 0.5 * n.y;
-    bool gloss = abs(v_mat - 3.0) < 0.5;
-    vec3 light = vec3(1.0, 0.96, 0.9) * d * 1.7
-        + vec3(0.55, 0.62, 0.78) * f * 0.5
-        + mix(vec3(0.14, 0.13, 0.12), vec3(0.4, 0.44, 0.52), hemi);
-    vec3 col = albedo * light;
-    float facing = max(dot(n, v), 0.0);
-    col += pow(1.0 - facing, 3.0) * 0.16 * vec3(0.8, 0.86, 1.0);
-    vec3 h = normalize(key + v);
-    float shine = gloss ? 90.0 : 10.0;
-    col += pow(max(dot(n, h), 0.0), shine) * (gloss ? 0.7 : 0.05) * d;
-    // Gloss paint reflects a soft studio sky.
-    if (gloss) col += mix(vec3(0.05), vec3(0.45, 0.5, 0.58), hemi) * 0.35 * pow(1.0 - facing, 2.0);
-    // Lamps glow.
-    if (abs(v_mat - 2.0) < 0.5) col = col * 0.4 + albedo * 1.6;
-    col = col / (1.0 + 0.12 * col);
-    frag = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
-}
-"#;
-
-/// The same studio for the textured models (`FIGURE_FS`, which takes its
-/// light from these).
+/// The studio light for `FIGURE_FS`: a warm key from above and in front, a
+/// cool fill, and a sky-and-floor ambient; no shadows or fog.
 const STUDIO: &str = r#"
 uniform vec3 u_cam;
 const vec3 u_sun = vec3(0.4396, 0.8304, 0.3419);
@@ -258,20 +194,6 @@ impl GpuWorld {
             breath: (look.time * mesh::breaths_per_second(0.6) as f64).fract() as f32,
         };
         let joints = mesh::joints(&pose);
-        let (bike, race) = match look.bike {
-            Some(colour) => (
-                Vec::new(),
-                vec![Posed {
-                    bones: figure::bike_bones(&pose, &joints).to_vec(),
-                    slots: figure::bike_slots(s(colour), s(look.bottle), jersey),
-                    lod: 0,
-                }],
-            ),
-            None => (
-                mesh::bike_with(&pose, &joints, s(look.bottle)).v,
-                Vec::new(),
-            ),
-        };
         // A camera going round the middle of rider and bike.
         // Far enough that rider and bike fit whichever way they face.
         let centre = [0.05, 0.76, 0.0];
@@ -284,8 +206,11 @@ impl GpuWorld {
         let frame = Arc::new(PreviewFrame {
             vp,
             cam,
-            bike,
-            race,
+            bike: [Posed {
+                bones: figure::bike_bones(&pose, &joints).to_vec(),
+                slots: figure::bike_slots(s(look.bike), s(look.bottle), jersey),
+                lod: 0,
+            }],
             rider: [Posed {
                 bones: body::skinning(&self.rest_inverse, &joints).to_vec(),
                 slots: figure::rider_slots(&figure::Kit::new(jersey, &look.kit)),
@@ -329,25 +254,15 @@ impl GlState {
                 self.ready = true;
             }
             self.take_figures(gl);
-            if !self.programs.contains_key("preview_obj") {
-                let attribs = ["a_pos", "a_nrm", "a_col", "a_mat"];
+            if !self.programs.contains_key("preview_figure") {
                 if let Err(e) = self
                     .compile(
                         gl,
-                        "preview_obj",
-                        &[PREVIEW_OBJ_VS],
-                        &[PREVIEW_FS],
-                        &attribs,
+                        "preview_figure",
+                        &[shaders::FIGURE_VS],
+                        &[STUDIO, shaders::FIGURE_FS],
+                        &FIGURE_ATTRIBS,
                     )
-                    .and_then(|_| {
-                        self.compile(
-                            gl,
-                            "preview_figure",
-                            &[shaders::FIGURE_VS],
-                            &[STUDIO, shaders::FIGURE_FS],
-                            &FIGURE_ATTRIBS,
-                        )
-                    })
                     .and_then(|_| {
                         self.compile(
                             gl,
@@ -362,28 +277,6 @@ impl GlState {
                     return;
                 }
             }
-            // The bike, made afresh each frame (its wheels and cranks turn).
-            match &self.preview_bike {
-                Some(b) => {
-                    gl.bind_buffer(glow::ARRAY_BUFFER, Some(b.vbo));
-                    gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&f.bike), glow::DYNAMIC_DRAW);
-                }
-                None => match Self::buffers(
-                    gl,
-                    &[(3, 0), (3, 3), (3, 6), (1, 9)],
-                    mesh::VERTEX_STRIDE as i32,
-                    &f.bike,
-                    None,
-                ) {
-                    Ok(b) => self.preview_bike = Some(b),
-                    Err(e) => {
-                        self.error = Some(e);
-                        return;
-                    }
-                },
-            }
-            let count = (f.bike.len() / mesh::VERTEX_STRIDE) as i32;
-
             // Into the multisampled target, the size of the preview on the
             // screen in pixels.
             // The whole preview in pixels, even where it runs off the window
@@ -432,19 +325,11 @@ impl GlState {
             gl.disable(glow::BLEND);
             gl.disable(glow::CULL_FACE);
 
-            let p = self.programs.get_mut("preview_obj").unwrap();
-            gl.use_program(Some(p.id));
-            p.m4(gl, "u_vp", &f.vp);
-            p.v3(gl, "u_cam", f.cam);
-            if let Some(b) = &self.preview_bike {
-                gl.bind_vertex_array(Some(b.vao));
-                gl.draw_arrays(glow::TRIANGLES, 0, count);
-            }
             let p = self.programs.get_mut("preview_figure").unwrap();
             gl.use_program(Some(p.id));
             p.m4(gl, "u_vp", &f.vp);
             p.v3(gl, "u_cam", f.cam);
-            self.draw_figures(gl, "preview_figure", |s| s.bike.as_ref(), &f.race, 0);
+            self.draw_figures(gl, "preview_figure", |s| s.bike.as_ref(), &f.bike, 0);
             self.draw_figures(gl, "preview_figure", |s| s.rider.as_ref(), &f.rider, 0);
             // Resolve the samples, then lay the picture on the screen where
             // egui put the preview (its edges blending into the card).

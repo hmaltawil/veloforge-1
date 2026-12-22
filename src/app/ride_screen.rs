@@ -546,7 +546,7 @@ impl App {
             },
             camera,
             dt,
-            bike: s.aero_bike.then_some(s.bike_colour),
+            bike: s.bike_colour,
             kit: s.worn(),
             bottle: s.bottle_colour,
         }

@@ -12,6 +12,7 @@
 use super::math::*;
 use super::mesh::{Joints, RiderPose};
 use super::srgb;
+use crate::kit::USUAL;
 use std::io::Read;
 
 /// Bytes per vertex: position (3 x f32), normal (4 x i16), tangent (4 x
@@ -265,12 +266,15 @@ pub fn bike_slots(paint: V3, bottle: V3, cap: V3) -> Slots {
     ]
 }
 
-/// What the rider wears (linear colours): the jersey, helmet, gloves (none
-/// for bare hands), socks and shoes.
+/// What the rider wears (linear colours): the jersey and the colour it fades
+/// into, the helmet and the band round its back, gloves (none for bare
+/// hands), socks and shoes.
 #[derive(Debug, Clone, Copy)]
 pub struct Kit {
     pub jersey: V3,
+    pub second: V3,
     pub helmet: V3,
+    pub band: V3,
     pub gloves: Option<V3>,
     pub socks: V3,
     pub shoes: V3,
@@ -279,9 +283,21 @@ pub struct Kit {
 impl Kit {
     pub fn new(jersey: V3, worn: &crate::kit::Worn) -> Kit {
         let s = |c: [u8; 3]| srgb(c[0], c[1], c[2]);
+        let helmet = s(worn.helmet);
+        let usual = [jersey, helmet] == [s(USUAL[0]), s(USUAL[1])];
         Kit {
             jersey,
-            helmet: s(worn.helmet),
+            // A club's own, or a coloured helmet's, or one that goes with
+            // the jersey.
+            second: match worn.second {
+                Some(c) => s(c),
+                None if colourful(helmet) => helmet,
+                None => partner(jersey),
+            },
+            helmet,
+            // The jersey's colour goes with any helmet; the usual kit's
+            // band is a bright lime.
+            band: if usual { LIME } else { jersey },
             gloves: worn.gloves.map(s),
             socks: s(worn.socks),
             shoes: s(worn.shoes),
@@ -289,29 +305,19 @@ impl Kit {
     }
 }
 
-/// The rider's colours (`tools/figures/rider.py` has the same slots). The
-/// jersey fades into a second colour: the helmet's, if that is a colour of
-/// its own, or one that goes with the jersey.
+const LIME: V3 = [0.46, 0.66, 0.009];
+
+/// Whether `c` is a colour, not a black, white or grey.
+fn colourful(c: V3) -> bool {
+    let (most, least) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    most - least > 0.35 * most && most > 0.05
+}
+
+/// The rider's colours (`tools/figures/rider.py` has the same slots).
 pub fn rider_slots(k: &Kit) -> Slots {
-    let colourful = |c: V3| {
-        let (most, least) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
-        most - least > 0.35 * most && most > 0.05
-    };
-    let second = if colourful(k.helmet) {
-        k.helmet
-    } else {
-        partner(k.jersey)
-    };
-    // The helmet's band: a bright lime, or the jersey's colour on a
-    // coloured helmet.
-    let band = if colourful(k.helmet) {
-        k.jersey
-    } else {
-        [0.46, 0.66, 0.009]
-    };
     [
         k.jersey,
-        second,
+        k.second,
         [0.0095, 0.0098, 0.0115],
         [0.80, 0.81, 0.83],
         // (Below zero: not worn, `FIGURE_VS`.)
@@ -320,7 +326,7 @@ pub fn rider_slots(k: &Kit) -> Slots {
         k.shoes,
         [0.0; 3],
         k.helmet,
-        band,
+        k.band,
         [0.012, 0.016, 0.030],
         [0.010, 0.008, 0.007],
     ]
@@ -446,6 +452,31 @@ mod tests {
             assert!((sum - 1.0).abs() < 1e-4);
             assert!(f.vertices[i * STRIDE + 36] < 3, "no such group of slots");
         }
+    }
+
+    /// The helmet goes with the jersey in every kit: its band is the
+    /// jersey's colour (the usual kit's lime apart), and a coloured helmet
+    /// is the colour the jersey fades into.
+    #[test]
+    fn the_helmet_goes_with_every_kit() {
+        for k in &crate::kit::CLUB_KITS {
+            let s = |i: usize| srgb(k.colours[i][0], k.colours[i][1], k.colours[i][2]);
+            let mut settings = crate::store::Settings {
+                club_kit: k.id.into(),
+                ..Default::default()
+            };
+            settings.set_kit(k.colours);
+            let slots = rider_slots(&Kit::new(s(0), &settings.worn()));
+            assert_eq!(slots[9], s(0), "{}", k.name);
+            if colourful(s(1)) {
+                assert_eq!(slots[1], slots[8], "{}", k.name);
+            }
+        }
+        let j = srgb(USUAL[0][0], USUAL[0][1], USUAL[0][2]);
+        let mut worn = crate::kit::Worn::default();
+        assert_eq!(Kit::new(j, &worn).band, LIME);
+        worn.helmet = [238, 238, 240];
+        assert_eq!(Kit::new(j, &worn).band, j);
     }
 
     /// Steady, standing, sprinting and tucked down, round a whole turn of

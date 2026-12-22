@@ -21,9 +21,7 @@ pub struct Settings {
     /// Start the ride by itself once you have pedalled for `AUTO_START` s.
     pub auto_start: bool,
     pub jersey: [u8; 3],
-    /// Ride the aero bike (true) or the classic one.
-    pub aero_bike: bool,
-    /// The aero bike's frame colour.
+    /// Your bike's frame colour.
     pub bike_colour: [u8; 3],
     /// The rest of the kit: helmet, gloves, socks and shoes.
     pub helmet_colour: [u8; 3],
@@ -172,6 +170,7 @@ impl Settings {
     /// What is worn besides the jersey.
     pub fn worn(&self) -> crate::kit::Worn {
         crate::kit::Worn {
+            second: crate::kit::find(&self.club_kit).map(|k| k.second),
             helmet: self.helmet_colour,
             gloves: self.gloves.then_some(self.glove_colour),
             socks: self.sock_colour,
@@ -213,7 +212,6 @@ impl Default for Settings {
             auto_pause: true,
             auto_start: false,
             jersey: crate::kit::USUAL[0],
-            aero_bike: true,
             bike_colour: [236, 237, 240],
             helmet_colour: crate::kit::USUAL[1],
             glove_colour: crate::kit::USUAL[2],

@@ -52,8 +52,6 @@ struct Lab {
     /// colours of each (12 of 3 floats).
     bones: Vec<f32>,
     slots: Vec<f32>,
-    /// The classic bike: position, normal, colour, material (10 floats).
-    bike: Vec<f32>,
     model: Vec<f32>,
     joints: Vec<f32>,
     card: Option<impostor::Atlas>,
@@ -131,29 +129,21 @@ pub extern "C" fn figure_len(which: usize, part: usize) -> u32 {
     figure_part(which, part, 0, |_, n| n as u32)
 }
 
-/// Choose the colours (linear): the jersey, the helmet, the bike's frame;
-/// and whether gloves are worn.
+/// Choose the colours (0xRRGGBB): the jersey, the helmet, the bike's
+/// frame; and whether gloves are worn.
 #[cfg(lab_figures)]
 #[no_mangle]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn set_colours(
-    jr: f32,
-    jg: f32,
-    jb: f32,
-    hr: f32,
-    hg: f32,
-    hb: f32,
-    fr: f32,
-    fg: f32,
-    fb: f32,
-    gloves: u32,
-) {
-    let mut k = figure::Kit::new([jr, jg, jb], &kit::Worn::default());
-    k.helmet = [hr, hg, hb];
-    let glove = kit::USUAL[2];
-    k.gloves = (gloves != 0).then(|| srgb(glove[0], glove[1], glove[2]));
-    let rider = figure::rider_slots(&k);
-    let bike = figure::bike_slots([fr, fg, fb], srgb(58, 60, 65), k.jersey);
+pub extern "C" fn set_colours(jersey: u32, helmet: u32, frame: u32, gloves: u32) {
+    let rgb = |c: u32| [(c >> 16) as u8, (c >> 8) as u8, c as u8];
+    let s = |c: [u8; 3]| srgb(c[0], c[1], c[2]);
+    let worn = kit::Worn {
+        helmet: rgb(helmet),
+        gloves: (gloves != 0).then_some(kit::USUAL[2]),
+        ..Default::default()
+    };
+    let jersey = s(rgb(jersey));
+    let rider = figure::rider_slots(&figure::Kit::new(jersey, &worn));
+    let bike = figure::bike_slots(s(rgb(frame)), srgb(58, 60, 65), jersey);
     LAB.with(|l| l.borrow_mut().slots = rider.iter().chain(&bike).flatten().copied().collect());
 }
 
@@ -163,10 +153,9 @@ pub extern "C" fn slots_ptr() -> *const f32 {
     LAB.with(|l| l.borrow().slots.as_ptr())
 }
 
-/// Pose the rider and the bikes. `lean` and `grade` are in degrees.
-/// Afterwards `bones_ptr` holds the bones of the rider (17) and the race
-/// bike (6), and `bike_ptr`/`bike_len` the classic bike (10 floats a
-/// vertex, plain triangles).
+/// Pose the rider and the bike. `lean` and `grade` are in degrees.
+/// Afterwards `bones_ptr` holds the bones of the rider (17) and the bike
+/// (6).
 #[cfg(lab_figures)]
 #[no_mangle]
 pub extern "C" fn pose(
@@ -206,7 +195,6 @@ pub extern "C" fn pose(
             ..body::rest_pose()
         };
         let j = mesh::joints(&p);
-        l.bike = mesh::bike(&p, &j).v;
         l.joints.clear();
         for v in [j.hips, j.shoulders, j.head]
             .iter()
@@ -228,16 +216,6 @@ pub extern "C" fn pose(
 #[no_mangle]
 pub extern "C" fn bones_ptr() -> *const f32 {
     LAB.with(|l| l.borrow().bones.as_ptr())
-}
-
-#[no_mangle]
-pub extern "C" fn bike_ptr() -> *const f32 {
-    LAB.with(|l| l.borrow().bike.as_ptr())
-}
-
-#[no_mangle]
-pub extern "C" fn bike_len() -> u32 {
-    LAB.with(|l| l.borrow().bike.len() as u32)
 }
 
 /// Joint positions (hips, shoulders, head, then hip, knee, ankle, shoulder,

@@ -57,7 +57,7 @@ def seat_line(s, off=0.0):
     return BB + SEAT_DIR * s + np.array([SEAT_DIR[1], -SEAT_DIR[0]]) * off
 
 
-DOWN0, DOWN1 = np.array([-0.004, 0.282]), np.array([0.401, 0.712])
+DOWN0, DOWN1 = np.array([-0.004, 0.282]), np.array([0.393, 0.745])
 DOWN_DIR = unit(DOWN1 - DOWN0)
 
 
@@ -81,9 +81,9 @@ def carbon(rough=0.42, base=BLACK):
 
 def frame():
     down = Tube([st(down_line(0.0), 0, 0.034, 0.033), st(down_line(0.12), 0, 0.037, 0.0245),
-                 st(down_line(0.36), 0, 0.0375, 0.0215), st(down_line(0.592), 0, 0.034, 0.022)],
+                 st(down_line(0.36), 0, 0.0375, 0.0215), st(down_line(0.606), 0, 0.034, 0.022)],
                 lead=(0.73, -0.69, 0), tail=0.62, square=2.3)
-    head = Tube([st(steer(0.715), 0, 0.0375, 0.0272), st(steer(0.79), 0, 0.0335, 0.0245),
+    head = Tube([st(steer(0.690), 0, 0.0375, 0.0272), st(steer(0.735), 0, 0.0368, 0.0268), st(steer(0.79), 0, 0.0335, 0.0245),
                  st(steer(0.846), 0, 0.031, 0.0225)], tail=0.8, square=2.2, ends=0.002)
     top = Tube([st((0.352, 0.823), 0, 0.0215, 0.0195), st((0.18, 0.8065), 0, 0.0165, 0.0175),
                 st((0.0, 0.7905), 0, 0.0150, 0.0155), st((-0.155, 0.7775), 0, 0.0158, 0.0150)],
@@ -116,8 +116,8 @@ def frame():
         d = smax(d, -slot, 0.008)
         # The fork's crown turns under the head tube, a hair in front of
         # the down tube.
-        behind = -(q[:, 0] - steer(0.72)[0] + (q[:, 1] - 0.72) * 0.306) * 0.956 - 0.0306
-        d = smax(d, -np.maximum(behind, below_head(q) - 0.0012), 0.001)
+        behind = -(q[:, 0] - steer(0.72)[0] + (q[:, 1] - 0.72) * 0.306) * 0.956 - 0.0300
+        d = smax(d, -smax(behind, below_head(q) - 0.0005, 0.0010), 0.0009)
         axle = np.hypot(q[:, 0] - REAR_X, q[:, 1] - HUB_Y) - 0.0062
         return smax(d, -axle, 0.001)
 
@@ -133,7 +133,7 @@ def frame():
         # The top tube's colour: over the head tube's top, and down in front
         # of the seat tube.
         ahead = (x - steer(0.8)[0]) + (y - 0.8) * 0.306
-        cut = 0.7950 - 0.05 * ahead
+        cut = 0.7880 - 0.05 * ahead
         blue = smooth(-e, e, y - cut) * smooth(0.27, 0.271, x)
         on_top = smooth(-e, e, y - (0.7225 + (x + 0.1) * 0.02)) * (x < 0.271)
         behind = smooth(0.0125 - e, 0.0125 + e, off)
@@ -174,14 +174,26 @@ def frame():
                  11000, paint, symmetric=True, bone=STILL, slots=FRAME_SET, kind=LACQUER, density=1.0)
 
 
+# Where the fork turns under the head tube, up the steering axis.
+JOINT = 0.710
+
+
 def below_head(q):
     """How far above the joint of the fork and the head tube a point is."""
-    return (q[:, 1] + (q[:, 0] - steer(0.733)[0]) * 0.306 - 0.7330) * 0.956
+    return (q[:, 1] - (q[:, 0] - steer(JOINT)[0]) * 0.306 - JOINT) * 0.956
 
 
 def fork_crown():
-    return Tube([st(steer(0.760), 0, 0.0368, 0.0264), st(steer(0.706), 0, 0.0362, 0.0266), st(steer(0.680), 0, 0.0300, 0.0240)],
+    return Tube([st(steer(0.750), 0, 0.0368, 0.0268), st(steer(0.700), 0, 0.0366, 0.0271), st(steer(0.672), 0, 0.0325, 0.0262)],
                 tail=0.8, square=2.2, ends=0.002)
+
+
+def headset():
+    """The dark seal in the joints round the crown, so that no daylight
+    shows through them."""
+    ring = Tube([st(steer(0.694), 0, 0.0352, 0.0205), st(steer(JOINT + 0.012), 0, 0.0352, 0.0235)], tail=0.86, square=2.2, ends=0.001)
+    return solid("headset", ring, (0.35, 0.65, 0), (0.47, 0.75, 0.04), 0.0016, 240, plain([0.006] * 3, 0.8),
+                 symmetric=True, bone=STILL, density=0.3)
 
 
 def fork():
@@ -195,14 +207,14 @@ def fork():
         d = smin(smin(blade(q), drop(q), 0.014), crown(q), 0.022)
         r = np.hypot(q[:, 0] - FRONT_X, q[:, 1] - HUB_Y)
         d = smax(d, -smax(r - 0.3500, np.abs(q[:, 2]) - 0.0195, 0.014), 0.008)
-        d = smax(d, below_head(q), 0.0015)
+        d = smax(d, below_head(q), 0.0011)
         return smax(d, 0.0062 - np.hypot(q[:, 0] - FRONT_X, q[:, 1] - HUB_Y), 0.001)
 
     def paint(t):
         x, y, z = t.p.T
         # (along the blade, from the crown)
         s = (t.p[:, :2] - np.array([0.418, 0.700])) @ unit(np.array([0.566, 0.350]) - np.array([0.418, 0.700]))
-        w = smooth(-0.0004, 0.0004, s - 0.045)
+        w = smooth(-0.0004, 0.0004, s - 0.038)
         mask = np.zeros((len(x), 4))
         mask[:, FLAME], mask[:, MAIN] = w, 1 - w
         fade = 1 - smooth(0.05, 0.36, s)
@@ -880,7 +892,7 @@ def bottles():
 
 
 def parts():
-    makers = [frame, fork, seatpost, seat_collar, saddle, cockpit, lambda: wheel(REAR, REAR_X), lambda: wheel(FRONT, FRONT_X),
+    makers = [frame, fork, headset, seatpost, seat_collar, saddle, cockpit, lambda: wheel(REAR, REAR_X), lambda: wheel(FRONT, FRONT_X),
               crankset, pedals, chain, derailleurs, bottles]
     with ThreadPoolExecutor(4) as pool:
         made = list(pool.map(lambda m: m(), makers))

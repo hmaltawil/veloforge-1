@@ -183,12 +183,19 @@ class Figure:
         good = (tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])
         at = {"q": slice(0, 3), "w": slice(3, 3 + H.BONES)}
         self.mesh = H.Mesh(pos, tri[good], extra, at).keep(np.ones(good.sum(), bool))
-        self.skin = Source(self.mesh, corner=cor[good])
         r = H.pose()
         self.rest = r
         self.head = np.eye(4)
         self.head[:3, 0], self.head[:3, 1], self.head[:3, 2] = r["head_axes"]
         self.head[:3, 3] = r["head"][0]
+        # Hair has some body to it: the back of the head and the nape stand
+        # out a little, thinning to nothing at the hairline.
+        h = self.to_head(self.mesh.pos)
+        nape = smooth(-0.015, -0.060, h[:, 0]) * smooth(-0.082, -0.040, h[:, 1]) * smooth(0.078, 0.060, np.abs(h[:, 2]))
+        nape *= self.mesh["w"][:, H.HEAD] > 0.05
+        out = unit(h * [1, 0.15, 1])
+        self.mesh.pos = self.mesh.pos + (out * (0.011 * nape)[:, None]) @ self.head[:3, :3].T
+        self.skin = Source(self.mesh, corner=cor[good])
 
     def j(self, name, side=0):
         return self.joint[f"{name}.{'RL'[side]}____head"]
@@ -671,16 +678,18 @@ def head_part(f, part, **_):
     return part
 
 
-C = np.array([-0.012, 0.018, 0.0])          # the helmet's middle, from the head's
+C = np.array([-0.006, 0.017, 0.0])          # the helmet's middle, from the head's
+FRONT, REAR, HIGH, WIDE = 0.131, 0.129, 0.119, 0.0950      # how far it reaches from there
+LONG = FRONT + REAR
 
 
 def shell(q, grow=0.0):
     """The helmet's outside: long and low, fuller at the back."""
     p = q - C
     x, y, z = p.T
-    a = np.where(x > 0, 0.133, 0.150) + grow
-    b = 0.121 + grow
-    c = 0.0985 + grow - 0.010 * np.clip(x / 0.13, 0, 1) ** 2
+    a = np.where(x > 0, FRONT, REAR) + grow
+    b = HIGH + grow
+    c = WIDE + grow - 0.010 * np.clip(x / 0.13, 0, 1) ** 2
     e = 2.25
     k = ((np.abs(x) / a) ** e + (np.abs(y) / b) ** e + (np.abs(z) / c) ** e + 1e-9) ** (1 / e)
     r = np.linalg.norm(p, axis=1)
@@ -689,7 +698,7 @@ def shell(q, grow=0.0):
 
 def rim(x):
     """How low the helmet comes (up from the head's middle)."""
-    knots = [(-0.17, -0.004), (-0.13, -0.012), (-0.085, 0.004), (-0.03, 0.016), (0.03, 0.024), (0.08, 0.040), (0.13, 0.050)]
+    knots = [(-0.17, -0.008), (-0.115, -0.012), (-0.075, 0.002), (-0.03, 0.014), (0.03, 0.021), (0.08, 0.034), (0.13, 0.043)]
     k = np.array(knots)
     from scipy.interpolate import PchipInterpolator
     return PchipInterpolator(k[:, 0], k[:, 1], extrapolate=True)(np.clip(x, -0.17, 0.13))
@@ -726,17 +735,17 @@ def drawn(points, round_=5.0, res=2.0):
 def picture(q):
     """Where a point of the helmet is in that picture."""
     x = q[:, 0]
-    u = (x - (C[0] - 0.150)) / 0.283 * 693
+    u = (x - (C[0] - REAR)) / LONG * 693
     low = rim(x)
     e = 2.25
-    a = np.where(x > C[0], 0.133, 0.150)
-    top = C[1] + 0.121 * np.maximum(1 - np.abs((x - C[0]) / a) ** e, 0.0) ** (1 / e)
+    a = np.where(x > C[0], FRONT, REAR)
+    top = C[1] + HIGH * np.maximum(1 - np.abs((x - C[0]) / a) ** e, 0.0) ** (1 / e)
     # (near the ends the outline closes on the rim: keep some height there)
     return u, (q[:, 1] - low) / np.maximum(top - low, 0.045)
 
 
 def helmet(f):
-    unit_ = 0.283 / 693             # metres to one of the picture's units
+    unit_ = LONG / 693             # metres to one of the picture's units
     opening, finger, frame = drawn(OPENING, 8), drawn(FINGER, 6), drawn(FRAME, 14)
     lows = [drawn(p, 6) for p in LOW]
     band_, hole = drawn(BAND_EDGE, 5), drawn(BAND_HOLE, 5)
@@ -778,7 +787,7 @@ def helmet(f):
             g = smax(gap, np.maximum(x_0 + lean - x, x - x_1 - lean), 0.006)
             d = smax(d, -(g if deep else np.maximum(g, -(o + 0.0095))), 0.003)
         # The plate itself stands proud.
-        plate_ = smax(np.maximum(o + 0.0012, -(o + 0.012)), np.maximum(r, np.maximum(-0.142 - x, x - 0.118)), 0.002)
+        plate_ = smax(np.maximum(o + 0.0012, -(o + 0.012)), np.maximum(r, np.maximum(-0.124 - x, x - 0.116)), 0.002)
         return np.minimum(d, smax(plate_, rim(x) - y, 0.005))
 
     def base_paint(t):
@@ -822,7 +831,7 @@ def helmet(f):
         a, b = (u - 520) * unit_, (v - 0.148) * 0.118
         name = words("VELOFORGE", (a - lean * b) * side, b + 0.235 * a, 0.0108, 1.12, 0.15) * (np.abs(z) > 0.04) * smooth(-0.003, -0.001, shell(t.p))
         mask = np.zeros((k, 4))
-        mask[:, HELMET] = 1 - name
+        mask[:, HELMET] = 1
         return Surface(mix(np.ones((k, 3)), np.full((k, 3), 0.012), name), np.full(k, 0.40) + 0.05 * noise(t.p, 300, 1, 4), 0.0, mask)
 
     def band(q):
@@ -839,7 +848,7 @@ def helmet(f):
         u, v = picture(t.p)
         name = words("VF", (u - 205) * unit_ * np.sign(z), (v + 0.060) * 0.10, 0.0085, 1.2, 0.2) * (np.abs(z) > 0.03)
         mask = np.zeros((k, 4))
-        mask[:, BAND] = 1 - name
+        mask[:, BAND] = 1
         return Surface(mix(np.ones((k, 3)), np.full((k, 3), 0.015), name), np.full(k, 0.42), 0.0, mask)
     cell = 0.0026 if FAST else 0.0011
     lo, hi = (-0.180, -0.035, -0.115), (0.140, 0.155, 0.115)
@@ -847,8 +856,8 @@ def helmet(f):
            head_part(f, solid("helmet frame", frames, lo, hi, cell, 1600 if FAST else 4200, frame_paint, density=1.0, slots=HEAD_SET)),
            head_part(f, solid("helmet band", band, (-0.185, -0.045, -0.115), (0.0, 0.10, 0.115), cell, 900 if FAST else 2200, band_paint, density=0.9, slots=HEAD_SET))]
     # The cradle's dial at the back of the head, and its arms.
-    dial = lambda q: smin(drum((-0.116, -0.010, 0), (1, 0.35, 0), 0.0135, 0.0055)(q), np.minimum(
-        Tube([(-0.113, -0.006, 0.0, 0.0085, 0.002), (-0.098, -0.002, 0.045, 0.007, 0.002), (-0.062, 0.010, 0.0765, 0.006, 0.002), (-0.03, 0.028, 0.086, 0.005, 0.002)], lead=(0, 1, 0))(np.abs(q) * [0, 0, 1] + q * [1, 1, 0]), 1), 0.004)
+    dial = lambda q: smin(drum((-0.108, -0.004, 0), (1, 0.35, 0), 0.0125, 0.0050)(q), np.minimum(
+        Tube([(-0.106, -0.002, 0.0, 0.0085, 0.002), (-0.098, -0.002, 0.045, 0.007, 0.002), (-0.062, 0.010, 0.0765, 0.006, 0.002), (-0.03, 0.028, 0.086, 0.005, 0.002)], lead=(0, 1, 0))(np.abs(q) * [0, 0, 1] + q * [1, 1, 0]), 1), 0.004)
     out.append(head_part(f, solid("cradle", dial, (-0.14, -0.04, -0.10), (-0.01, 0.045, 0.10), 0.0018, 900, plain(srgb("0f1012"), 0.6), density=0.4)))
     return out
 
