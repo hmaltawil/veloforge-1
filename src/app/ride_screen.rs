@@ -319,6 +319,14 @@ impl App {
         if self.store.settings.view_3d {
             self.sky_menu(ui);
         }
+        let (icon, tip) = if self.store.settings.ride_sounds {
+            (Icon::Sound, "Mute the sounds of the ride (M)")
+        } else {
+            (Icon::Muted, "Bring back the sounds of the ride (M)")
+        };
+        if icon_button(ui, icon, "", None).on_hover_text(tip).clicked() {
+            self.mute_ride();
+        }
         // Riding with someone can change on the way (a pacer's power).
         if self.ride_active() {
             self.companion_menu(ui);
@@ -515,7 +523,7 @@ impl App {
                         ui.set_max_width(max_w - 24.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
-                            ui.spacing_mut().slider_width = 80.0;
+                            ui.spacing_mut().slider_width = 58.0;
                             self.ride_controls(ui);
                         });
                     });
@@ -800,11 +808,9 @@ impl App {
             for c in crate::world::Camera::ALL {
                 changed |= radio_value(ui, &mut s.camera, c, c.label()).changed();
             }
-            ui.separator();
-            changed |= checkbox(ui, &mut s.ride_sounds, "Ride sounds (M)").changed();
         })
         .response
-        .on_hover_text("Time of day, weather, camera and sounds");
+        .on_hover_text("Time of day, weather and camera");
         if changed {
             self.mark_dirty();
         }

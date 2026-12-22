@@ -23,6 +23,7 @@ mod system {
     use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
     use std::io::Write;
     use std::process::{Child, Command, Stdio};
+    use std::sync::OnceLock;
 
     type Pcm = *mut c_void;
 
@@ -33,8 +34,6 @@ mod system {
         drop: unsafe extern "C" fn(Pcm) -> c_int,
         close: unsafe extern "C" fn(Pcm) -> c_int,
         pcm: Pcm,
-        // Last, so it outlives the functions above.
-        _library: Library,
     }
 
     pub enum Output {
@@ -52,13 +51,22 @@ mod system {
 
     impl Alsa {
         fn open() -> Result<Alsa, String> {
-            let library = ["libasound.so.2", "libasound.so"]
-                .iter()
-                // SAFETY: loading ALSA runs only its own start-up code.
-                .find_map(|n| unsafe { Library::new(n) }.ok())
-                .ok_or("ALSA's library is not installed")?;
+            // Kept until the app closes: PipeWire's part of it is not made to
+            // be unloaded and loaded again each time there is sound.
+            static LIBRARY: OnceLock<Library> = OnceLock::new();
+            let library = match LIBRARY.get() {
+                Some(l) => l,
+                None => {
+                    let l = ["libasound.so.2", "libasound.so"]
+                        .iter()
+                        // SAFETY: loading ALSA runs only its own start-up code.
+                        .find_map(|n| unsafe { Library::new(n) }.ok())
+                        .ok_or("ALSA's library is not installed")?;
+                    LIBRARY.get_or_init(|| l)
+                }
+            };
             // SAFETY: the types are those of alsa/pcm.h and alsa/error.h, and
-            // the functions are only called while `_library` is loaded.
+            // the library stays loaded.
             unsafe {
                 macro_rules! find {
                     ($name:literal, $kind:ty) => {
@@ -101,7 +109,6 @@ mod system {
                     drop,
                     close,
                     pcm,
-                    _library: library,
                 };
                 // 16-bit little-endian (2), left and right in turn (3),
                 // changing the rate where the card has another.

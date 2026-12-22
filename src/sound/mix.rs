@@ -564,9 +564,22 @@ impl Mixer {
             -pan,
         );
 
+        // Another chain or other tyres chosen in Settings: the old ones fade
+        // over this block, and the new ones come in with the next.
+        let chain = if h.chain_sound == self.chain_sound {
+            chain
+        } else {
+            0.0
+        };
+        let bike = if h.tyre_sound == self.tyre_sound {
+            bike
+        } else {
+            0.0
+        };
+
         // The tyres on the road, hissing when it is wet.
         let roll = (speed / 11.0).min(2.0);
-        let recorded = match h.tyre_sound {
+        let recorded = match self.tyre_sound {
             TyreSound::Soft => Some(&recorded::ROAD_SOFT),
             TyreSound::Wet => Some(&recorded::ROAD_WET),
             TyreSound::Hiss => None,
@@ -593,10 +606,10 @@ impl Mixer {
         self.grit
             .add(out, 3100.0, 0.7, 7000.0, bike * 0.028 * roll * grit, 0.0);
 
-        (self.chain_sound, self.tyre_sound) = (h.chain_sound, h.tyre_sound);
-        self.chain.add(out, h.chain_sound, pedals, effort, chain);
+        self.chain.add(out, self.chain_sound, pedals, effort, chain);
         self.hub
-            .add(out, h.chain_sound.freewheel(), speed, chain * coast);
+            .add(out, self.chain_sound.freewheel(), speed, chain * coast);
+        (self.chain_sound, self.tyre_sound) = (h.chain_sound, h.tyre_sound);
     }
 
     /// The land around you.

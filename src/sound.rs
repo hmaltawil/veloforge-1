@@ -2,7 +2,8 @@
 //! the bike and the land around you). It is worked out as it plays (`mix.rs`,
 //! and `calls.rs` for the birds and the like), all but some of the chains,
 //! the freewheel and the tyres, which are recorded (`recorded.rs`), on a
-//! thread of its own, and sent straight to the system's sound (`output.rs`). With nothing to hear the sound card is let go.
+//! thread of its own, and sent straight to the system's sound (`output.rs`).
+//! With nothing to hear the sound card is let go.
 
 mod calls;
 mod mix;

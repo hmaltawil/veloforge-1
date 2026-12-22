@@ -7,8 +7,8 @@ fn ride(scenery: crate::route::Scenery) -> Heard {
         chain: 1.0,
         wind: 1.0,
         land: 1.0,
-        chain_sound: ChainSound::Standard,
-        tyre_sound: TyreSound::Hiss,
+        chain_sound: ChainSound::default(),
+        tyre_sound: TyreSound::default(),
         riding: true,
         speed: 9.0,
         cadence: 90.0,
@@ -375,4 +375,31 @@ fn a_recording_comes_round_without_a_jump() {
             assert!((0.6..1.6).contains(&share), "{chain:?}, {i}: {share}");
         }
     }
+}
+
+#[test]
+fn choosing_another_chain_or_tyres_does_not_click() {
+    let mut m = Mixer::new(9);
+    let mut b = [[0.0; 2]; BLOCK];
+    let mut last = 0.0f32;
+    // The biggest step within a block, and from one block to the next.
+    let (mut within, mut between) = (0.0f32, 0.0f32);
+    for k in 0..900 {
+        let which = k / 30;
+        let h = alone(
+            8.0,
+            85.0,
+            ChainSound::ALL[which % 5],
+            TyreSound::ALL[which % 3],
+        );
+        m.block(Some(&h), &mut b);
+        if k > 0 {
+            between = between.max((b[0][0] - last).abs());
+        }
+        for w in b.windows(2) {
+            within = within.max((w[1][0] - w[0][0]).abs());
+        }
+        last = b[BLOCK - 1][0];
+    }
+    assert!(between <= within, "{between} between, {within} within");
 }

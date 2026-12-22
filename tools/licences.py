@@ -139,6 +139,8 @@ def main():
         "VeloForge itself is under the MIT licence (see LICENSE).",
         "It is built from the libraries below, and draws its words in the Inter typeface.",
         "Its rider's body was made with MakeHuman, whose models are in the public domain (CC0).",
+        "Some of its bike's sounds are recordings from Freesound, in the public domain too (CC0): 130367 by AngryAdam,",
+        "160160 by unfa, 209206 by whirlproductions and 719482 by Rudmer_Rotteveel.",
         "",
         "Made by tools/licences.py; not to be edited by hand.",
         "",

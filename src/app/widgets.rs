@@ -5,13 +5,15 @@
 use super::*;
 
 /// Icons are painted as shapes so they never depend on installed fonts.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Icon {
     Left,
     Right,
     Play,
     Pause,
     Check,
+    Sound,
+    Muted,
 }
 
 pub(super) fn paint_icon(painter: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
@@ -59,6 +61,31 @@ pub(super) fn paint_icon(painter: &egui::Painter, r: Rect, icon: Icon, c: Color3
                 Pos2::new(x1 - 1.0, y0 + 2.0),
             ];
             painter.add(egui::Shape::line(pts, Stroke::new(w, c)));
+        }
+        // A loudspeaker: its box and its cone, then waves or a cross.
+        Icon::Sound | Icon::Muted => {
+            let u = r.width() / 12.0;
+            let at = |x: f32, y: f32| Pos2::new(cx + x * u, cy + y * u);
+            painter.rect_filled(Rect::from_min_max(at(-7.0, -2.2), at(-3.5, 2.2)), 0.5, c);
+            painter.add(tri(vec![
+                at(-4.5, -1.8),
+                at(-0.5, -5.5),
+                at(-0.5, 5.5),
+                at(-4.5, 1.8),
+            ]));
+            let line = Stroke::new(1.3 * u, c);
+            if icon == Icon::Muted {
+                painter.line_segment([at(2.2, -2.5), at(7.2, 2.5)], line);
+                painter.line_segment([at(2.2, 2.5), at(7.2, -2.5)], line);
+            } else {
+                for far in [3.0, 6.2] {
+                    let arc = (-4..=4).map(|k| {
+                        let a = k as f32 * 0.21;
+                        at(far * a.cos() + 0.6, far * a.sin())
+                    });
+                    painter.add(egui::Shape::line(arc.collect(), line));
+                }
+            }
         }
     }
 }
