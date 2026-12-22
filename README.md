@@ -28,7 +28,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 
 **After the ride**
 
-- **Your rides** saved as `.fit` and `.tcx` files, with charts, zones and best efforts in History.
+- **Your rides** saved as `.fit` and `.tcx` files, with charts, zones and best efforts in History, and a search by name, route or date.
 - **Progress**: your totals, fitness and form, power curve, FTP history and climb records.
 - **Strava and intervals.icu**: finished rides upload by themselves, and intervals.icu plans appear in your calendar.
 
@@ -190,7 +190,7 @@ For a bike with a single cog on the trainer, like a **Zwift Cog**. Leave it off 
 
 ### Phone remote
 
-Turn it on in **Settings → Connections → Phone remote** and scan the QR code with your phone's camera (the phone must be on the same Wi-Fi). The page shows power, heart rate, target or speed, cadence, gradient and distance, the current interval, the climb you're on (with your best time) and how much you save drafting, and has big buttons to start, pause, skip a step, change the intensity, shift gear (with virtual shifting on), switch between the 3D view and the dashboard, change the camera and finish the ride. Messages from the app, such as "Ride saved", appear on the phone too. The link contains an access code, so other devices on your network can't control your ride; **New code** makes a new link.
+Turn it on in **Settings → Connections → Phone remote** and scan the QR code with your phone's camera (the phone must be on the same Wi-Fi). The page shows power, heart rate, target or speed, cadence, gradient and distance, the current interval, the climb you're on (with your best time) and how much you save drafting, and has big buttons to start, pause, skip a step, change the intensity, shift gear (with virtual shifting on), switch between the 3D view and the dashboard, change the camera and finish the ride. For 30 seconds after that, **Resume ride** takes a mistaken finish back. Messages from the app, such as "Ride saved", appear on the phone too. The link contains an access code, so other devices on your network can't control your ride; **New code** makes a new link.
 
 If the phone can't connect, allow the port in the firewall:
 

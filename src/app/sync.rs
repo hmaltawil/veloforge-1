@@ -42,27 +42,45 @@ impl App {
         let actions: Vec<_> = r.rx.try_iter().collect();
         let acted = !actions.is_empty();
         for a in actions {
+            // The phone shows Resume and Done in place of Start then: this
+            // was Pause, pressed just as the ride finished, and another ride
+            // started now would mean the finished one can't be taken back.
+            if a == crate::remote::Action::Toggle && self.resume_left().is_some() {
+                self.notify("Ride finished: press Resume ride or Done");
+                continue;
+            }
             self.ride_action(a);
         }
-        let Some(r) = &self.remote else { return };
         // After a button press, answer at once so the phone shows the result.
         if acted || self.remote_pushed.elapsed().as_millis() >= 150 {
             self.remote_pushed = Instant::now();
-            r.set_state(self.remote_state());
+            // As on the ride screen, the ride just finished stays up while
+            // it can be taken back.
+            let resume_left = self.resume_left();
+            self.show_finished();
+            let state = self.remote_state(resume_left);
+            self.hide_finished();
+            if let Some(r) = &self.remote {
+                r.set_state(state);
+            }
         }
+        let Some(r) = &self.remote else { return };
         if r.phone_connected() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
 
-    /// Live numbers and controls for the phone page, as JSON.
-    fn remote_state(&self) -> String {
+    /// Live numbers and controls for the phone page, as JSON. `resume_left`:
+    /// the seconds left to take back the ride just finished, if it is that
+    /// one on screen.
+    fn remote_state(&self, resume_left: Option<f32>) -> String {
+        let live = resume_left.is_none();
         let s = &self.store.settings;
         let ftp = s.ftp;
         let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
         let power = self.metrics.power3s();
         let hr = fresh(&self.metrics.hr);
-        let target = self.ride.target_watts(ftp);
+        let target = self.ride.target_watts(ftp).filter(|_| live);
         let t = self.ride.workout_time() as f32;
         let interval = match (&self.ride.workout, self.ride.mode) {
             (Some(w), Mode::Workout) if self.ride.workout_done() => Some(serde_json::json!({
@@ -96,7 +114,8 @@ impl App {
                 })
             }),
             _ => None,
-        };
+        }
+        .filter(|_| live);
         let (adjust_label, adjust_value) = match self.ride.mode {
             Mode::Workout => ("Intensity", format!("{:.0}%", self.ride.intensity * 100.0)),
             Mode::Slope => (
@@ -112,15 +131,18 @@ impl App {
                 format!("{:.0} bpm", self.ride.hr_control.target_bpm),
             ),
         };
-        let companion = self.companion_status().map(|(title, value, unit, _)| {
-            let who = title.split(" · ").next().unwrap_or("").to_lowercase();
-            let mut who = who.chars();
-            let who: String = who
-                .next()
-                .map(|c| c.to_uppercase().chain(who).collect())
-                .unwrap_or_default();
-            format!("{who} {value} {unit}")
-        });
+        let companion = self
+            .companion_status()
+            .filter(|_| live)
+            .map(|(title, value, unit, _)| {
+                let who = title.split(" · ").next().unwrap_or("").to_lowercase();
+                let mut who = who.chars();
+                let who: String = who
+                    .next()
+                    .map(|c| c.to_uppercase().chain(who).collect())
+                    .unwrap_or_default();
+                format!("{who} {value} {unit}")
+            });
         let grade = if self.ride.mode == Mode::Slope {
             self.ride.manual_grade as f64
         } else {
@@ -132,6 +154,14 @@ impl App {
                 ride::State::Running => "running",
                 ride::State::Paused => "paused",
             },
+            "finished": resume_left.map(|left| serde_json::json!({
+                "title": if self.finished_file().is_some() {
+                    "Ride saved"
+                } else {
+                    "Practice ride finished (not saved)"
+                },
+                "left": left.ceil(),
+            })),
             "title": format!(
                 "{} · {}",
                 self.ride.title(),
@@ -144,14 +174,14 @@ impl App {
             "target": target,
             "target_color": target.map(|t| hex(charts::zone_color(t / ftp))),
             "cadence": fresh(&self.metrics.cadence).map(f32::round),
-            "cadence_target": self.ride.target_cadence().map(f32::round),
+            "cadence_target": self.ride.target_cadence().filter(|_| live).map(f32::round),
             "speed": s.units.speed(self.ride.speed * 3.6),
             "speed_unit": s.units.speed_unit(),
             "distance_unit": s.units.distance_unit(),
             "grade": grade,
             "grade_color": hex(charts::grade_color(grade as f32)),
             "draft": (self.ride.draft >= 0.02).then(|| (self.ride.draft * 100.0).round()),
-            "segment": self.segment_lines().into_iter().take(2).map(|l| l.0).collect::<Vec<_>>(),
+            "segment": self.segment_lines().into_iter().take(if live { 2 } else { 0 }).map(|l| l.0).collect::<Vec<_>>(),
             "notice": self
                 .toast
                 .as_ref()
@@ -163,7 +193,7 @@ impl App {
             "interval": interval,
             "companion": companion,
             "can_start": self.can_start(),
-            "can_skip": self.ride.mode == Mode::Workout && self.ride_active() && !self.ride.workout_done(),
+            "can_skip": live && self.ride.mode == Mode::Workout && self.ride_active() && !self.ride.workout_done(),
             "adjust_label": adjust_label,
             "adjust_value": adjust_value,
             "view_3d": s.view_3d,

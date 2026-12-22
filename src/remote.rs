@@ -1,7 +1,8 @@
 //! Phone remote: a small web server on the local network. A phone on the
 //! same Wi-Fi opens the page (from a QR code in Settings), sees the live
 //! numbers, the interval, segment and drafting, and can start, pause, skip
-//! steps, change the intensity, switch the view and the camera, and finish.
+//! steps, change the intensity, switch the view and the camera, finish, and
+//! take a finish back.
 //!
 //! Every request must carry the access code from the QR code, so other
 //! devices on the network can't control the ride. Nothing else is exposed.
@@ -31,6 +32,9 @@ pub enum Action {
     Camera,
     /// Finish and save the ride.
     Finish,
+    /// Take back the ride just finished, or be done with it.
+    Resume,
+    Done,
     /// Virtual shifting: one gear harder / easier.
     ShiftUp,
     ShiftDown,
@@ -46,6 +50,8 @@ impl Action {
             "view" => Action::View,
             "camera" => Action::Camera,
             "finish" => Action::Finish,
+            "resume" => Action::Resume,
+            "done" => Action::Done,
             "shift_up" => Action::ShiftUp,
             "shift_down" => Action::ShiftDown,
             _ => return None,
@@ -315,6 +321,10 @@ button:disabled { opacity:.35; }
 .adjust button { font-size:32px; line-height:1; padding:12px 0; background:var(--card-hi); border-radius:12px; }
 #adj-v { color:var(--power); }
 #finish { color:#ff9c8f; background:transparent; }
+#finish.done { color:var(--text); background:var(--card); }
+#ended { display:none; text-align:center; margin-top:14px; }
+#ended b { display:block; font-size:20px; }
+#ended span { color:var(--dim); font-size:14px; }
 #lost { display:none; background:#5a2420; color:#fff; padding:10px 12px; border-radius:12px; margin-bottom:10px; font-size:14px; }
 #companion { color:var(--dim); font-size:14px; margin-top:8px; text-align:center; }
 #companion b { color:var(--climb); font-weight:600; }
@@ -347,8 +357,9 @@ button:disabled { opacity:.35; }
 </div>
 <div class="segment" id="segment"><div class="a" id="seg-a"></div><div class="b" id="seg-b"></div></div>
 <div id="companion"></div>
+<div id="ended"><b id="ended-a"></b><span>Finished by mistake? Carry on with the same ride.</span></div>
 <div class="controls">
-  <button id="toggle" onclick="act('toggle')"><span id="toggle-t">Start</span></button>
+  <button id="toggle" onclick="act(press)"><span id="toggle-t">Start</span></button>
   <div class="adjust">
     <button onclick="act('down')" aria-label="Easier">−</button>
     <div class="mid"><div class="k" id="adj-k">Intensity</div><div class="v" id="adj-v">100%</div></div>
@@ -364,23 +375,35 @@ button:disabled { opacity:.35; }
     <button id="view" onclick="act('view')">Dashboard<small>view</small></button>
     <button id="camera" onclick="act('camera')">Camera<small id="cam">Chase</small></button>
   </div>
-  <button id="finish" onclick="if (confirm('Finish and save this ride?')) act('finish')">Finish ride</button>
+  <button id="finish" onclick="finish()">Finish ride</button>
 </div>
 <script>
 const key = new URLSearchParams(location.search).get('k') || '';
 const $ = id => document.getElementById(id);
 let failures = 0;
+// What the big button asks for: "toggle", or "resume" just after a finish.
+let press = 'toggle';
+// Start waits a moment where Resume has just been, for a late tap on it.
+let hold = 0;
 function fmt(v, d) { return v === null || v === undefined ? '—' : Number(v).toFixed(d || 0); }
 async function act(a) {
   try { await fetch('/api/do?a=' + a + '&k=' + encodeURIComponent(key), { method: 'POST' }); } catch (e) {}
   setTimeout(poll, 150);
   setTimeout(poll, 500);
 }
+function finish() {
+  if (press === 'resume') act('done');
+  else if (confirm('Finish and save this ride?')) act('finish');
+}
 const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 function zone(id, c) { const z = $(id); z.style.display = c ? 'block' : 'none'; if (c) z.style.background = c; }
 function render(s) {
   const chip = $('state');
-  chip.textContent = s.state === 'running' ? 'Riding · ' + s.time : s.state === 'paused' ? 'Paused · ' + s.time : 'Ready';
+  // The ride just finished, while it can still be taken back.
+  const ended = s.finished;
+  if (press === 'resume' && !ended) hold = Date.now() + 1500;
+  press = ended ? 'resume' : 'toggle';
+  chip.textContent = ended ? 'Finished · ' + s.time : s.state === 'running' ? 'Riding · ' + s.time : s.state === 'paused' ? 'Paused · ' + s.time : 'Ready';
   chip.className = 'chip' + (s.state === 'running' ? ' run' : s.state === 'paused' ? ' pause' : '');
   $('title').textContent = s.title || '';
   $('power').textContent = fmt(s.power);
@@ -421,9 +444,12 @@ function render(s) {
   $('notice').style.display = s.notice ? 'block' : 'none';
   $('notice').textContent = s.notice || '';
   const t = $('toggle');
-  $('toggle-t').textContent = s.state === 'running' ? 'Pause' : s.state === 'paused' ? 'Resume' : 'Start';
+  $('ended').style.display = ended ? 'block' : 'none';
+  $('ended-a').textContent = ended ? ended.title : '';
+  $('toggle-t').textContent = ended ? 'Resume ride (' + ended.left + ' s)' : s.state === 'running' ? 'Pause' : s.state === 'paused' ? 'Resume' : 'Start';
   t.className = s.state === 'running' ? 'pause' : '';
-  t.disabled = s.state === 'ready' && !s.can_start;
+  t.disabled = !ended && s.state === 'ready' && (!s.can_start || Date.now() < hold);
+  document.querySelectorAll('.adjust button').forEach((b) => { b.disabled = !!ended; });
   $('gears').style.display = s.gear ? 'grid' : 'none';
   $('gear-k').textContent = s.gear_note || 'Gear';
   $('gear-v').textContent = s.gear || '';
@@ -433,7 +459,9 @@ function render(s) {
   $('view').firstChild.textContent = s.view_3d ? 'Dashboard' : '3D view';
   $('camera').disabled = !s.view_3d;
   $('cam').textContent = s.camera || '';
-  $('finish').disabled = s.state === 'ready';
+  $('finish').disabled = !ended && s.state === 'ready';
+  $('finish').textContent = ended ? 'Done' : 'Finish ride';
+  $('finish').className = ended ? 'done' : '';
 }
 // One request at a time, a fresh one about four times a second. A slow
 // answer is given up after two seconds rather than queued behind, and an
@@ -510,6 +538,8 @@ mod tests {
         for (a, want) in [
             ("shift_up", Action::ShiftUp),
             ("shift_down", Action::ShiftDown),
+            ("resume", Action::Resume),
+            ("done", Action::Done),
         ] {
             let ok = request(
                 port,

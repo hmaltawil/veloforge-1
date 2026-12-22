@@ -53,6 +53,27 @@ impl App {
         }
         let units = self.store.settings.units;
         let icu = self.icu_creds.is_set();
+        let order = self.find_bar(ui);
+        if order.is_empty() {
+            ui.add_space(30.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("No rides found").size(18.0));
+                ui.label(
+                    RichText::new("Nothing fits this search. Clear shows every ride again.")
+                        .color(theme::TEXT_DIM),
+                );
+            });
+            return;
+        }
+        // How many rides each month has, found or not.
+        let month_of = |i: usize| {
+            let d = self.store.history[i].start;
+            (d.year(), d.month())
+        };
+        let mut in_month: BTreeMap<(i32, u32), usize> = BTreeMap::new();
+        for i in 0..self.store.history.len() {
+            *in_month.entry(month_of(i)).or_default() += 1;
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -65,11 +86,7 @@ impl App {
                     || (self.store.history.iter())
                         .any(|h| h.icu_id.is_some() || h.strava_id.is_some());
                 // Newest first, a card for each month.
-                let order: Vec<usize> = (0..self.store.history.len()).rev().collect();
-                for month in order.chunk_by(|&a, &b| {
-                    let (x, y) = (&self.store.history[a].start, &self.store.history[b].start);
-                    (x.year(), x.month()) == (y.year(), y.month())
-                }) {
+                for month in order.chunk_by(|&a, &b| month_of(a) == month_of(b)) {
                     let first = &self.store.history[month[0]];
                     let secs: f32 = month.iter().map(|&i| self.store.history[i].secs).sum();
                     let km: f64 = month
@@ -87,11 +104,8 @@ impl App {
                         let dot = || RichText::new("  ·  ").color(theme::TEXT_FAINT);
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new(match month.len() {
-                                1 => "1 ride".to_string(),
-                                n => format!("{n} rides"),
-                            })
-                            .color(theme::TEXT_FAINT),
+                            RichText::new(count_of(month.len(), in_month[&month_of(month[0])]))
+                                .color(theme::TEXT_FAINT),
                         );
                         ui.label(dot());
                         ui.label(RichText::new(text::total(secs)).color(theme::measure::TIME));
@@ -159,6 +173,42 @@ impl App {
         }
     }
 
+    /// The row to find rides with, and the rides it finds, newest first (as
+    /// places in the store's history).
+    fn find_bar(&mut self, ui: &mut egui::Ui) -> Vec<usize> {
+        let history = &self.store.history;
+        let order = self.history_find.rides(
+            history,
+            text::today(),
+            |h| self.route_ridden(h),
+            |id| self.workout_category(id).map(Category::label),
+        );
+        let years: std::collections::BTreeSet<i32> =
+            history.iter().map(|h| h.start.year()).collect();
+        let years: Vec<i32> = years.into_iter().rev().collect();
+        let secs: f32 = order.iter().map(|&i| history[i].secs).sum();
+        let km: f64 = order.iter().map(|&i| history[i].distance_m).sum();
+        let mut count = count_of(order.len(), history.len());
+        if !order.is_empty() && ui.available_width() > 1150.0 {
+            count += &format!(
+                "  ·  {}  ·  {}",
+                text::total(secs),
+                self.store.settings.units.fmt_distance(km, 0)
+            );
+        }
+        self.history_find.bar(ui, &years, &count);
+        ui.add_space(12.0);
+        order
+    }
+
+    /// The name of the route a ride was on, without its length, if the
+    /// route is still there.
+    fn route_ridden(&self, h: &Summary) -> Option<String> {
+        let id = h.route_id.as_deref()?;
+        let name = &self.routes.iter().find(|r| r.id == id)?.name;
+        Some(name.split(" · ").next().unwrap_or(name).to_string())
+    }
+
     /// Open a ride from History: its charts, zones and segments.
     pub(super) fn open_ride(&mut self, summary: Summary) {
         let activity = std::fs::read_to_string(&summary.file)
@@ -194,6 +244,10 @@ impl App {
         } else {
             RowAction::None
         };
+        // A long history draws only the rides in view.
+        if !ui.is_rect_visible(rect) {
+            return action;
+        }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         // A painter of its own, so buttons can be added beside the painting.
         let painter = ui.painter().clone();
@@ -384,7 +438,10 @@ impl App {
             p.galley(r.min + Vec2::new(7.0, 3.0), g, c);
             tx = r.right() + 6.0;
         }
-        let when = text::short_date_time(h.start.naive_local());
+        let mut when = text::short_date_time(h.start.naive_local());
+        if let Some(route) = self.route_ridden(h) {
+            when += &format!("  ·  {route}");
+        }
         let g = super::home_screen::one_line(p, when, theme::regular(12.5), theme::TEXT_DIM, room);
         p.galley(
             Pos2::new(x, cy + 10.0 - g.size().y / 2.0),
@@ -538,6 +595,16 @@ impl App {
         if !open {
             self.details = None;
         }
+    }
+}
+
+/// "12 rides", or "3 of 12 rides" when only some of them are shown.
+fn count_of(shown: usize, of: usize) -> String {
+    let rides = if of == 1 { "ride" } else { "rides" };
+    if shown == of {
+        format!("{of} {rides}")
+    } else {
+        format!("{shown} of {of} {rides}")
     }
 }
 

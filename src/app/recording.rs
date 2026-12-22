@@ -261,6 +261,8 @@ impl App {
             started.date_naive(),
         );
         self.store.history.push(summary.clone());
+        // Not left out by what History was last searched for.
+        self.history_find = Default::default();
         let efforts_from = self.store.efforts.len();
         self.store.efforts.append(&mut self.ride_efforts);
         self.save_now();
@@ -409,7 +411,22 @@ impl App {
             self.checkpoint();
         }
         self.log_line(format!("Resumed “{}”", self.ride.title()));
-        self.notify("Ride resumed: press Resume (or Space) to carry on");
+        self.notify("Your ride is back: press Resume (or Space) to carry on");
+    }
+
+    /// Put the finished ride's card away for the phone, unless it has
+    /// something to set at the computer (a new FTP, say).
+    pub(super) fn close_saved_card(&mut self) {
+        let max_hr = self.store.settings.max_hr;
+        let done = |s: &Summary| {
+            s.ftp_estimate.is_none()
+                && s.ftp_suggestion.is_none()
+                && s.lthr_estimate.is_none()
+                && s.max_hr.is_none_or(|m| m <= max_hr)
+        };
+        if matches!(&self.modal, Some(Modal::Saved(s)) if done(s)) {
+            self.modal = None;
+        }
     }
 
     /// A practice ride just finished: says it was not saved, with Resume

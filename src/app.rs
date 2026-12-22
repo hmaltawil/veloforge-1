@@ -28,6 +28,7 @@ use std::time::Instant;
 mod bench;
 mod calendar_screen;
 mod devices_screen;
+mod history_find;
 mod history_screen;
 mod home_screen;
 mod hud;
@@ -258,6 +259,8 @@ pub struct App {
     editing: bool,
     builder: crate::builder::Builder,
     workout_filter: String,
+    /// What History is narrowed down to.
+    history_find: history_find::Find,
     schedule_date: NaiveDate,
 
     plan_cfg: PlanConfig,
@@ -456,6 +459,7 @@ impl App {
             editing: false,
             builder: Default::default(),
             workout_filter: String::new(),
+            history_find: Default::default(),
             schedule_date: today,
             plan_cfg: PlanConfig {
                 goal: Goal::FtpBuilder,
@@ -964,9 +968,21 @@ impl App {
         match a {
             Action::Toggle => match self.ride.state {
                 ride::State::Running => self.ride.state = ride::State::Paused,
-                _ if self.can_start() => self.ride.start(),
+                _ if self.can_start() => {
+                    // From the phone it may still be over the ride screen.
+                    self.close_saved_card();
+                    self.ride.start();
+                }
                 _ => {}
             },
+            Action::Resume if self.resume_left().is_none() => {
+                self.notify("Too late to resume: the ride is finished");
+            }
+            Action::Resume => self.resume_ride(),
+            Action::Done => {
+                self.close_saved_card();
+                self.settle_finish();
+            }
             Action::Skip => {
                 if self.ride.mode == Mode::Workout
                     && self.ride_active()

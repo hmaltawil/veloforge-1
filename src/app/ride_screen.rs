@@ -1398,11 +1398,13 @@ impl App {
                 Color32::from_rgb(240, 200, 90),
             );
         } else if self.ride.state == ride::State::Paused {
+            // Between the top of the row and its captions, however short it is.
+            let above = h2 * 0.28 - 7.0;
             painter.text(
-                panel.center_top() + Vec2::new(0.0, 10.0),
-                Align2::CENTER_TOP,
+                panel.center_top() + Vec2::new(0.0, above / 2.0),
+                Align2::CENTER_CENTER,
                 "PAUSED",
-                FontId::proportional(18.0),
+                FontId::proportional((above * 0.66).clamp(12.0, 18.0)),
                 Color32::from_rgb(240, 200, 90),
             );
         }
