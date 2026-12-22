@@ -436,7 +436,7 @@ impl Mixer {
                 let v = Voice {
                     ahead: 3.0,
                     side: self.r.within(-3.0, 3.0),
-                    ..voice(Part::Land, 0.022 + 0.04 * effort.clamp(0.0, 1.2), 0.8)
+                    ..voice(Part::Land, 0.011 + 0.02 * effort.clamp(0.0, 1.2), 0.8)
                 };
                 self.make(v, move |_| calls::chime(k));
             }
