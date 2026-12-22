@@ -165,7 +165,9 @@ impl App {
                     }
                     r.ahead = ahead;
                 }
-                if rings > 0 {
+                // Only Otherworld shows its rings of light, though they are
+                // counted everywhere.
+                if rings > 0 && spec.sounds.hum {
                     self.sound.moment(Moment::Ring(self.ride.effort));
                 }
             } else {
