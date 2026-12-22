@@ -285,6 +285,11 @@ pub struct Summary {
     /// Strava activity id once uploaded.
     #[serde(default)]
     pub strava_id: Option<String>,
+    /// Still to be sent to intervals.icu, and to Strava (`upload`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub icu_waiting: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strava_waiting: bool,
     /// Best average power per power-curve duration: (seconds, watts).
     #[serde(default)]
     pub best: Vec<(u32, f32)>,
@@ -461,6 +466,8 @@ pub fn summarize(
             .fold(None, |m, h| Some(m.map_or(h, |m: f32| m.max(h)))),
         icu_id: None,
         strava_id: None,
+        icu_waiting: false,
+        strava_waiting: false,
         best: crate::progress::best_curve(samples),
         route_id: None,
         skips: None,

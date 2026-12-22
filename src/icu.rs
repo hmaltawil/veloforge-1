@@ -1,7 +1,8 @@
 //! intervals.icu integration: download planned workouts, upload rides.
 //! Requests run on a background thread; results come back over a channel.
 
-use anyhow::{anyhow, bail, Context, Result};
+use crate::upload::Failure;
+use anyhow::{Context, Result};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -143,10 +144,10 @@ impl Client {
     fn check(status: u16, body: &str) -> Result<()> {
         match status {
             200..=299 => Ok(()),
-            401 | 403 => bail!("intervals.icu did not accept the API key. Copy it again from Settings → Developer Settings on intervals.icu."),
-            404 => bail!("intervals.icu could not find that athlete. Check the athlete ID (it looks like i12345), or use 0."),
-            429 => bail!("intervals.icu asked us to slow down; try again in a minute."),
-            _ => bail!("intervals.icu replied {status}: {}", body.chars().take(200).collect::<String>()),
+            401 | 403 => Err(Failure::reconnect("intervals.icu did not accept the API key. Copy it again from Settings → Developer Settings on intervals.icu.").into()),
+            404 => Err(Failure::reconnect("intervals.icu could not find that athlete. Check the athlete ID (it looks like i12345), or use 0.").into()),
+            429 => Err(Failure::later("intervals.icu asked us to slow down; try again in a minute.").into()),
+            _ => Err(Failure::status(status, format!("intervals.icu replied {status}: {}", body.chars().take(200).collect::<String>())).into()),
         }
     }
 
@@ -156,7 +157,7 @@ impl Client {
             .get(url)
             .header("Authorization", &self.auth())
             .call()
-            .map_err(|e| anyhow!("could not reach intervals.icu: {e}"))?;
+            .map_err(|e| Failure::later(format!("could not reach intervals.icu: {e}")))?;
         let status = resp.status().as_u16();
         let body = resp.body_mut().read_to_string().unwrap_or_default();
         Self::check(status, &body)?;
@@ -251,7 +252,7 @@ impl Client {
                 &format!("multipart/form-data; boundary={boundary}"),
             )
             .send(&body[..])
-            .map_err(|e| anyhow!("could not reach intervals.icu: {e}"))?;
+            .map_err(|e| Failure::later(format!("could not reach intervals.icu: {e}")))?;
         let status = resp.status().as_u16();
         let text = resp.body_mut().read_to_string().unwrap_or_default();
         Self::check(status, &text)?;
@@ -283,7 +284,8 @@ pub enum Request {
 pub type PlannedRide = (PlannedEvent, Result<String, String>);
 
 pub enum Reply {
-    Connected(Result<Athlete, String>),
+    /// Who the credentials tried belong to, and those credentials.
+    Connected(Result<(Athlete, Credentials), Failure>),
     Synced {
         oldest: NaiveDate,
         newest: NaiveDate,
@@ -291,7 +293,7 @@ pub enum Reply {
     },
     Uploaded {
         file: String,
-        result: Result<String, String>,
+        result: Result<String, Failure>,
     },
 }
 
@@ -314,7 +316,10 @@ impl Worker {
                 while let Ok(req) = req_rx.recv() {
                     let reply = match req {
                         Request::Test(c) => Reply::Connected(
-                            Client::new(c, &base).athlete().map_err(|e| e.to_string()),
+                            Client::new(c.clone(), &base)
+                                .athlete()
+                                .map(|a| (a, c))
+                                .map_err(Failure::from),
                         ),
                         Request::Sync {
                             creds,
@@ -342,18 +347,16 @@ impl Worker {
                             }
                         }
                         Request::Upload { creds, file, name } => {
-                            let result =
-                                std::fs::read(&file)
-                                    .map_err(|e| e.to_string())
-                                    .and_then(|data| {
-                                        let file_name = std::path::Path::new(&file)
-                                            .file_name()
-                                            .and_then(|n| n.to_str())
-                                            .unwrap_or("ride.tcx");
-                                        Client::new(creds, &base)
-                                            .upload(file_name, &data, &name)
-                                            .map_err(|e| e.to_string())
-                                    });
+                            let result = std::fs::read(&file)
+                                .map_err(anyhow::Error::from)
+                                .and_then(|data| {
+                                    let file_name = std::path::Path::new(&file)
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("ride.tcx");
+                                    Client::new(creds, &base).upload(file_name, &data, &name)
+                                })
+                                .map_err(Failure::from);
                             Reply::Uploaded { file, result }
                         }
                     };

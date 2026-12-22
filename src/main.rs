@@ -33,6 +33,7 @@ mod text;
 mod theme;
 mod units;
 mod update;
+mod upload;
 mod window;
 mod workout;
 mod world;

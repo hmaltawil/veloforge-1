@@ -195,36 +195,159 @@ impl App {
         });
     }
 
-    pub(super) fn icu_upload(&mut self, file: String, name: String) {
-        if self.icu_creds.is_set() {
+    /// The rider asked for this ride to go to intervals.icu.
+    pub(super) fn icu_upload(&mut self, file: &str) {
+        if let Some(h) = self.store.history.iter_mut().find(|h| h.file == file) {
+            h.icu_waiting = true;
+            self.icu_queue.hurry();
+            self.mark_dirty();
+        }
+    }
+
+    /// The rider asked for this ride to go to Strava.
+    pub(super) fn strava_upload(&mut self, file: &str) {
+        if let Some(h) = self.store.history.iter_mut().find(|h| h.file == file) {
+            h.strava_waiting = true;
+            self.strava_queue.hurry();
+            self.mark_dirty();
+        }
+    }
+
+    /// Send the next ride waiting to go to each service, when it is time
+    /// to. The ride just finished waits until it can no longer be resumed,
+    /// so a ride taken back never reaches Strava or intervals.icu half done.
+    pub(super) fn send_waiting(&mut self) {
+        if self.second_window() {
+            return;
+        }
+        let held = self.finished_file().map(String::from);
+        let now = Instant::now();
+        let history = &self.store.history;
+        let free = |h: &&Summary| Some(&h.file) != held.as_ref();
+        let icu = self.icu_creds.is_set().then(|| {
+            let waiting = history.iter().filter(free).filter(|h| h.icu_waiting);
+            self.icu_queue.next(waiting.map(|h| h.file.as_str()), now)
+        });
+        let strava = self.strava_creds.is_connected().then(|| {
+            let waiting = history.iter().filter(free).filter(|h| h.strava_waiting);
+            self.strava_queue
+                .next(waiting.map(|h| h.file.as_str()), now)
+        });
+        let ride = |file: Option<Option<&str>>| {
+            let file = file.flatten()?;
+            history
+                .iter()
+                .find(|h| h.file == file)
+                .map(|h| (h.file.clone(), h.name.clone()))
+        };
+        let (icu, strava) = (ride(icu), ride(strava));
+        if let Some((file, name)) = icu {
             self.log_line(format!("Uploading “{name}” to intervals.icu…"));
+            self.icu_queue.sent(file.clone());
             self.icu.send(crate::icu::Request::Upload {
                 creds: self.icu_creds.clone(),
                 file,
                 name,
             });
         }
+        if let Some((key, name)) = strava {
+            // As its FIT file where there is one.
+            let fit = Path::new(&key).with_extension("fit");
+            let file = if fit.exists() {
+                fit.display().to_string()
+            } else {
+                key.clone()
+            };
+            self.log_line(format!("Uploading “{name}” to Strava…"));
+            self.strava_queue.sent(key.clone());
+            self.strava.send(crate::strava::Request::Upload {
+                creds: self.strava_creds.clone(),
+                file,
+                name,
+                key,
+            });
+        }
     }
 
-    /// Send a ride to Strava, as its FIT file where there is one.
-    pub(super) fn strava_upload(&mut self, s: &ride::Summary) {
-        if !self.strava_creds.is_connected() {
+    /// An upload did not work: say so, once for each ride, and whether it
+    /// goes by itself later.
+    fn upload_failed(&mut self, file: &str, service: &str, f: &crate::upload::Failure) {
+        self.log_line(format!("Upload to {service} failed: {}", f.why));
+        if f.again == crate::upload::Again::Never {
+            self.notify(format!("Upload to {service} failed: {}", f.why));
+        } else if self.told_waiting.insert(format!("{service} {file}")) {
+            self.notify(match f.again {
+                crate::upload::Again::Later => format!(
+                    "Couldn't reach {service} just now. Your ride is saved, and goes there by itself later."
+                ),
+                _ => format!("{} Your ride goes there once that is done.", f.why),
+            });
+        }
+    }
+
+    /// Asked to close with rides on their way: wait for them, for a while
+    /// (they would go the next time the app opens, but that may be days).
+    /// Asked again, it closes at once.
+    pub(super) fn wait_to_close(&mut self, ctx: &egui::Context) {
+        const LIMIT: f32 = 25.0;
+        let asked = ctx.input(|i| i.viewport().close_requested());
+        if asked && self.closing.is_none() && self.bench.is_none() {
+            if self.ride_active() && self.ride.samples.len() >= 10 {
+                self.finish_ride();
+            }
+            // Closing is final: no Resume after this.
+            self.settle_finish();
+            self.send_waiting();
+            if self.icu_queue.busy() || self.strava_queue.busy() {
+                self.closing = Some(Instant::now());
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
             return;
         }
-        let fit = Path::new(&s.file).with_extension("fit");
-        let file = if fit.exists() {
-            fit.display().to_string()
-        } else {
-            s.file.clone()
+        if let Some(since) = self.closing {
+            let busy = self.icu_queue.busy() || self.strava_queue.busy();
+            if !busy || since.elapsed().as_secs_f32() > LIMIT {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
+    /// "Sending your ride": what the window is waiting for before it closes.
+    pub(super) fn closing_card(&mut self, ctx: &egui::Context) {
+        if self.closing.is_none() {
+            return;
+        }
+        let to = match (self.strava_queue.busy(), self.icu_queue.busy()) {
+            (true, true) => "Strava and intervals.icu",
+            (false, true) => "intervals.icu",
+            _ => "Strava",
         };
-        self.log_line(format!("Uploading “{}” to Strava…", s.name));
-        self.strava_pending.push(s.file.clone());
-        self.strava.send(crate::strava::Request::Upload {
-            creds: self.strava_creds.clone(),
-            file,
-            name: s.name.clone(),
-            key: s.file.clone(),
-        });
+        egui::Area::new(egui::Id::unique("closing"))
+            .order(egui::Order::Tooltip)
+            .anchor(Align2::CENTER_CENTER, [0.0, -60.0])
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(20)
+                    .show(ui, |ui| {
+                        ui.set_width(340.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new("Sending your ride").size(20.0).strong());
+                            ui.add_space(4.0);
+                            ui.label(format!("VeloForge closes once it is on {to}."));
+                            ui.add_space(8.0);
+                            ui.spinner();
+                            ui.add_space(8.0);
+                            if ui
+                                .button("Close now")
+                                .on_hover_text("It goes the next time you open VeloForge")
+                                .clicked()
+                            {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                        });
+                    });
+            });
     }
 
     pub(super) fn pump_strava(&mut self) {
@@ -245,6 +368,7 @@ impl App {
                     }
                     self.strava_edit = creds.clone();
                     self.strava_creds = creds;
+                    self.strava_queue.hurry();
                 }
                 Reply::Connected(Err(e)) => {
                     self.strava_busy = false;
@@ -252,7 +376,6 @@ impl App {
                     self.strava_status = Some(Err(e));
                 }
                 Reply::Uploaded { key, result, creds } => {
-                    self.strava_pending.retain(|k| *k != key);
                     if let Some(c) = creds {
                         let _ = c.save(&self.paths.strava_file());
                         self.strava_creds = c;
@@ -266,8 +389,10 @@ impl App {
                         .unwrap_or_default();
                     match result {
                         Ok(id) => {
+                            self.strava_queue.arrived(&key);
                             if let Some(h) = self.store.history.iter_mut().find(|h| h.file == key) {
                                 h.strava_id = Some(id);
+                                h.strava_waiting = false;
                             }
                             if let Some(Modal::Saved(s)) = &mut self.modal {
                                 if s.file == key {
@@ -278,9 +403,17 @@ impl App {
                             self.log_line(format!("Uploaded “{name}” to Strava"));
                             self.notify("Ride uploaded to Strava");
                         }
-                        Err(e) => {
-                            self.log_line(format!("Strava upload failed: {e}"));
-                            self.notify(format!("Upload to Strava failed: {e}"));
+                        Err(f) => {
+                            self.strava_queue.failed(&key, f.again);
+                            if f.again == crate::upload::Again::Never {
+                                if let Some(h) =
+                                    self.store.history.iter_mut().find(|h| h.file == key)
+                                {
+                                    h.strava_waiting = false;
+                                }
+                                self.mark_dirty();
+                            }
+                            self.upload_failed(&key, "Strava", &f);
                         }
                     }
                 }
@@ -321,23 +454,29 @@ impl App {
         use crate::icu::Reply;
         while let Ok(reply) = self.icu.rx.try_recv() {
             match reply {
-                Reply::Connected(Ok(a)) => {
+                Reply::Connected(Ok((a, creds))) => {
                     self.icu_busy = false;
                     self.icu_status = Some(Ok(format!("Connected as {}", a.name)));
-                    if self.icu_creds != self.icu_edit {
-                        self.icu_creds = self.icu_edit.clone();
+                    if self.icu_creds != creds {
+                        self.icu_creds = creds;
                         if let Err(e) = self.icu_creds.save(&self.paths.credentials_file()) {
                             self.notify(format!("Could not save intervals.icu settings: {e}"));
                         }
                     }
                     self.log_line(format!("intervals.icu: connected as {}", a.name));
                     self.icu_athlete = Some(a);
+                    self.icu_queue.hurry();
                     self.icu_sync();
                 }
                 Reply::Connected(Err(e)) => {
                     self.icu_busy = false;
                     self.log_line(format!("intervals.icu: {e}"));
-                    self.icu_status = Some(Err(e));
+                    // No connection yet (opened before the Wi-Fi was up,
+                    // say): the calendar is brought in once there is one.
+                    if e.again == crate::upload::Again::Later && self.icu_athlete.is_none() {
+                        self.icu_retry = Some(Instant::now() + std::time::Duration::from_secs(120));
+                    }
+                    self.icu_status = Some(Err(e.why));
                 }
                 Reply::Synced {
                     oldest,
@@ -355,6 +494,7 @@ impl App {
                 }
                 Reply::Uploaded { file, result } => match result {
                     Ok(id) => {
+                        self.icu_queue.arrived(&file);
                         let name = self
                             .store
                             .history
@@ -364,14 +504,22 @@ impl App {
                             .unwrap_or_default();
                         if let Some(h) = self.store.history.iter_mut().find(|h| h.file == file) {
                             h.icu_id = Some(id);
+                            h.icu_waiting = false;
                         }
                         self.mark_dirty();
                         self.log_line(format!("Uploaded “{name}” to intervals.icu"));
                         self.notify("Ride uploaded to intervals.icu");
                     }
-                    Err(e) => {
-                        self.log_line(format!("intervals.icu upload failed: {e}"));
-                        self.notify(format!("Upload to intervals.icu failed: {e}"));
+                    Err(f) => {
+                        self.icu_queue.failed(&file, f.again);
+                        if f.again == crate::upload::Again::Never {
+                            if let Some(h) = self.store.history.iter_mut().find(|h| h.file == file)
+                            {
+                                h.icu_waiting = false;
+                            }
+                            self.mark_dirty();
+                        }
+                        self.upload_failed(&file, "intervals.icu", &f);
                     }
                 },
             }

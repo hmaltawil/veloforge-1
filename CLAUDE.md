@@ -191,8 +191,9 @@ the Release workflow run and look again a few minutes later.
   `settings_ui.rs`, `hud.rs` (glass panels over the 3D view), `windows.rs`
   (welcome, dialogs), `recording.rs` (finishing, saving, checkpoints,
   import), `segments.rs` (segments, ghosts, pacer), `sync.rs`
-  (intervals.icu, Strava, updates, phone remote), `widgets.rs` (shared
-  interface pieces), `bench.rs` (`--bench`)
+  (intervals.icu, Strava, updates, phone remote, and closing while a ride
+  is on its way), `widgets.rs` (shared interface pieces), `bench.rs`
+  (`--bench`)
 - `src/scenery.rs`: each scenery's settings (sky, water, land, fields,
   plants, random routes, simple view), one entry each
 - `src/route.rs`: routes, GPX import and cleaning (`clean_track`)
@@ -220,5 +221,12 @@ the Release workflow run and look again a few minutes later.
   XWayland (Automatic picks XWayland under NVIDIA render offload, where a
   Wayland window's frames are shown a refresh late: on the MX250, Low ran
   at 30.6 frames a second as a Wayland window, 58.5 through XWayland)
-- `src/store.rs`: saved settings and data
+- `src/store.rs`: saved settings and data, a copy for each of the last
+  seven days (`backups/`), and the lock (`open.lock`) that keeps a second
+  window from saving over the first
+- `src/upload.rs`: when a ride waiting for Strava or intervals.icu is sent
+  (the ride itself is marked: `Summary::strava_waiting`, `icu_waiting`)
+- `packaging/THIRD-PARTY.txt`: the licences of what the app is built from,
+  written by `tools/licences.py`; run it after changing a dependency
+  (`tests/licences.rs` fails until then)
 - `packaging/`: installers and the release notes' Download section

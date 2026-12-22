@@ -194,6 +194,8 @@ enum Modal {
     ConfirmDeleteWorkout(String, String),
     /// Removing every planned workout from today on (how many).
     ConfirmClearPlan(usize),
+    /// Something the rider should know about, in a sentence or two.
+    Notice(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -218,6 +220,9 @@ pub struct App {
     dev: DeviceHandle,
     store: Store,
     paths: Paths,
+    /// Whether this window has the data folder to itself. One that hasn't
+    /// saves nothing, and is only good for `--demo` and `--bench`.
+    lock: crate::store::Lock,
     dirty: bool,
     /// Whether the window was maximized last frame (`follow_window`).
     was_maximized: Option<bool>,
@@ -283,8 +288,19 @@ pub struct App {
     strava_edit: crate::strava::Credentials,
     strava_status: Option<Result<String, String>>,
     strava_busy: bool,
-    /// Rides (by file) on their way to Strava.
-    strava_pending: Vec<String>,
+    /// Rides on their way to each service, and when to try again.
+    strava_queue: crate::upload::Queue,
+    icu_queue: crate::upload::Queue,
+    /// Rides (by file) the rider was told could not be sent yet: once each.
+    told_waiting: std::collections::HashSet<String>,
+    /// Ride files not in History, and when they were looked for (Settings ›
+    /// Data).
+    orphans: Option<(Instant, Vec<std::path::PathBuf>)>,
+    /// When to try intervals.icu again after it could not be reached.
+    icu_retry: Option<Instant>,
+    /// The window was asked to close, at this moment, with rides on their
+    /// way: it closes once they have gone (`closing_card`).
+    closing: Option<Instant>,
     /// What `Cmd::Riding` last told the devices.
     told_riding: bool,
     /// The selected route's segments (worked out once per route).
@@ -381,7 +397,10 @@ impl App {
         );
 
         let paths = Paths::new();
-        let mut store = Store::load(&paths.state_file());
+        let lock = paths.lock();
+        let ours = matches!(lock, crate::store::Lock::Ours(_));
+        let loaded = Store::load(&paths.state_file(), &paths.backups());
+        let mut store = loaded.store;
         let dropped = store.drop_workout_efforts();
         // People who already ride with VeloForge do not need the welcome.
         if !store.history.is_empty() || !store.settings.auto_connect.is_empty() {
@@ -393,13 +412,14 @@ impl App {
         let dev = devices::spawn(cc.egui_ctx.clone());
         let s = &store.settings;
         dev.send(Cmd::SetMass(s.rider_kg + s.bike_kg));
-        if !s.auto_connect.is_empty() {
+        if ours && !s.auto_connect.is_empty() {
             dev.send(Cmd::AutoConnect(s.auto_connect.clone()));
         }
         let today = Local::now().date_naive();
         let mut app = App {
             dev,
             paths,
+            lock,
             dirty: false,
             was_maximized: None,
             last_save: Instant::now(),
@@ -463,7 +483,12 @@ impl App {
             strava_edit: Default::default(),
             strava_status: None,
             strava_busy: false,
-            strava_pending: Vec::new(),
+            strava_queue: Default::default(),
+            icu_queue: Default::default(),
+            told_waiting: Default::default(),
+            icu_retry: None,
+            orphans: None,
+            closing: None,
             told_riding: false,
             segments: (String::new(), Vec::new()),
             seg_tracker: Default::default(),
@@ -509,6 +534,16 @@ impl App {
             store,
         };
         app.rebuild_routes();
+        for line in loaded.log {
+            app.log_line(line);
+        }
+        app.modal = loaded.tell.map(Modal::Notice);
+        if let Some(bytes) = loaded.sound.filter(|_| ours) {
+            let today = Local::now().date_naive();
+            if let Err(e) = crate::store::keep_backup(&app.paths.backups(), today, &bytes) {
+                app.log_line(format!("Could not keep a copy of the saved data: {e}"));
+            }
+        }
         if dropped > 0 {
             app.log_line(format!(
                 "Forgot {dropped} climb times set in workouts: only free rides set climb records now"
@@ -544,20 +579,22 @@ impl App {
         app.strava_edit = app.strava_creds.clone();
         app.icu_creds = crate::icu::Credentials::load(&app.paths.credentials_file());
         app.icu_edit = app.icu_creds.clone();
-        if app.icu_creds.is_set() {
+        if ours && app.icu_creds.is_set() {
             app.icu_busy = true;
             app.icu
                 .send(crate::icu::Request::Test(app.icu_creds.clone()));
         }
-        if app.store.settings.check_updates {
+        if ours && app.store.settings.check_updates {
             app.check_for_update();
         }
-        app.recover_checkpoint();
+        if ours {
+            app.recover_checkpoint();
+        }
         // A ride brought back from a checkpoint opens where it is ridden.
         if app.ride_active() {
             app.tab = Tab::Ride;
         }
-        if app.store.settings.remote_enabled {
+        if ours && app.store.settings.remote_enabled {
             app.start_remote();
         }
         // `--demo`: ride the simulator straight away, no hardware needed.
@@ -832,11 +869,21 @@ impl App {
         }
     }
 
+    /// Another window has this data folder open: this one must not write
+    /// there, or each would save over the other's rides.
+    fn second_window(&self) -> bool {
+        matches!(self.lock, crate::store::Lock::Taken)
+    }
+
     fn mark_dirty(&mut self) {
         self.dirty = true;
     }
 
     fn save_now(&mut self) {
+        if self.second_window() {
+            self.dirty = false;
+            return;
+        }
         self.record_ftp();
         match self.store.to_json() {
             Ok(json) => self.disk.write(self.paths.state_file(), json),
@@ -1145,7 +1192,7 @@ impl App {
             && self.ride.state == ride::State::Ready
             && self.can_start()
             && self.trainer_link().is_some()
-            && self.modal.is_none();
+            && !self.dialog_open();
         if !(ready && pedalling) {
             self.pedalling_since = None;
             return;
@@ -1352,7 +1399,17 @@ impl eframe::App for App {
         self.check_picked_file();
         self.pump_icu();
         self.pump_strava();
+        self.send_waiting();
+        self.wait_to_close(ctx);
         self.pump_update();
+        if self.icu_retry.is_some_and(|t| now >= t) && !self.icu_busy {
+            self.icu_retry = None;
+            if self.icu_creds.is_set() {
+                self.icu_busy = true;
+                self.icu
+                    .send(crate::icu::Request::Test(self.icu_creds.clone()));
+            }
+        }
         if self.icu_creds.is_set()
             && self.store.settings.icu_sync_plan
             && !self.icu_busy
@@ -1407,9 +1464,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // A ride finished just before: its uploads go now.
-        self.settle_finish();
-        // Never lose a ride by closing the window.
+        // Never lose a ride by closing the window. (Rides not sent yet are
+        // marked so, and go the next time the app opens.)
         if self.ride_active() && self.ride.samples.len() >= 10 {
             self.finish_ride();
         }
@@ -1432,6 +1488,10 @@ impl eframe::App for App {
 impl App {
     fn ui_frame(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.second_window() && !self.demo {
+            self.already_open(ui);
+            return;
+        }
 
         // Drag & drop import.
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -1443,8 +1503,9 @@ impl App {
             }
         }
 
-        // Keyboard shortcuts while riding.
-        if self.tab == Tab::Ride && !ctx.egui_wants_keyboard_input() {
+        // Keyboard shortcuts while riding (not behind a dialog: Space there
+        // would start a ride nobody can see).
+        if self.tab == Tab::Ride && !self.dialog_open() && !ctx.egui_wants_keyboard_input() {
             // Consume the keys so a focused button is not activated as well.
             let (space, up, down, v, n, c, f) = ctx.input_mut(|i| {
                 let none = egui::Modifiers::NONE;
@@ -1519,6 +1580,7 @@ impl App {
         self.modals(&ctx);
         self.auto_finish_card(&ctx);
         self.resume_card(&ctx);
+        self.closing_card(&ctx);
 
         if let Some((msg, at)) = &self.toast {
             if at.elapsed().as_secs_f32() < 4.0 {

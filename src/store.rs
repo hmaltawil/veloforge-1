@@ -291,6 +291,80 @@ impl Paths {
     pub fn strava_file(&self) -> PathBuf {
         self.data.join("strava.json")
     }
+
+    /// Copies of the state from the last days it was opened on.
+    pub fn backups(&self) -> PathBuf {
+        self.data.join("backups")
+    }
+
+    /// Take this data folder for ours, as long as the lock returned is
+    /// kept: two windows open on it would each save over the other's rides.
+    /// The system lets go of the lock when the app ends, however it ends.
+    pub fn lock(&self) -> Lock {
+        let _ = std::fs::create_dir_all(&self.data);
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.data.join("open.lock"));
+        match file.map(|f| (f.try_lock(), f)) {
+            Ok((Ok(()), f)) => Lock::Ours(Some(f)),
+            Ok((Err(std::fs::TryLockError::WouldBlock), _)) => Lock::Taken,
+            // A folder that cannot be locked (some network drives): carry
+            // on as if it could.
+            _ => Lock::Ours(None),
+        }
+    }
+}
+
+/// Whether this window has the data folder to itself (`Paths::lock`).
+pub enum Lock {
+    /// It has, for as long as this is kept.
+    Ours(#[allow(dead_code)] Option<std::fs::File>),
+    /// VeloForge is open already, in another window.
+    Taken,
+}
+
+/// The state read at startup, and what the rider should know about it.
+pub struct Loaded {
+    pub store: Store,
+    /// What went wrong, for the log.
+    pub log: Vec<String>,
+    /// In a sentence or two for the rider, if anything they had is not
+    /// there now.
+    pub tell: Option<String>,
+    /// The file as read, when nothing was wrong with it: worth keeping as
+    /// today's copy (`keep_backup`).
+    pub sound: Option<Vec<u8>>,
+}
+
+/// How many days' copies of the state are kept.
+const BACKUPS: usize = 7;
+
+/// Keep `bytes`, the state as it was today at startup, among the copies in
+/// `dir`, and drop the oldest ones.
+pub fn keep_backup(dir: &Path, today: chrono::NaiveDate, bytes: &[u8]) -> std::io::Result<()> {
+    crate::disk::write(&dir.join(format!("state-{today}.json")), bytes)?;
+    for old in backups(dir).into_iter().skip(BACKUPS) {
+        let _ = std::fs::remove_file(old.1);
+    }
+    Ok(())
+}
+
+/// The copies in `dir`, the newest first, with their dates.
+fn backups(dir: &Path) -> Vec<(chrono::NaiveDate, PathBuf)> {
+    let mut found: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let date = name.strip_prefix("state-")?.strip_suffix(".json")?;
+            Some((date.parse().ok()?, e.path()))
+        })
+        .collect();
+    found.sort_by(|a, b| b.cmp(a));
+    found
 }
 
 /// Keep a log on disk for troubleshooting, rotated at 2 MB.
@@ -329,34 +403,114 @@ impl Store {
         before - self.efforts.len()
     }
 
-    pub fn load(path: &Path) -> Store {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return Store::default();
+    /// The state saved at `path`. A file that cannot be read is never
+    /// saved over: it is kept beside it as `state.json.bak`. What can be
+    /// read of it is; where nothing can, the newest copy in `backups` that
+    /// reads is taken instead.
+    pub fn load(path: &Path, backup_dir: &Path) -> Loaded {
+        let clean = |store, sound| Loaded {
+            store,
+            log: Vec::new(),
+            tell: None,
+            sound,
         };
-        match serde_json::from_str(&text) {
-            Ok(store) => store,
-            Err(e) => {
-                // Keep the file as it was, then read what can be read.
-                eprintln!("veloforge: could not read all of {}: {e}", path.display());
-                let backup = path.with_extension("json.bak");
-                let _ = std::fs::copy(path, backup);
-                let (store, lost) = Store::from_readable(&text);
-                for part in &lost {
-                    eprintln!("veloforge: left out {part} (kept in state.json.bak)");
-                }
-                store
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            // Nothing saved yet: a new rider.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return clean(Store::default(), None)
             }
+            Err(e) => {
+                let aside = path.with_extension("json.bak");
+                let _ = std::fs::rename(path, aside);
+                return Store::from_backup(
+                    backup_dir,
+                    vec![format!("Could not open {}: {e}", path.display())],
+                );
+            }
+        };
+        let error = match serde_json::from_slice(&bytes) {
+            Ok(store) => return clean(store, Some(bytes)),
+            Err(e) => e,
+        };
+        let mut log = vec![format!("Could not read all of {}: {error}", path.display())];
+        if let Err(e) = std::fs::copy(path, path.with_extension("json.bak")) {
+            log.push(format!("Could not keep a copy of it: {e}"));
+        }
+        let Some((store, lost)) = Store::from_readable(&String::from_utf8_lossy(&bytes)) else {
+            return Store::from_backup(backup_dir, log);
+        };
+        log.extend(
+            lost.iter()
+                .map(|part| format!("Left out {part} (kept in state.json.bak)")),
+        );
+        // Settings go back to how they came without a fuss; rides and the
+        // rest are worth a word.
+        let things = lost.iter().filter(|l| !l.starts_with("settings")).count();
+        let tell = (things > 0).then(|| {
+            format!(
+                "{} in your saved data could not be read, and {} left out. The file as it was \
+                 is kept as state.json.bak in the data folder (Settings › Data).",
+                match things {
+                    1 => "One thing".to_string(),
+                    n => format!("{n} things"),
+                },
+                if things == 1 { "was" } else { "were" }
+            )
+        });
+        Loaded {
+            store,
+            log,
+            tell,
+            sound: None,
+        }
+    }
+
+    /// The newest copy that reads, in place of a state that does not.
+    fn from_backup(dir: &Path, mut log: Vec<String>) -> Loaded {
+        const KEPT: &str =
+            "The damaged file is kept as state.json.bak in the data folder (Settings › Data).";
+        for (date, path) in backups(dir) {
+            let read = std::fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok());
+            let Some(store) = read else {
+                log.push(format!("Could not read {} either", path.display()));
+                continue;
+            };
+            log.push(format!("Went back to {}", path.display()));
+            return Loaded {
+                store,
+                log,
+                tell: Some(format!(
+                    "Your saved data could not be read, so VeloForge went back to its copy from \
+                     {}. Rides since then are still in your activities folder: Settings › Data \
+                     lists them. {KEPT}",
+                    crate::text::long_date(date)
+                )),
+                sound: None,
+            };
+        }
+        Loaded {
+            store: Store::default(),
+            log,
+            tell: Some(format!(
+                "Your saved data could not be read, so VeloForge starts afresh. Your rides are \
+                 still in your activities folder. {KEPT}"
+            )),
+            sound: None,
         }
     }
 
     /// The state in `text`, leaving out only the parts that cannot be
     /// read (each named in the list returned): a setting, or an entry in a
     /// list (a ride, a route, a workout), rather than everything. Every
-    /// field has a default, so each part can be tried on its own.
-    fn from_readable(text: &str) -> (Store, Vec<String>) {
+    /// field has a default, so each part can be tried on its own. None
+    /// where nothing can be read (a file cut short, say).
+    fn from_readable(text: &str) -> Option<(Store, Vec<String>)> {
         use serde_json::{Map, Value};
         let Ok(Value::Object(all)) = serde_json::from_str::<Value>(text) else {
-            return (Store::default(), vec!["all of it (not JSON)".into()]);
+            return None;
         };
         let reads = |key: &str, v: Value| {
             let mut m = Map::new();
@@ -401,7 +555,7 @@ impl Store {
             }
         }
         let store = serde_json::from_value(Value::Object(kept)).unwrap_or_default();
-        (store, lost)
+        Some((store, lost))
     }
 
     /// The saved state, as written to `state.json` (through
@@ -526,7 +680,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
         std::fs::write(&path, v.to_string()).unwrap();
-        let back = Store::load(&path);
+        let loaded = Store::load(&path, &dir.join("backups"));
+        assert_eq!(loaded.log.len(), 3, "{:?}", loaded.log);
+        assert!(loaded.tell.unwrap().starts_with("One thing in your saved"));
+        assert!(loaded.sound.is_none());
+        let back = loaded.store;
         assert_eq!(back.settings.ftp, 301.0);
         assert_eq!(back.settings.rider_kg, 71.5);
         assert_eq!(back.settings.time_of_day, Settings::default().time_of_day);
@@ -534,5 +692,70 @@ mod tests {
         let kept = std::fs::read_to_string(dir.join("state.json.bak")).unwrap();
         assert!(kept.contains("Twilight") && kept.contains("not a route"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A state file cut short, or full of rubbish, goes back to the last
+    /// day's copy that reads, says so, and is itself kept.
+    #[test]
+    fn a_damaged_file_goes_back_to_the_last_good_copy() {
+        let dir = std::env::temp_dir().join(format!("veloforge-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (path, copies) = (dir.join("state.json"), dir.join("backups"));
+        // Nothing saved yet is no trouble.
+        let new = Store::load(&path, &copies);
+        assert!(new.tell.is_none() && new.log.is_empty() && new.sound.is_none());
+
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let state = |ftp: f32| {
+            let mut s = Store::default();
+            s.settings.ftp = ftp;
+            s.to_json().unwrap()
+        };
+        for d in 1..=9 {
+            keep_backup(&copies, day(d), &state(200.0 + d as f32)).unwrap();
+        }
+        // A week of them is kept.
+        let kept: Vec<_> = backups(&copies).into_iter().map(|b| b.0).collect();
+        assert_eq!(kept, (3..=9).rev().map(day).collect::<Vec<_>>());
+        // The newest is damaged as well.
+        std::fs::write(copies.join("state-2026-12-09.json"), "{").unwrap();
+
+        let whole = state(250.0);
+        for damaged in [
+            &whole[..whole.len() / 2],
+            &[0u8; 64][..],
+            &[0xFF, 0xFE, b'{'][..],
+        ] {
+            std::fs::write(&path, damaged).unwrap();
+            let back = Store::load(&path, &copies);
+            assert_eq!(back.store.settings.ftp, 208.0);
+            let tell = back.tell.unwrap();
+            assert!(tell.contains("8 December 2026"), "{tell}");
+            assert!(back.sound.is_none());
+            assert_eq!(std::fs::read(dir.join("state.json.bak")).unwrap(), damaged);
+        }
+
+        std::fs::write(&path, &whole).unwrap();
+        let back = Store::load(&path, &copies);
+        assert_eq!(back.store.settings.ftp, 250.0);
+        assert_eq!(back.sound.as_deref(), Some(&whole[..]));
+        assert!(back.tell.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The second window to open knows it is the second.
+    #[test]
+    fn one_window_has_the_data_folder() {
+        let data = std::env::temp_dir().join(format!("veloforge-lock-{}", std::process::id()));
+        let paths = Paths {
+            activities: data.join("activities"),
+            data: data.clone(),
+        };
+        let first = paths.lock();
+        assert!(matches!(first, Lock::Ours(Some(_))));
+        assert!(matches!(paths.lock(), Lock::Taken));
+        drop(first);
+        assert!(matches!(paths.lock(), Lock::Ours(Some(_))));
+        let _ = std::fs::remove_dir_all(&data);
     }
 }
