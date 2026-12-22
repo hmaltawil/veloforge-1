@@ -319,6 +319,42 @@ impl App {
         if self.store.settings.view_3d {
             self.sky_menu(ui);
         }
+        let workout = self.ride.mode == Mode::Workout && !self.ride.segs.is_empty();
+        if !self.store.settings.view_3d || workout {
+            let series = &mut self.store.settings.ride_series;
+            let config = egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            let (_, menu) = egui::containers::menu::MenuButton::new("Chart ▾")
+                .config(config)
+                .ui(ui, |ui| {
+                    let power = ui
+                        .checkbox(
+                            &mut series.power,
+                            RichText::new("Power (W)").color(theme::measure::POWER),
+                        )
+                        .changed();
+                    let heart_rate = ui
+                        .checkbox(
+                            &mut series.heart_rate,
+                            RichText::new("Heart rate (bpm)").color(theme::measure::HEART),
+                        )
+                        .changed();
+                    let cadence = ui
+                        .checkbox(
+                            &mut series.cadence,
+                            RichText::new("Cadence (rpm)").color(theme::measure::CADENCE),
+                        )
+                        .changed();
+                    let target = workout
+                        && ui
+                            .checkbox(&mut series.target, "Power target (W)")
+                            .changed();
+                    power || heart_rate || cadence || target
+                });
+            if menu.is_some_and(|m| m.inner) {
+                self.mark_dirty();
+            }
+        }
         // Riding with someone can change on the way (a pacer's power).
         if self.ride_active() {
             self.companion_menu(ui);
@@ -686,12 +722,6 @@ impl App {
     /// The workout's steps, or the road's elevation where there is no workout.
     pub(super) fn ride_profile(&self, painter: &egui::Painter, rect: Rect, bg: Option<Color32>) {
         if self.ride.mode == Mode::Workout && !self.ride.segs.is_empty() {
-            let p: Vec<(f32, f32)> = self
-                .ride
-                .samples
-                .iter()
-                .map(|s| (s.elapsed, s.power))
-                .collect();
             let progress =
                 (self.ride.state != ride::State::Ready).then_some(self.ride.workout_time() as f32);
             charts::workout_profile(
@@ -701,7 +731,7 @@ impl App {
                 self.store.settings.ftp,
                 self.ride.intensity,
                 progress,
-                &p,
+                Some((&self.ride.samples, self.store.settings.ride_series)),
                 bg,
             );
         } else {
@@ -1517,26 +1547,32 @@ impl App {
         // Row 4: live chart.
         let y4 = y3 + h3 + gap;
         let chart = Rect::from_min_max(Pos2::new(r.left(), y4), r.max);
-        let target: Vec<Option<f32>> = self
-            .ride
-            .samples
-            .iter()
-            .map(|s| {
-                if self.ride.mode != Mode::Workout {
-                    return None;
-                }
-                workout::target_at(&self.ride.segs, s.elapsed)
-                    .filter(|t| !t.1)
-                    .map(|t| (t.0 * self.ride.intensity * ftp).round())
-            })
-            .collect();
-        let hr: Vec<Option<f32>> = self
-            .ride
-            .samples
-            .iter()
-            .map(|s| s.hr.filter(|h| *h > 0.0))
-            .collect();
-        charts::live_chart(painter, chart, &p, &target, &hr, ftp, 600, theme::CARD);
+        const CHART_WINDOW: usize = 600;
+        let samples = &self.ride.samples[self.ride.samples.len().saturating_sub(CHART_WINDOW)..];
+        let mut series = s.ride_series;
+        series.target &= self.ride.mode == Mode::Workout && !self.ride.segs.is_empty();
+        let target = if series.target {
+            samples
+                .iter()
+                .map(|s| {
+                    workout::target_at(&self.ride.segs, s.elapsed)
+                        .filter(|t| !t.1)
+                        .map(|t| (t.0 * self.ride.intensity * ftp).round())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        charts::live_chart(
+            painter,
+            chart,
+            samples,
+            &target,
+            series,
+            ftp,
+            CHART_WINDOW,
+            theme::CARD,
+        );
 
         // What the workout says at this moment, across the top of the chart.
         let note = match (&self.ride.workout, self.ride.mode) {

@@ -389,7 +389,7 @@ impl App {
                 self.store.settings.ftp,
                 1.0,
                 None,
-                &[],
+                None,
                 Some(Color32::from_black_alpha(110)),
             );
         }
@@ -643,7 +643,7 @@ impl App {
                         self.store.settings.ftp,
                         1.0,
                         None,
-                        &[],
+                        None,
                         Some(theme::WELL),
                     );
                     let name = if planned.len() > 1 {

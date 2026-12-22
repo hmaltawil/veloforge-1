@@ -1,5 +1,6 @@
 //! Small painter-based charts: workout profiles, elevation, fitness trends.
 
+use crate::ride::Sample;
 use crate::route::Route;
 use crate::theme;
 use crate::workout::{Category, Segment};
@@ -115,7 +116,27 @@ pub fn grade_color(grade: f32) -> Color32 {
     Color32::from_rgb(f(0), f(1), f(2))
 }
 
-/// Workout profile with optional progress marker and actual power overlay.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RideSeries {
+    pub power: bool,
+    pub heart_rate: bool,
+    pub cadence: bool,
+    pub target: bool,
+}
+
+impl Default for RideSeries {
+    fn default() -> Self {
+        Self {
+            power: true,
+            heart_rate: true,
+            cadence: true,
+            target: true,
+        }
+    }
+}
+
+/// Workout profile with optional progress marker and recorded ride data.
 /// Without a background it is drawn for a glass panel.
 #[allow(clippy::too_many_arguments)]
 pub fn workout_profile(
@@ -125,14 +146,22 @@ pub fn workout_profile(
     ftp: f32,
     intensity: f32,
     progress: Option<f32>,
-    actual: &[(f32, f32)],
+    ride: Option<(&[Sample], RideSeries)>,
     bg: Option<Color32>,
 ) {
     if let Some(bg) = bg {
         painter.rect_filled(rect, 10.0, bg);
     }
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    let plot = rect.shrink2(eframe::egui::vec2(10.0, 8.0));
+    let (samples, series) = ride.unwrap_or_default();
+    let sensor_axis = ride_sensor_axis(samples, series);
+    let mut plot = rect.shrink2(eframe::egui::vec2(10.0, 8.0));
+    if sensor_axis.is_some() {
+        plot.max.x -= 44.0;
+    }
+    if plot.width() <= 0.0 || plot.height() <= 0.0 {
+        return;
+    }
     let total = segs.last().map(|s| s.end()).unwrap_or(1.0).max(1.0);
     let max = segs.iter().map(|s| s.from.max(s.to)).fold(1.3f32, f32::max) * intensity * 1.08;
     let x = |t: f32| plot.left() + t / total * plot.width();
@@ -144,7 +173,7 @@ pub fn workout_profile(
     } else {
         0.0
     };
-    for s in segs {
+    for s in segs.iter().filter(|_| series.target) {
         let done = progress.is_some_and(|p| p >= s.end());
         block_mesh(
             &mut mesh,
@@ -159,27 +188,30 @@ pub fn workout_profile(
     painter.add(Shape::mesh(mesh));
     // FTP line.
     let fy = y(1.0);
-    painter.extend(Shape::dashed_line(
-        &[Pos2::new(plot.left(), fy), Pos2::new(plot.right(), fy)],
-        Stroke::new(1.0, Color32::from_white_alpha(80)),
-        4.0,
-        4.0,
-    ));
-    // (Not on a thumbnail, where it would cover the workout.)
-    if plot.width() > 160.0 && plot.height() > 30.0 {
-        painter.text(
-            Pos2::new(plot.left() + 2.0, fy - 2.0),
-            Align2::LEFT_BOTTOM,
-            format!("FTP {ftp:.0} W"),
-            crate::theme::medium(10.0),
-            Color32::from_white_alpha(170),
-        );
+    if series.target || series.power {
+        painter.extend(Shape::dashed_line(
+            &[Pos2::new(plot.left(), fy), Pos2::new(plot.right(), fy)],
+            Stroke::new(1.0, Color32::from_white_alpha(80)),
+            4.0,
+            4.0,
+        ));
+        // (Not on a thumbnail, where it would cover the workout.)
+        if plot.width() > 160.0 && plot.height() > 30.0 {
+            painter.text(
+                Pos2::new(plot.left() + 2.0, fy - 2.0),
+                Align2::LEFT_BOTTOM,
+                format!("FTP {ftp:.0} W"),
+                crate::theme::medium(10.0),
+                Color32::from_white_alpha(170),
+            );
+        }
     }
-    if !actual.is_empty() && ftp > 0.0 {
+    if series.power && !samples.is_empty() && ftp > 0.0 {
+        let actual: Vec<_> = samples.iter().map(|s| (s.elapsed, s.power)).collect();
         let step = (actual.len() / 600).max(1);
         // "Skip step" jumps the workout clock: the line breaks there rather
         // than joining across the time skipped.
-        for run in power_runs(actual) {
+        for run in power_runs(&actual) {
             let mut pts: Vec<Pos2> = run
                 .iter()
                 .step_by(step)
@@ -192,8 +224,21 @@ pub fn workout_profile(
                 pts.clone(),
                 Stroke::new(3.5, Color32::from_black_alpha(90)),
             ));
-            painter.add(Shape::line(pts, Stroke::new(1.5, Color32::WHITE)));
+            painter.add(Shape::line(pts, Stroke::new(1.5, theme::measure::POWER)));
         }
+    }
+    if let Some(axis) = sensor_axis {
+        for (color, read) in axis.traces() {
+            for run in samples.chunk_by(|a, b| b.elapsed - a.elapsed < 1.5) {
+                draw_trace(
+                    &painter,
+                    run.iter()
+                        .map(|s| read(s).map(|v| Pos2::new(x(s.elapsed), axis.y(plot, v)))),
+                    Stroke::new(1.8, color),
+                );
+            }
+        }
+        axis.draw(&painter, plot);
     }
     if let Some(p) = progress {
         let px = x(p.min(total));
@@ -204,6 +249,111 @@ pub fn workout_profile(
             ],
             Stroke::new(2.0, Color32::WHITE),
         );
+    }
+}
+
+fn valid_hr(hr: Option<f32>) -> Option<f32> {
+    hr.filter(|h| h.is_finite() && *h > 0.0)
+}
+
+fn valid_cadence(s: &Sample) -> Option<f32> {
+    s.cadence.filter(|c| c.is_finite() && *c >= 0.0)
+}
+
+type SensorReading = fn(&Sample) -> Option<f32>;
+
+struct RideSensorAxis {
+    heart_rate: bool,
+    cadence: bool,
+    max: f32,
+}
+
+fn ride_sensor_axis(samples: &[Sample], series: RideSeries) -> Option<RideSensorAxis> {
+    let hr = samples
+        .iter()
+        .filter(|_| series.heart_rate)
+        .filter_map(|s| valid_hr(s.hr))
+        .reduce(f32::max);
+    let cadence = samples
+        .iter()
+        .filter(|_| series.cadence)
+        .filter_map(valid_cadence)
+        .reduce(f32::max);
+    let max = hr.into_iter().chain(cadence).reduce(f32::max)?;
+    let floor = if hr.is_some() { 200.0 } else { 120.0 };
+    Some(RideSensorAxis {
+        heart_rate: hr.is_some(),
+        cadence: cadence.is_some(),
+        max: ((max / 20.0).ceil() * 20.0).max(floor),
+    })
+}
+
+impl RideSensorAxis {
+    fn y(&self, plot: Rect, value: f32) -> f32 {
+        plot.bottom() - value / self.max * plot.height()
+    }
+
+    fn traces(&self) -> impl Iterator<Item = (Color32, SensorReading)> {
+        [
+            self.heart_rate.then_some((
+                theme::measure::HEART,
+                (|s: &Sample| valid_hr(s.hr)) as SensorReading,
+            )),
+            self.cadence
+                .then_some((theme::measure::CADENCE, valid_cadence as SensorReading)),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn draw(&self, painter: &Painter, plot: Rect) {
+        let label = match (self.heart_rate, self.cadence) {
+            (true, true) => "bpm / rpm",
+            (true, false) => "bpm",
+            _ => "rpm",
+        };
+        let color = match (self.heart_rate, self.cadence) {
+            (true, true) => theme::TEXT_DIM,
+            (true, false) => theme::measure::HEART,
+            _ => theme::measure::CADENCE,
+        };
+        let font = FontId::proportional(10.0);
+        painter.text(
+            plot.right_top() + eframe::egui::vec2(4.0, 0.0),
+            Align2::LEFT_TOP,
+            label,
+            font.clone(),
+            color,
+        );
+        for value in [self.max * 0.5, 0.0] {
+            painter.text(
+                Pos2::new(plot.right() + 4.0, self.y(plot, value)),
+                Align2::LEFT_CENTER,
+                format!("{value:.0}"),
+                font.clone(),
+                color,
+            );
+        }
+    }
+}
+
+fn draw_trace(painter: &Painter, points: impl Iterator<Item = Option<Pos2>>, stroke: Stroke) {
+    let mut run = Vec::new();
+    for point in points.chain(std::iter::once(None)) {
+        if let Some(point) = point {
+            run.push(point);
+        } else {
+            match run.len() {
+                0 => (),
+                1 => {
+                    painter.circle_filled(run[0], stroke.width, stroke.color);
+                }
+                _ => {
+                    painter.add(Shape::line(std::mem::take(&mut run), stroke));
+                }
+            }
+            run.clear();
+        }
     }
 }
 
@@ -448,17 +598,14 @@ pub fn zone_name(frac: f32) -> &'static str {
 }
 
 /// The watt lines and labels at half, one and one and a half times FTP
-/// (those under `pmax`, on the left) and the heart rate labels at 100 and
-/// 150 bpm (on the right), for the live and the whole-ride chart: `yp` and
-/// `yh` place watts and bpm.
-fn power_hr_axes(
+/// (those under `pmax`, on the left).
+fn power_axis(
     painter: &Painter,
     inner: Rect,
     ftp: f32,
     pmax: f32,
     grid: Color32,
     yp: &dyn Fn(f32) -> f32,
-    yh: &dyn Fn(f32) -> f32,
 ) {
     let label = |p: Pos2, a: Align2, t: String, c: Color32| {
         painter.text(p, a, t, FontId::proportional(11.0), c);
@@ -480,65 +627,78 @@ fn power_hr_axes(
             );
         }
     }
-    for h in [100.0, 150.0] {
-        label(
-            Pos2::new(inner.right() + 6.0, yh(h)),
-            Align2::LEFT_CENTER,
-            format!("{h:.0}"),
-            crate::theme::measure::HEART,
-        );
-    }
 }
 
-/// Rolling chart of the last `window` seconds: power (white), target
-/// (zone-coloured steps) and heart rate (red, right axis).
+/// Rolling chart on the Ride dashboard.
 #[allow(clippy::too_many_arguments)]
 pub fn live_chart(
     painter: &Painter,
     rect: Rect,
-    power: &[f32],
+    samples: &[Sample],
     target: &[Option<f32>],
-    hr: &[Option<f32>],
+    series: RideSeries,
     ftp: f32,
     window: usize,
     bg: Color32,
 ) {
     painter.rect_filled(rect, 6.0, bg);
-    let inner = rect.shrink2(eframe::egui::vec2(44.0, 24.0));
-    let label = |p: Pos2, a: Align2, t: String, c: Color32| {
-        painter.text(p, a, t, FontId::proportional(11.0), c);
+    let inner = rect.shrink2(eframe::egui::vec2(48.0, 24.0));
+    if inner.width() <= 0.0 || inner.height() <= 0.0 {
+        return;
+    }
+    let label = |p: Pos2, a: Align2, t: &str, c: Color32| {
+        painter.text(p, a, t, FontId::proportional(11.0), c)
     };
-    if power.is_empty() {
+    if samples.is_empty() {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "Power and heart rate chart appears once you start riding",
+            "The chart appears once you start riding",
             FontId::proportional(14.0),
-            Color32::from_gray(140),
+            theme::TEXT_DIM,
         );
         return;
     }
-    let n = power.len();
-    let from = n.saturating_sub(window);
+    if !series.power && !series.heart_rate && !series.cadence && !series.target {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "Select a series in Chart to show it here",
+            FontId::proportional(14.0),
+            theme::TEXT_DIM,
+        );
+        return;
+    }
+
+    let n = samples.len();
     let span = window.max(60) as f32;
-    let pmax = power[from..]
-        .iter()
-        .copied()
-        .chain(target[from..].iter().flatten().copied())
-        .fold(ftp * 1.3, f32::max)
-        * 1.08;
     let x = |i: usize| inner.right() - (n - 1 - i) as f32 / span * inner.width();
+    let pmax = samples
+        .iter()
+        .filter(|_| series.power)
+        .map(|s| s.power)
+        .chain(target.iter().flatten().copied())
+        .fold(ftp * 1.3, f32::max)
+        .max(1.0)
+        * 1.08;
     let yp = |p: f32| inner.bottom() - (p / pmax).clamp(0.0, 1.0) * inner.height();
-    let yh = |h: f32| inner.bottom() - ((h - 50.0) / 150.0).clamp(0.0, 1.0) * inner.height();
-    // Grid: FTP line and watt labels.
-    let grid = Color32::from_white_alpha(25);
-    power_hr_axes(painter, inner, ftp, pmax, grid, &yp, &yh);
-    // Target steps.
-    let mut i = from;
-    while i < n {
+    let show_target = target.iter().any(Option::is_some);
+    let sensor_axis = ride_sensor_axis(samples, series);
+    if series.power || show_target {
+        power_axis(
+            painter,
+            inner,
+            ftp,
+            pmax,
+            Color32::from_white_alpha(25),
+            &yp,
+        );
+    }
+    let mut i = 0;
+    while i < target.len() {
         if let Some(t) = target[i] {
             let mut j = i;
-            while j + 1 < n && target[j + 1] == Some(t) {
+            while j + 1 < target.len() && target[j + 1] == Some(t) {
                 j += 1;
             }
             let r = Rect::from_min_max(
@@ -555,56 +715,60 @@ pub fn live_chart(
             i += 1;
         }
     }
-    let pts: Vec<Pos2> = (from..n).map(|i| Pos2::new(x(i), yp(power[i]))).collect();
-    painter.add(Shape::line(
-        pts,
-        Stroke::new(1.8, crate::theme::measure::POWER),
-    ));
-    let mut seg: Vec<Pos2> = Vec::new();
-    for (i, h) in hr.iter().enumerate().skip(from) {
-        match *h {
-            Some(h) => seg.push(Pos2::new(x(i), yh(h))),
-            None => {
-                if seg.len() > 1 {
-                    painter.add(Shape::line(
-                        std::mem::take(&mut seg),
-                        Stroke::new(1.8, crate::theme::measure::HEART),
-                    ));
-                }
-                seg.clear();
-            }
+    if series.power {
+        draw_trace(
+            painter,
+            samples
+                .iter()
+                .enumerate()
+                .map(|(i, s)| Some(Pos2::new(x(i), yp(s.power)))),
+            Stroke::new(1.8, theme::measure::POWER),
+        );
+    }
+    if let Some(axis) = sensor_axis {
+        for (color, read) in axis.traces() {
+            draw_trace(
+                painter,
+                samples
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| read(s).map(|v| Pos2::new(x(i), axis.y(inner, v)))),
+                Stroke::new(1.8, color),
+            );
+        }
+        axis.draw(painter, inner);
+    } else if !series.power && !show_target {
+        painter.text(
+            inner.center(),
+            Align2::CENTER_CENTER,
+            "Waiting for data from the selected series",
+            FontId::proportional(14.0),
+            theme::TEXT_DIM,
+        );
+    }
+
+    let at = rect.left_top() + eframe::egui::vec2(10.0, 6.0);
+    let mut end = label(
+        at,
+        Align2::LEFT_TOP,
+        &format!("Last {} min", window / 60),
+        theme::TEXT_DIM,
+    );
+    for (visible, name, color) in [
+        (series.power, "Power (W)", theme::measure::POWER),
+        (series.heart_rate, "Heart rate (bpm)", theme::measure::HEART),
+        (series.cadence, "Cadence (rpm)", theme::measure::CADENCE),
+        (show_target, "Target", theme::TEXT_DIM),
+    ] {
+        if visible {
+            end = label(
+                Pos2::new(end.right() + 14.0, at.y),
+                Align2::LEFT_TOP,
+                name,
+                color,
+            );
         }
     }
-    if seg.len() > 1 {
-        painter.add(Shape::line(
-            seg,
-            Stroke::new(1.8, crate::theme::measure::HEART),
-        ));
-    }
-    label(
-        Pos2::new(rect.left() + 10.0, rect.top() + 6.0),
-        Align2::LEFT_TOP,
-        format!("Last {} min", window / 60),
-        Color32::from_gray(170),
-    );
-    label(
-        Pos2::new(rect.left() + 90.0, rect.top() + 6.0),
-        Align2::LEFT_TOP,
-        "Power (W)".into(),
-        crate::theme::measure::POWER,
-    );
-    label(
-        Pos2::new(rect.left() + 160.0, rect.top() + 6.0),
-        Align2::LEFT_TOP,
-        "Heart rate (bpm)".into(),
-        crate::theme::measure::HEART,
-    );
-    label(
-        Pos2::new(rect.left() + 270.0, rect.top() + 6.0),
-        Align2::LEFT_TOP,
-        "Target".into(),
-        Color32::from_gray(200),
-    );
 }
 
 pub const HR_ZONE_NAMES: [&str; 5] = [
@@ -815,7 +979,15 @@ pub fn ride_chart(
     let label = |p: Pos2, a: Align2, t: String, c: Color32| {
         painter.text(p, a, t, FontId::proportional(11.0), c);
     };
-    power_hr_axes(painter, inner, ftp, pmax, grid, &yp, &yh);
+    power_axis(painter, inner, ftp, pmax, grid, &yp);
+    for h in [100.0, 150.0] {
+        label(
+            Pos2::new(inner.right() + 6.0, yh(h)),
+            Align2::LEFT_CENTER,
+            format!("{h:.0}"),
+            theme::measure::HEART,
+        );
+    }
     // Time axis every 10 or 30 minutes.
     let tick = if n > 3 * 3600 {
         1800
@@ -1421,6 +1593,34 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn ride_sensor_axis_uses_only_visible_valid_readings() {
+        let mut sample = Sample {
+            time: chrono::DateTime::UNIX_EPOCH,
+            elapsed: 0.0,
+            power: 0.0,
+            cadence: Some(0.0),
+            hr: Some(205.0),
+            speed: 0.0,
+            distance: 0.0,
+            ele: 0.0,
+        };
+        let mut series = RideSeries::default();
+        let axis = ride_sensor_axis(&[sample], series).unwrap();
+        assert_eq!(axis.max, 220.0);
+        assert_eq!(axis.traces().count(), 2);
+
+        series.heart_rate = false;
+        let axis = ride_sensor_axis(&[sample], series).unwrap();
+        assert_eq!(axis.max, 120.0);
+        assert_eq!(axis.traces().next().unwrap().1(&sample), Some(0.0));
+
+        series.heart_rate = true;
+        sample.hr = Some(0.0);
+        sample.cadence = None;
+        assert!(ride_sensor_axis(&[sample], series).is_none());
+    }
 
     #[test]
     fn grade_colours_run_from_blue_to_red() {
