@@ -378,8 +378,17 @@ impl App {
             .chars()
             .map(|c| if c.is_alphanumeric() { c } else { '_' })
             .collect();
-        let path = dir.join(format!("{}.zwo", slug.trim_matches('_')));
-        match crate::disk::write(&path, crate::workout::to_zwo(w).as_bytes()) {
+        let slug = slug.trim_matches('_');
+        let zwo = crate::workout::to_zwo(w);
+        // Never over another file: "Name.zwo", then "Name (2).zwo".
+        let path = (1..100)
+            .map(|n| match n {
+                1 => dir.join(format!("{slug}.zwo")),
+                n => dir.join(format!("{slug} ({n}).zwo")),
+            })
+            .find(|p| std::fs::read(p).map_or(!p.exists(), |old| old == zwo.as_bytes()))
+            .unwrap_or_else(|| dir.join(format!("{slug}-{}.zwo", Local::now().timestamp())));
+        match crate::disk::write(&path, zwo.as_bytes()) {
             Ok(()) => {
                 self.log_line(format!("Exported {} to {}", w.name, path.display()));
                 self.notify(format!("Saved {}", path.display()));

@@ -251,11 +251,24 @@ impl Tracker {
     }
 }
 
+/// Whether two keys name the same segment. A climb's key says where it
+/// starts; that may shift a little when a new version works out a route's
+/// heights differently, and your records must not be lost to it. (Climbs
+/// are at least 400 m long, so no two start this close.)
+pub fn same(a: &str, b: &str) -> bool {
+    let start = |k: &str| k.strip_prefix("climb-")?.parse::<f64>().ok();
+    a == b
+        || match (start(a), start(b)) {
+            (Some(a), Some(b)) => (a - b).abs() <= 50.0,
+            _ => false,
+        }
+}
+
 /// The fastest of `efforts` on segment `key` of route `route_id`.
 pub fn best<'a>(efforts: &'a [Effort], route_id: &str, key: &str) -> Option<&'a Effort> {
     efforts
         .iter()
-        .filter(|e| e.route_id == route_id && e.key == key)
+        .filter(|e| e.route_id == route_id && same(&e.key, key))
         .min_by(|a, b| a.secs.total_cmp(&b.secs))
 }
 
@@ -387,5 +400,14 @@ mod tests {
         assert!(best(&all, "col", "climb-100").is_none());
         assert_eq!(fmt_time(245.4), "4:05");
         assert_eq!(fmt_time(3751.0), "1:02:31");
+    }
+
+    #[test]
+    fn a_climb_that_moved_a_little_keeps_its_record() {
+        assert!(same("climb-1230", "climb-1230"));
+        assert!(same("climb-1230", "climb-1210"));
+        assert!(!same("climb-1230", "climb-1700"));
+        assert!(same("lap", "lap"));
+        assert!(!same("lap", "climb-0"));
     }
 }
