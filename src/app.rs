@@ -62,6 +62,11 @@ enum Tab {
 /// Seconds of pedalling before a ride starts by itself (auto-start).
 const AUTO_START: f32 = 10.0;
 
+/// With no ride on and nothing touched for this long, the 3D view slows to
+/// a frame every `REST_FRAME`.
+const REST_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+const REST_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
+
 struct LinkInfo {
     name: String,
     link: Link,
@@ -301,6 +306,8 @@ pub struct App {
     /// The window was asked to close, at this moment, with rides on their
     /// way: it closes once they have gone (`closing_card`).
     closing: Option<Instant>,
+    /// When something last moved on the ride screen (`resting`).
+    stirred: Instant,
     /// What `Cmd::Riding` last told the devices.
     told_riding: bool,
     /// The selected route's segments (worked out once per route).
@@ -355,6 +362,8 @@ pub struct App {
     egui_ctx: egui::Context,
     remote: Option<crate::remote::Remote>,
     remote_url: String,
+    /// When this computer's address was last looked up for it.
+    remote_looked: Instant,
     remote_error: Option<String>,
     remote_pushed: Instant,
     settings_page: settings_ui::SettingsPage,
@@ -384,6 +393,9 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, depth_buffer: bool) -> App {
+        // Each start is a fresh one: Home opens at its top, not scrolled
+        // down to where it was left (a version before this one saved that).
+        cc.egui_ctx.memory_mut(|m| m.data.clear());
         theme::apply(&cc.egui_ctx);
         install_fallback_font(&cc.egui_ctx);
         // Drawn at 128 pixels so it stays sharp in the top bar at any scale.
@@ -490,6 +502,8 @@ impl App {
             orphans: None,
             closing: None,
             told_riding: false,
+            stirred: Instant::now(),
+            remote_looked: Instant::now(),
             segments: (String::new(), Vec::new()),
             seg_tracker: Default::default(),
             ride_efforts: Vec::new(),
@@ -785,7 +799,7 @@ impl App {
     }
 
     fn library(&self) -> Vec<Workout> {
-        let mut v = workout::builtin();
+        let mut v = workout::builtins().to_vec();
         v.extend(self.store.custom_workouts.iter().cloned());
         v
     }
@@ -833,9 +847,9 @@ impl App {
         self.store
             .custom_workouts
             .iter()
+            .chain(workout::builtins())
             .find(|w| w.id == id)
             .cloned()
-            .or_else(|| workout::builtin().into_iter().find(|w| w.id == id))
     }
 
     fn notify(&mut self, s: impl Into<String>) {
@@ -1172,6 +1186,23 @@ impl App {
         );
     }
 
+    /// Nobody is riding, or has touched anything for a while: the 3D view
+    /// goes on moving, but at a rate that lets the graphics card (and its
+    /// fan) rest. Any movement of the mouse, key or pedal ends it.
+    fn resting(&mut self, ctx: &egui::Context) -> bool {
+        let now = Instant::now();
+        let stirred = self.ride.state == ride::State::Running
+            || self.bench.is_some()
+            || self.finished.is_some()
+            || fresh(&self.metrics.power).unwrap_or(0.0) > 0.0
+            || fresh(&self.metrics.cadence).unwrap_or(0.0) > 0.0
+            || ctx.input(|i| !i.events.is_empty() || i.pointer.any_down());
+        if stirred {
+            self.stirred = now;
+        }
+        now.duration_since(self.stirred) >= REST_AFTER
+    }
+
     fn frame_wait(&self) -> std::time::Duration {
         if self.bench.is_some() {
             return std::time::Duration::ZERO;
@@ -1365,6 +1396,11 @@ struct RideDetails {
 // ----------------------------------------------------------------------
 
 impl eframe::App for App {
+    /// Scroll positions and the like are not kept (see `App::new`).
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     /// Ride timing, trainer control and saving live here rather than in `ui`
     /// because eframe keeps calling `logic` while the window is minimised.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -1610,8 +1646,17 @@ impl App {
             }
         }
 
-        if self.tab == Tab::Ride || self.ride.state == ride::State::Running {
-            ctx.request_repaint_after(self.frame_wait());
+        if self.tab == Tab::Ride {
+            let wait = self.frame_wait();
+            ctx.request_repaint_after(if self.resting(&ctx) {
+                wait.max(REST_FRAME)
+            } else {
+                wait
+            });
+        } else if self.ride.state == ride::State::Running {
+            // Another page while the ride goes on: its numbers, and the
+            // trainer kept up with, without drawing at the screen's rate.
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         } else {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }

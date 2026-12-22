@@ -679,10 +679,7 @@ impl App {
                     &mut cols[1],
                     charts::HR_ZONE_NAMES.iter().enumerate().map(|(i, name)| {
                         let (lo, hi) = hr_zones.range(i);
-                        (
-                            charts::hr_zone_color(i),
-                            format!("{name}: {lo:.0}–{hi:.0} bpm"),
-                        )
+                        (charts::hr_zone_color(i), format!("{name}: {lo}–{hi} bpm"))
                     }),
                 );
             });
@@ -1201,6 +1198,14 @@ impl App {
         if self.remote.is_none() {
             return;
         }
+        // The address changes with the network (or was not there yet when
+        // the app opened), so the code is kept up to date while it shows.
+        if self.remote_looked.elapsed().as_secs() >= 2 {
+            self.remote_looked = Instant::now();
+            if let Some(r) = &self.remote {
+                self.remote_url = r.url();
+            }
+        }
         let url = self.remote_url.clone();
         let connected = self.remote.as_ref().is_some_and(|r| r.phone_connected());
         let port = self.store.settings.remote_port;
@@ -1219,6 +1224,11 @@ impl App {
                     });
                     if connected {
                         ui.colored_label(Color32::from_rgb(110, 210, 130), "● Phone connected");
+                    } else if url.starts_with("http://localhost") {
+                        ui.colored_label(
+                            theme::WARN,
+                            "This computer isn't on a network yet: join the phone's Wi-Fi.",
+                        );
                     } else {
                         ui.label(RichText::new("Waiting for your phone…").weak());
                     }

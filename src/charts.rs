@@ -647,10 +647,15 @@ impl HrZones {
         self.starts.iter().rposition(|&s| hr >= s).unwrap_or(0)
     }
 
-    /// The bpm range of zone `z`.
-    pub fn range(&self, z: usize) -> (f32, f32) {
-        let hi = self.starts.get(z + 1).copied().unwrap_or(self.top);
-        (self.starts[z.min(4)], hi)
+    /// The whole beats a minute zone `z` covers, counted the way a ride
+    /// counts them (`zone`): each zone starts one above the last one's top.
+    pub fn range(&self, z: usize) -> (u32, u32) {
+        let lo = self.starts[z.min(4)].ceil() as u32;
+        let hi = match self.starts.get(z + 1) {
+            Some(next) => next.ceil() as u32 - 1,
+            None => self.top.round() as u32,
+        };
+        (lo, hi.max(lo))
     }
 }
 
@@ -1437,7 +1442,17 @@ mod tests {
         assert_eq!(by_max.zone(120.0), 1); // 63%
         assert_eq!(by_max.zone(160.0), 3); // 84%
         assert_eq!(by_max.zone(185.0), 4);
-        assert_eq!(by_max.range(4), (171.0, 190.0));
+        assert_eq!(by_max.range(4), (171, 190));
+        // No beat in two zones, and none left out.
+        for zones in [by_max, HrZones::from_threshold(175.0, 188.0)] {
+            for z in 0..5 {
+                let (lo, hi) = zones.range(z);
+                assert_eq!((zones.zone(lo as f32), zones.zone(hi as f32)), (z, z));
+                if z > 0 {
+                    assert_eq!(lo, zones.range(z - 1).1 + 1);
+                }
+            }
+        }
         // Threshold 165 bpm: Z2 from 114, Z3 from 139, Z4 from 157, Z5 from 175.
         let by_lthr = HrZones::from_threshold(165.0, 190.0);
         assert_eq!(by_lthr.zone(110.0), 0);
@@ -1445,7 +1460,7 @@ mod tests {
         assert_eq!(by_lthr.zone(150.0), 2);
         assert_eq!(by_lthr.zone(165.0), 3);
         assert_eq!(by_lthr.zone(180.0), 4);
-        assert_eq!(by_lthr.range(4).1, 190.0);
+        assert_eq!(by_lthr.range(4).1, 190);
         assert_eq!(power_zone(0.5), 0);
         assert_eq!(power_zone(0.88), 2);
         assert_eq!(power_zone(1.0), 3);

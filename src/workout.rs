@@ -951,6 +951,13 @@ fn w(id: &str, name: &str, category: Category, description: &str, steps: Vec<Ste
     }
 }
 
+/// The built-in workouts, made once: the calendar looks one up for every
+/// entry of every frame.
+pub fn builtins() -> &'static [Workout] {
+    static ALL: std::sync::OnceLock<Vec<Workout>> = std::sync::OnceLock::new();
+    ALL.get_or_init(builtin)
+}
+
 pub fn builtin() -> Vec<Workout> {
     use Category::*;
     let mut v = vec![

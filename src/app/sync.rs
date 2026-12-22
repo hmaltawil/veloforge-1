@@ -566,13 +566,12 @@ impl App {
                 }
             }
             match self.store.plan.iter_mut().find(|p| p.workout_id == id) {
-                Some(p) => p.date = event.date,
-                None => self.store.plan.push(PlannedWorkout {
-                    date: event.date,
-                    workout_id: id,
-                    done: false,
-                    skipped: false,
-                }),
+                Some(p) => p.follow(event.date),
+                None => {
+                    let mut p = PlannedWorkout::new(event.date, id);
+                    p.follow(event.date);
+                    self.store.plan.push(p);
+                }
             }
         }
         // Forget downloaded workouts nothing refers to any more.

@@ -262,9 +262,9 @@ impl App {
                     random = ui
                         .selectable_label(false, "+ New random route")
                         .on_hover_text(format!(
-                            "{}, {} km, {} (change these in Settings → Routes)",
+                            "{}, {}, {} (change these in Settings → Routes)",
                             r.scenery.label(),
-                            r.km,
+                            units.fmt_distance(r.km as f64 * 1000.0, 0),
                             r.hills.label().to_lowercase()
                         ))
                         .clicked();
@@ -280,14 +280,16 @@ impl App {
         }
         let current = &self.routes[self.route_idx];
         let mut reversed = current.is_reversed();
-        let turn = ui.toggle_value(&mut reversed, "Reverse").on_hover_text(
-            if current.shape() == route::Shape::Loop {
+        // Framed also while it is off, so it reads as a button.
+        let turn = ui
+            .add(egui::Button::selectable(reversed, "Reverse").frame_when_inactive(true))
+            .on_hover_text(if current.shape() == route::Shape::Loop {
                 "Ride the loop the other way round"
             } else {
                 "Ride from the finish back to the start"
-            },
-        );
-        if turn.changed() {
+            });
+        if turn.clicked() {
+            reversed = !reversed;
             let base = current.base_id().to_string();
             self.choose_route(if reversed {
                 format!("{base}{}", route::REVERSED)

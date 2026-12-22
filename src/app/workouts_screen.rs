@@ -184,12 +184,9 @@ impl App {
                         ui.label(RichText::new("Schedule on").color(theme::TEXT_DIM));
                         date_picker(ui, &mut self.schedule_date);
                         if ui.button("Add to calendar").clicked() {
-                            self.store.plan.push(PlannedWorkout {
-                                date: self.schedule_date,
-                                workout_id: id.clone(),
-                                done: false,
-                                skipped: false,
-                            });
+                            self.store
+                                .plan
+                                .push(PlannedWorkout::new(self.schedule_date, id.clone()));
                             self.mark_dirty();
                             self.notify(format!(
                                 "Scheduled {} on {}",

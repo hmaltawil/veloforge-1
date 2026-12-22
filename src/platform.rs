@@ -18,9 +18,15 @@ pub fn open(path: impl AsRef<Path>) {
     let program = "open";
     #[cfg(not(any(windows, target_os = "macos")))]
     let program = "xdg-open";
-    let _ = std::process::Command::new(program)
+    if let Ok(mut child) = std::process::Command::new(program)
         .arg(path.as_ref())
-        .spawn();
+        .spawn()
+    {
+        // Waited for, so it does not linger as a zombie.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
 }
 
 /// Fonts with arrows, check marks and dots that egui's own fonts lack, most
@@ -113,11 +119,22 @@ pub fn firewall_hint(_port: u16) -> (&'static str, String) {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn firewall_hint(port: u16) -> (&'static str, String) {
+    // Ubuntu, Mint and Pop!_OS come with ufw, Fedora and openSUSE with
+    // firewalld.
+    let there = |program: &str| {
+        ["/usr/sbin", "/usr/bin", "/sbin", "/bin"]
+            .iter()
+            .any(|dir| Path::new(dir).join(program).exists())
+    };
     (
         "Check that the phone is on the same Wi-Fi. If it is, the firewall may be \
          blocking it; allow the port with:",
-        format!(
-            "sudo firewall-cmd --add-port={port}/tcp --permanent && sudo firewall-cmd --reload"
-        ),
+        if there("ufw") && !there("firewall-cmd") {
+            format!("sudo ufw allow {port}/tcp")
+        } else {
+            format!(
+                "sudo firewall-cmd --add-port={port}/tcp --permanent && sudo firewall-cmd --reload"
+            )
+        },
     )
 }
