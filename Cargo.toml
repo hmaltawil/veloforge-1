@@ -66,8 +66,9 @@ section = "misc"
 priority = "optional"
 depends = "$auto"
 # Loaded when the app starts, so not found by $auto: the window (X11 or
-# Wayland), OpenGL, Bluetooth and ALSA for the sounds.
-recommends = "libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libgl1, libegl1, bluez, libasound2, pipewire-alsa | pulseaudio-utils | libasound2-plugins"
+# Wayland), OpenGL, Bluetooth and ALSA for the sounds (libasound2t64 is its
+# name since Ubuntu 24.04 and Debian 13).
+recommends = "libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libgl1, libegl1, bluez, libasound2t64 | libasound2, pipewire-alsa | pulseaudio-utils | libasound2-plugins"
 assets = [
     ["target/release/veloforge", "usr/bin/", "755"],
     ["packaging/veloforge.desktop", "usr/share/applications/", "644"],
