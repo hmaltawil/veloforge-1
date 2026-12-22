@@ -533,7 +533,7 @@ impl Mixer {
             hollow,
             0.55,
             900.0 + 130.0 * air,
-            bike * 0.36 * push,
+            bike * 0.2 * push,
             pan,
         );
         self.rumble.add(
@@ -541,7 +541,7 @@ impl Mixer {
             95.0,
             0.7,
             240.0,
-            bike * 0.5 * push * (0.6 + 0.8 * gust),
+            bike * 0.28 * push * (0.6 + 0.8 * gust),
             -pan,
         );
 
