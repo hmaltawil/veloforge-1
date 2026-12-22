@@ -339,9 +339,8 @@ impl App {
                     }
                     if ui.button("Save log to file").clicked() {
                         let text: Vec<&str> = self.log.iter().rev().map(|s| s.as_str()).collect();
-                        let path = std::env::var_os("HOME")
-                            .map(std::path::PathBuf::from)
-                            .unwrap_or_default()
+                        let path = directories::UserDirs::new()
+                            .map_or(self.paths.data.clone(), |u| u.home_dir().to_path_buf())
                             .join("veloforge-log.txt");
                         self.toast = Some(match std::fs::write(&path, text.join("\n")) {
                             Ok(()) => (format!("Log saved to {}", path.display()), Instant::now()),
@@ -538,6 +537,11 @@ impl App {
                 let caps: Vec<&str> = l.caps.iter().map(|c| c.label()).collect();
                 if !caps.is_empty() {
                     ui.label(RichText::new(format!("·  {}", caps.join(" · "))).color(theme::TEXT_FAINT));
+                }
+                if let Some(b) = l.battery.filter(|_| l.link == Link::Connected) {
+                    ui.label(RichText::new(format!("·  battery {b}%")).color(
+                        if b <= BATTERY_LOW { theme::WARN } else { theme::TEXT_FAINT },
+                    ));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if l.link != Link::Disconnected && id != SIM_ID {

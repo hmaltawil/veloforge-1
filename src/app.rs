@@ -67,7 +67,12 @@ struct LinkInfo {
     link: Link,
     caps: Vec<Capability>,
     controllable: bool,
+    /// Its battery, in percent, if it says.
+    battery: Option<u8>,
 }
+
+/// A battery this low (percent) is worth a word before a long ride.
+const BATTERY_LOW: u8 = 15;
 
 #[derive(Clone)]
 struct Metric {
@@ -280,6 +285,8 @@ pub struct App {
     strava_busy: bool,
     /// Rides (by file) on their way to Strava.
     strava_pending: Vec<String>,
+    /// What `Cmd::Riding` last told the devices.
+    told_riding: bool,
     /// The selected route's segments (worked out once per route).
     segments: (String, Vec<crate::segment::Segment>),
     seg_tracker: crate::segment::Tracker,
@@ -457,6 +464,7 @@ impl App {
             strava_status: None,
             strava_busy: false,
             strava_pending: Vec::new(),
+            told_riding: false,
             segments: (String::new(), Vec::new()),
             seg_tracker: Default::default(),
             ride_efforts: Vec::new(),
@@ -981,6 +989,7 @@ impl App {
                         link,
                         caps: vec![],
                         controllable: false,
+                        battery: None,
                     });
                     let was_controlling = entry.controllable && entry.link == Link::Connected;
                     entry.name = name;
@@ -995,6 +1004,17 @@ impl App {
                     } else if was_controlling && self.ride.state == ride::State::Running {
                         self.cue(Cue::Alert);
                         self.notify(format!("{name} disconnected — reconnecting…"));
+                    }
+                }
+                Event::Battery { id, percent } => {
+                    let Some(l) = self.links.get_mut(&id) else {
+                        continue;
+                    };
+                    let before = l.battery.replace(percent);
+                    if percent <= BATTERY_LOW && before.is_none_or(|b| b > BATTERY_LOW) {
+                        let msg = format!("{}: battery low ({percent}%)", l.name);
+                        self.log_line(msg.clone());
+                        self.notify(msg);
                     }
                 }
                 Event::Calibration(c) => self.on_calibration(c),
@@ -1187,6 +1207,11 @@ impl App {
         }
         if let Some(c) = control {
             self.dev.send(Cmd::Control(c));
+        }
+        let riding = self.ride.state == ride::State::Running;
+        if riding != self.told_riding {
+            self.told_riding = riding;
+            self.dev.send(Cmd::Riding(riding));
         }
         // A ride with the simulator on at any point is practice, even with
         // a real trainer connected too.
@@ -1388,9 +1413,15 @@ impl eframe::App for App {
         if self.ride_active() && self.ride.samples.len() >= 10 {
             self.finish_ride();
         }
-        self.dev.send(Cmd::Control(devices::Control::Grade(0.0)));
         if self.dirty {
             self.save_now();
+        }
+        if self
+            .links
+            .iter()
+            .any(|(id, l)| id != SIM_ID && l.link != Link::Disconnected)
+        {
+            self.dev.quit();
         }
         // Closing waits for the files still being written.
         self.disk.flush();
