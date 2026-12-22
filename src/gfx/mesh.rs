@@ -8,10 +8,14 @@ use super::math::*;
 pub const VERTEX_STRIDE: usize = 10;
 
 pub const MAT_MATT: f32 = 0.0;
+/// Otherworld's banded stone, coloured where it stands by its shader.
+pub const MAT_STONE: f32 = 0.25;
 pub const MAT_WINDOW: f32 = 1.0;
 /// Paper screens (shoji): matt by day, lit from inside after dark.
 pub const MAT_PAPER: f32 = 1.25;
 pub const MAT_LAMP: f32 = 2.0;
+/// Otherworld's crystal: polished, and lit from inside.
+pub const MAT_CRYSTAL: f32 = 2.25;
 pub const MAT_GLOSS: f32 = 3.0;
 pub const MAT_REFLECTOR: f32 = 4.0;
 pub const MAT_LEAF: f32 = 5.0;
@@ -19,6 +23,10 @@ pub const MAT_LEAF: f32 = 5.0;
 pub const MAT_FABRIC: f32 = 7.0;
 /// Chimney smoke, which the object shader moves (see `OBJECT_VS`).
 pub const MAT_SMOKE: f32 = 8.0;
+/// Otherworld's see-through things (`VEIL_FS`): the film of light across a
+/// ring, and falling water.
+pub const MAT_FILM: f32 = 10.0;
+pub const MAT_FALL: f32 = 11.0;
 
 /// A place and three unit directions: forward, up and right.
 #[derive(Debug, Clone, Copy)]

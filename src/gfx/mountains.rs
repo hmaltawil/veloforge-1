@@ -24,6 +24,8 @@ pub enum Kind {
     /// Green, rounded mountains, and one great volcano rising alone above
     /// them, snow on its upper slopes.
     Japan,
+    /// Otherworld's: horns of banded stone, sheer and close together.
+    Otherworld,
 }
 
 /// The mountains around one route.
@@ -63,7 +65,9 @@ impl Params {
         match self.kind {
             Kind::Alpine => self.min_ele - 80.0,
             Kind::Hills => self.min_ele - 30.0,
-            Kind::Lake | Kind::Japan => self.water.unwrap_or(self.min_ele) - 15.0,
+            Kind::Lake | Kind::Japan | Kind::Otherworld => {
+                self.water.unwrap_or(self.min_ele) - 15.0
+            }
             // Open sea between the islands.
             Kind::Coast => self.water.unwrap_or(self.min_ele) - 90.0,
         }
@@ -78,6 +82,7 @@ impl Params {
             Kind::Hills => 380.0 + 0.6 * climb,
             Kind::Coast => 420.0 + 0.6 * climb,
             Kind::Japan => 900.0 + 0.6 * climb,
+            Kind::Otherworld => 1500.0 + 0.6 * climb,
         }
     }
 
@@ -91,6 +96,7 @@ impl Params {
             Kind::Coast => self.floor() + 0.55 * self.relief(),
             // Bare volcanic rock above it on the volcano.
             Kind::Japan => self.floor() + 900.0,
+            Kind::Otherworld => self.floor() + 0.28 * self.relief(),
         }
     }
 
@@ -101,7 +107,7 @@ impl Params {
             Kind::Alpine => self.snow,
             // Only the highest tops.
             Kind::Lake => self.floor() + 0.8 * self.relief(),
-            Kind::Hills | Kind::Coast => 1.0e9,
+            Kind::Hills | Kind::Coast | Kind::Otherworld => 1.0e9,
             // The volcano's upper half: above every other top.
             Kind::Japan => self.floor() + 0.55 * VOLCANO_HEIGHT,
         }
@@ -140,6 +146,13 @@ pub fn height(p: &Params, x: f64, z: f64, dist: f64) -> f64 {
             let b = 0.5 + 0.5 * fbm(wx / 2600.0, wz / 2600.0, 5, s + 4);
             0.75 * (1.0 - (1.0 - b) * (1.0 - b))
                 + 0.35 * ridged(wx / 6000.0, wz / 6000.0, 4, 0.45, s + 6)
+        }
+        Kind::Otherworld => {
+            // Horns: the ridges' crests drawn up into points where two of
+            // them cross, over low broken ground.
+            let a = ridged(wx / 3600.0, wz / 3600.0, 4, 0.45, s + 4);
+            let b = ridged(wx / 2300.0 + 3.1, wz / 2300.0, 3, 0.45, s + 6);
+            0.14 + 1.5 * a * a * (0.25 + 0.75 * b * b)
         }
     };
     let rise = match p.kind {

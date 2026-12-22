@@ -40,6 +40,10 @@ pub struct Spec {
     pub buildings: Buildings,
     pub planting: Planting,
     pub look: Look,
+    /// Another world altogether: its own sky, ground, road and light
+    /// (`gfx/other_shaders.rs`), and the great things that stand and hang
+    /// along its roads (`gfx/wonders.rs`).
+    pub otherworld: bool,
     pub routes: RouteStyle,
     /// The simple 3D view (no detailed graphics).
     pub simple: Simple,
@@ -114,6 +118,8 @@ pub enum LandShape {
     Rounded,
     /// Sharp ridges between valleys.
     Ridged,
+    /// Hills in level steps with banks of bare stone between them.
+    Terraced,
 }
 
 /// What grows and stands in the land.
@@ -139,6 +145,9 @@ pub enum Tree {
     JapaneseMaple,
     Cedar,
     BlackPine,
+    Bell,
+    Clock,
+    Plate,
 }
 
 /// How the trees are planted.
@@ -151,6 +160,10 @@ pub enum Planting {
     /// avenues along stretches of road, black pines along the lake shore,
     /// tea fields on gentle slopes; open land left open.
     Japanese,
+    /// Otherworld's: bell trees in groves each of its own colour, plate
+    /// trees in the deep woods, dandelion clocks in the open, reeds and
+    /// curled fronds along the road and the shore, crystals on the banks.
+    Otherworld,
 }
 
 /// The buildings along the road.
@@ -232,6 +245,7 @@ impl Scenery {
             Scenery::Alpine => &ALPINE,
             Scenery::Coast => &COAST,
             Scenery::Japan => &JAPAN,
+            Scenery::Otherworld => &OTHERWORLD,
         }
     }
 }
@@ -272,6 +286,7 @@ const HILLS: Spec = Spec {
         fog: 0.00125,
         grass: [[0.036, 0.09, 0.02], [0.08, 0.15, 0.036], [0.16, 0.16, 0.06]],
     },
+    otherworld: false,
     routes: RouteStyle {
         names: (
             &[
@@ -351,6 +366,7 @@ const LAKE: Spec = Spec {
             [0.135, 0.16, 0.058],
         ],
     },
+    otherworld: false,
     routes: RouteStyle {
         names: (
             &[
@@ -429,6 +445,7 @@ const ALPINE: Spec = Spec {
             [0.125, 0.165, 0.065],
         ],
     },
+    otherworld: false,
     routes: RouteStyle {
         names: (
             &[
@@ -507,6 +524,7 @@ const COAST: Spec = Spec {
             [0.21, 0.185, 0.08],
         ],
     },
+    otherworld: false,
     routes: RouteStyle {
         names: (
             &[
@@ -589,6 +607,7 @@ const JAPAN: Spec = Spec {
             [0.15, 0.17, 0.068],
         ],
     },
+    otherworld: false,
     routes: RouteStyle {
         names: (
             &[
@@ -624,5 +643,90 @@ const JAPAN: Spec = Spec {
         rocky: false,
         trees: 50,
         pines: (5, 3),
+    },
+};
+
+const OTHERWORLD: Spec = Spec {
+    label: "Otherworld",
+    water: Water::Lake,
+    land: Land {
+        shape: LandShape::Terraced,
+        height: 88.0,
+        size: 520.0,
+        near: 0.35,
+        growth: 420.0,
+    },
+    mountains: mountains::Kind::Otherworld,
+    snow: false,
+    fields: false,
+    paddies: false,
+    fences: false,
+    walled: 0..0,
+    plants: Plants {
+        trees: &[(Tree::Clock, 0.3), (Tree::Plate, 0.5), (Tree::Bell, 1.0)],
+        bushes: 0.0,
+        rocks: 0.0,
+        bales: 0.0,
+    },
+    buildings: Buildings::None,
+    planting: Planting::Otherworld,
+    look: Look {
+        // Violet-blue overhead, down to rose and pale gold.
+        sky_top: [14, 44, 158],
+        sky_horizon: [255, 188, 150],
+        sun: [1.24, 1.02, 0.78],
+        fog: 0.00034,
+        // Blue-green moss, and mauve where it is dry.
+        grass: [
+            [0.008, 0.075, 0.08],
+            [0.028, 0.165, 0.145],
+            [0.27, 0.1, 0.2],
+        ],
+    },
+    otherworld: true,
+    routes: RouteStyle {
+        names: (
+            &[
+                "Halo", "Lumen", "Echo", "Astra", "Umbra", "Vesper", "Nimbus", "Cinder", "Aurora",
+                "Zephyr", "Solace", "Prism",
+            ],
+            &[
+                " Reach",
+                " Drift",
+                " Rise",
+                " Shallows",
+                " Terraces",
+                " Arc",
+                " Expanse",
+                " Deep",
+            ],
+        ),
+        base_ele: 90.0,
+        bends_per_km: (0.9, 1.6),
+        bend_angles: (0.3, 1.5),
+        bend_radii: (60.0, 300.0),
+        side_hills: 34.0,
+    },
+    simple: Simple {
+        sky_top: [52, 60, 158],
+        sky_horizon: [255, 202, 176],
+        haze: [232, 186, 172],
+        grass_a: [38, 128, 122],
+        grass_b: [34, 116, 114],
+        road: [58, 58, 74],
+        shoulder: [168, 146, 142],
+        mtn_far: [178, 134, 150],
+        mtn_near: [96, 92, 122],
+        mtn_top: [222, 184, 170],
+        // Coral bells and violet plates.
+        tree_a: [214, 96, 84],
+        tree_b: [104, 84, 158],
+        trunk: [168, 150, 164],
+        water: [30, 132, 146],
+        rock: [176, 124, 108],
+        mountains: 1.7,
+        rocky: true,
+        trees: 38,
+        pines: (5, 0),
     },
 };

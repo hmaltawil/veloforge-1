@@ -20,7 +20,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 
 **Ride**
 
-- **A 3D world**: farmland, lakes, mountains, an island coast, a hairpin climb and the Japanese countryside, by day, at sunset or at night, in any weather.
+- **A 3D world**: farmland, lakes, mountains, an island coast, a hairpin climb, the Japanese countryside and Otherworld, a moon of a ringed planet that lights up as you pedal, by day, at sunset or at night, in any weather.
 - **Your rider** on an aero road bike, in the kit colours you choose, climbing out of the saddle and tucking on descents.
 - **Routes**: the built-in ones, a random route whenever you like, or any `.gpx`, `.tcx` or `.fit` course. Every climb is a timed segment.
 - **Ride with someone**: a pacer or a ghost of your best ride, and draft behind them.
@@ -265,6 +265,7 @@ VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/gfx/` | OpenGL 3D world: terrain generation, meshes, shaders, renderer (shadow maps, HDR, post-processing) |
 | `src/gfx/terrain.rs` | The land and road bed, where trees and objects stand, and each kind of object (`OBJECTS`: its group, size and model) |
 | `src/gfx/japanese.rs` | The Japanese countryside's models: cherry, Japanese maple, cedar, cloud-pruned black pine, thatched farmhouse, shrine gate, stone lantern, five-storey pagoda |
+| `src/gfx/otherworld.rs`, `other_shaders.rs`, `wonders.rs` | Otherworld's models (bell trees, islands, spires, rings), its own shaders (sky, land, road, waterfalls), and where its great things stand along a route |
 | `src/gfx/body.rs` | The rider: a sculpted body bent by a skeleton |
 | `src/app/hud.rs` | The glass panels over the 3D view |
 | `src/theme.rs` | Colours, typefaces (Inter, in `assets/fonts/`) and widget styling |

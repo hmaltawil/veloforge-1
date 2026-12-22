@@ -5,6 +5,7 @@
 use super::fields;
 use super::flora::{Cover, Palette, Spot};
 use super::mountains;
+use super::wonders::{self, Wonder};
 use crate::route::{Route, STEP};
 use crate::scenery::{Buildings, LandShape, Planting, Water};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -31,7 +32,7 @@ pub struct Tile {
 pub const INSTANCE_STRIDE: usize = 9;
 
 /// Kinds of scattered object, indexing [`TerrainData::instances`].
-pub const KINDS: usize = 22;
+pub const KINDS: usize = 29;
 pub const PINE: usize = 0;
 pub const BROADLEAF: usize = 1;
 pub const ROCK: usize = 2;
@@ -54,6 +55,13 @@ pub const TORII: usize = 18;
 pub const TORO: usize = 19;
 pub const PAGODA: usize = 20;
 pub const TEA: usize = 21;
+pub const BELL: usize = 22;
+pub const CLOCK: usize = 23;
+pub const PLATE: usize = 24;
+pub const CURL: usize = 25;
+pub const REEDS: usize = 26;
+pub const CRYSTAL: usize = 27;
+pub const MONOLITH: usize = 28;
 
 /// How the renderer treats a kind of scattered object.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,7 +104,7 @@ pub struct ObjectKind {
 /// new kind is a number, an entry here, and where it is placed (in
 /// `RouteGeo::scatter` or alongside it); the renderer draws it from this.
 pub const OBJECTS: [ObjectKind; KINDS] = {
-    use super::{buildings, fields, japanese, mesh};
+    use super::{buildings, fields, japanese, mesh, otherworld};
     const fn kind(group: Group, reach: Reach, model: fn() -> mesh::Mesh) -> ObjectKind {
         ObjectKind {
             group,
@@ -140,6 +148,23 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
             model: japanese::tea_row,
             draw_to: Some(300.0),
         },
+        kind(Group::Tree, Reach::Height, otherworld::bell_tree),
+        kind(Group::Tree, Reach::Height, otherworld::clock_tree),
+        kind(Group::Tree, Reach::Height, otherworld::plate_tree),
+        ObjectKind {
+            group: Group::Bush,
+            reach: Reach::Height,
+            model: otherworld::curl,
+            draw_to: Some(320.0),
+        },
+        ObjectKind {
+            group: Group::Bush,
+            reach: Reach::Height,
+            model: otherworld::reeds,
+            draw_to: Some(260.0),
+        },
+        kind(Group::Still, Reach::Height, otherworld::crystal),
+        kind(Group::Building, Reach::Scaled(9.0), otherworld::monolith),
     ]
 };
 
@@ -224,6 +249,27 @@ fn plant(
         tint * (0.9 - 0.3 * warm),
     ]);
     shadows.extend_from_slice(&[rx, ground(x, z) as f32 + 0.08, rz, width as f32 * 0.5]);
+}
+
+/// `plant` with a tint of its own for each colour.
+#[allow(clippy::too_many_arguments)]
+fn plant_tinted(
+    out: &mut [Vec<f32>; KINDS],
+    shadows: &mut Vec<f32>,
+    kind: usize,
+    at: (f32, f32),
+    ground: &dyn Fn(f64, f64) -> f64,
+    spot: (f64, f64),
+    height: f64,
+    width: f64,
+    turn: f64,
+    tint: [f32; 3],
+) {
+    plant(
+        out, shadows, kind, at, ground, spot, height, width, turn, 1.0, 0.0,
+    );
+    let n = out[kind].len();
+    out[kind][n - 3..].copy_from_slice(&tint);
 }
 
 /// Where Japan's volcano stands for a route through `pts`: beyond the
@@ -463,6 +509,8 @@ pub struct RouteGeo {
     /// Where pagodas stand, each in a grove of its own: no paddies and no
     /// wild woods on its grounds, only the trees planted round it.
     groves: Vec<[f64; 2]>,
+    /// Otherworld's great things, for the whole route (`wonders.rs`).
+    pub wonders: Arc<Vec<Wonder>>,
 }
 
 impl RouteGeo {
@@ -514,7 +562,11 @@ impl RouteGeo {
             farms: Vec::new(),
             views: Vec::new(),
             groves: Vec::new(),
+            wonders: Default::default(),
         };
+        if spec.otherworld {
+            geo.wonders = Arc::new(wonders::place(&geo, water_side));
+        }
         // The farms: first where the buildings go on the land as it is, and
         // a level pad for each at the average height of its ground; then
         // again on the levelled land, with their gardens.
@@ -1084,6 +1136,17 @@ impl RouteGeo {
                 }
                 land.height * ridge * ridge * (land.near + far / land.growth)
             }
+            LandShape::Terraced => {
+                let hill = land.height
+                    * (0.15 + 0.85 * (0.5 + 0.5 * fbm(x / land.size, z / land.size, 4, s)).powi(2))
+                    * (land.near + far / land.growth);
+                // Steps some 13 m high, their edges winding: nearly level,
+                // then a bank of stone up to the next.
+                let step = 13.0;
+                let at = hill / step + 0.5 * fbm(x / 130.0, z / 130.0, 3, s + 21);
+                let f = at - at.floor();
+                step * (at.floor() + 0.16 * f + 0.84 * smoothstep(0.62, 0.94, f)).max(0.0)
+            }
             LandShape::Rounded => {
                 land.height
                     * (0.4 + 0.6 * (0.5 + 0.5 * fbm(x / land.size, z / land.size, 5, s)))
@@ -1161,6 +1224,7 @@ impl RouteGeo {
             verts,
             indices,
             mountains,
+            wonders: self.wonders.clone(),
             route_id: self.route.id.clone(),
         }
     }
@@ -2210,6 +2274,242 @@ impl RouteGeo {
         true
     }
 
+    /// The colour of the grove at (`x`, `z`): the same for some way round,
+    /// each tree a shade of it.
+    fn grove(&self, x: f64, z: f64, own: f64) -> [f32; 3] {
+        let v = 0.5 + 0.8 * fbm(x / 420.0 + 9.0, z / 420.0, 2, self.seed + 61);
+        super::otherworld::grove_tint(((v + 0.07 * (own - 0.5)).clamp(0.0, 0.999)) as f32)
+    }
+
+    /// Whether something `r` across at (`x`, `z`) would touch a ring over
+    /// the road, or stand in the way of seeing through it.
+    fn by_a_gate(&self, x: f64, z: f64, r: f64) -> bool {
+        self.wonders.iter().any(|w| {
+            w.model == wonders::GATE
+                && (x - w.at[0]).hypot(z - w.at[2]) < super::otherworld::GATE_REACH as f64 + 4.0 + r
+        })
+    }
+
+    /// What grows in one cell of Otherworld's land, at (`x`, `z`).
+    #[allow(clippy::too_many_arguments)]
+    fn other_cell(
+        &self,
+        palette: &Palette,
+        (x, z): (f64, f64),
+        spot: &Spot,
+        ground: &dyn Fn(f64, f64) -> f64,
+        rel: &dyn Fn(f64, f64) -> (f32, f32),
+        rng: &mut Rng,
+        out: &mut [Vec<f32>; KINDS],
+        shadows: &mut Vec<f32>,
+    ) {
+        let r = rng.next();
+        let e = 4.0;
+        let slope = (ground(x + e, z) - ground(x - e, z))
+            .hypot(ground(x, z + e) - ground(x, z - e))
+            / (2.0 * e);
+        let trees = 0.012 + 0.34 * spot.forest;
+        let shade = 0.82 + 0.34 * rng.next() as f32;
+        if r < trees && slope < 0.55 {
+            let t = palette.tree(spot, || rng.next());
+            let big = rng.next();
+            // By the road the great ones lean over it.
+            let height = t.height * (0.6 + 0.5 * rng.next() + 0.75 * big * big * big);
+            let width = height * t.width * (0.9 + 0.25 * rng.next());
+            if spot.dist < 7.5 + 0.12 * width || self.by_a_gate(x, z, 0.4 * width) {
+                return;
+            }
+            let tint = match t.kind {
+                BELL => self.grove(x, z, rng.next()),
+                // Plates from blue-green to violet.
+                PLATE => {
+                    let v = rng.next() as f32;
+                    [0.8 + 0.9 * v, 1.1 - 0.35 * v, 0.9 + 0.5 * v]
+                }
+                _ => [1.0; 3],
+            };
+            plant_tinted(
+                out,
+                shadows,
+                t.kind,
+                rel(x, z),
+                ground,
+                (x, z),
+                height,
+                width,
+                rng.next(),
+                tint.map(|c| c * shade),
+            );
+        } else if r < trees + 0.05 + 0.1 * spot.forest && slope < 0.5 && spot.dist > 10.0 {
+            // Fronds and reeds, in little companies.
+            let kind = if rng.next() < 0.6 { CURL } else { REEDS };
+            for _ in 0..1 + (rng.next() * 3.0) as usize {
+                let (px, pz) = (x + 5.0 * (rng.next() - 0.5), z + 5.0 * (rng.next() - 0.5));
+                let height = if kind == CURL {
+                    1.4 + 3.6 * rng.next().powi(2)
+                } else {
+                    1.2 + 1.3 * rng.next()
+                };
+                self.small(kind, (px, pz), height, 0.95, rng, ground, rel, out);
+            }
+        } else if slope > 0.42 && r > 0.72 {
+            // Crystals break out of the banks.
+            let height = 0.8 + 4.2 * rng.next().powi(3);
+            self.small(CRYSTAL, (x, z), height, 1.0, rng, ground, rel, out);
+        } else if r > 0.9992 && slope < 0.3 && spot.dist > 24.0 {
+            let (rx, rz) = rel(x, z);
+            let foot = lowest(ground, x, z, 1.6) as f32;
+            let size = (0.9 + 0.9 * rng.next()) as f32;
+            let rot = (rng.next() * std::f64::consts::TAU) as f32;
+            out[MONOLITH].extend_from_slice(&[rx, foot, rz, rot, size, size, 1.0, 1.0, 1.0]);
+            shadows.extend_from_slice(&[rx, ground(x, z) as f32 + 0.08, rz, 2.4]);
+        }
+    }
+
+    /// A small thing of `kind`, `height` tall and `wide` times as wide.
+    #[allow(clippy::too_many_arguments)]
+    fn small(
+        &self,
+        kind: usize,
+        (x, z): (f64, f64),
+        height: f64,
+        wide: f64,
+        rng: &mut Rng,
+        ground: &dyn Fn(f64, f64) -> f64,
+        rel: &dyn Fn(f64, f64) -> (f32, f32),
+        out: &mut [Vec<f32>; KINDS],
+    ) {
+        let width = height * wide * (0.85 + 0.4 * rng.next());
+        let rot = (rng.next() * std::f64::consts::TAU) as f32;
+        let tint = 0.8 + 0.4 * rng.next() as f32;
+        let warm = 1.0 + 1.6 * (rng.next() as f32).powi(4);
+        let near = self.nearest(x, z).dist;
+        if near < 6.2 + 0.4 * width || !self.room_to_stand(x, z, 0.4 * width, ground) {
+            return;
+        }
+        let (rx, rz) = rel(x, z);
+        let foot = lowest(ground, x, z, BUSH_FOOT * width) as f32;
+        out[kind].extend_from_slice(&[
+            rx,
+            foot - 0.05,
+            rz,
+            rot,
+            width as f32,
+            height as f32,
+            tint * warm,
+            tint,
+            tint,
+        ]);
+    }
+
+    /// Along Otherworld's road: companies of reeds and fronds close beside
+    /// it, monoliths in pairs before each ring, avenues of great bell trees
+    /// here and there, and reeds along the lake.
+    fn other_roadside(
+        &self,
+        (x0, z0, size): (f64, f64, f64),
+        ground: &dyn Fn(f64, f64) -> f64,
+        rel: &dyn Fn(f64, f64) -> (f32, f32),
+        out: &mut [Vec<f32>; KINDS],
+        shadows: &mut Vec<f32>,
+    ) {
+        let route = &self.route;
+        let inside = |x: f64, z: f64| x >= x0 && x < x0 + size && z >= z0 && z < z0 + size;
+        let beside = |d: f64, lateral: f64| {
+            let p = route.at(d);
+            (
+                p.x + lateral * p.heading.cos(),
+                p.z - lateral * p.heading.sin(),
+            )
+        };
+        let piece = 40.0;
+        for k in 0..(route.span() / piece) as i64 {
+            let d = k as f64 * piece;
+            let p = route.at(d);
+            if p.x < x0 - 80.0
+                || p.x > x0 + size + 80.0
+                || p.z < z0 - 80.0
+                || p.z > z0 + size + 80.0
+            {
+                continue;
+            }
+            for side in [-1.0f64, 1.0] {
+                let mut rng = Rng(hash2(k, side as i64, self.seed + 313));
+                let company = 0.5 + 0.9 * fbm(d / 260.0, side * 3.0, 2, self.seed + 71);
+                let n = (company.max(0.0) * 5.0 * rng.next()) as usize;
+                let shore = side == self.water_side && self.water_level.is_some();
+                let kind = if shore || rng.next() < 0.45 {
+                    REEDS
+                } else {
+                    CURL
+                };
+                for _ in 0..n {
+                    let (at, off) = (d + piece * rng.next(), 6.9 + 7.0 * rng.next() * rng.next());
+                    let height = if kind == REEDS {
+                        0.8 + 1.1 * rng.next()
+                    } else {
+                        0.9 + 2.6 * rng.next().powi(2)
+                    };
+                    let (x, z) = beside(at, side * off);
+                    if inside(x, z) {
+                        self.small(kind, (x, z), height, 0.95, &mut rng, ground, rel, out);
+                    }
+                }
+                // Avenues: some stretches of 240 m have great trees on both
+                // sides, close enough for their bells to meet overhead.
+                let avenue = hash2(k.div_euclid(6), 5, self.seed + 91) % 9 < 2;
+                if avenue && !shore {
+                    for half in 0..2 {
+                        let at = d + (half as f64 + 0.25 + 0.5 * rng.next()) * piece / 2.0;
+                        let height = 17.0 + 11.0 * rng.next();
+                        let width = height * (0.95 + 0.2 * rng.next());
+                        let (x, z) = beside(at, side * (9.2 + 3.0 * rng.next()));
+                        let (own, turn) = (rng.next(), rng.next());
+                        let shade = 0.85 + 0.3 * rng.next() as f32;
+                        if !inside(x, z)
+                            || self.nearest(x, z).dist < 8.6
+                            || self.by_a_gate(x, z, 0.45 * width)
+                            || !self.room_to_stand(x, z, 2.0, ground)
+                        {
+                            continue;
+                        }
+                        let tint = self.grove(x, z, own).map(|c| c * shade);
+                        plant_tinted(
+                            out,
+                            shadows,
+                            BELL,
+                            rel(x, z),
+                            ground,
+                            (x, z),
+                            height,
+                            width,
+                            turn,
+                            tint,
+                        );
+                    }
+                }
+            }
+        }
+        for w in self.wonders.iter().filter(|w| w.model == wonders::GATE) {
+            let d = self.nearest(w.at[0], w.at[2]).d;
+            for (n, back) in [(0, 26.0), (1, 44.0)] {
+                for side in [-1.0, 1.0] {
+                    let (x, z) = beside(d - back, side * (10.5 + n as f64));
+                    if !inside(x, z) || !self.room_to_stand(x, z, 2.0, ground) {
+                        continue;
+                    }
+                    let (rx, rz) = rel(x, z);
+                    let foot = lowest(ground, x, z, 1.2) as f32;
+                    let size = 0.72 - 0.16 * n as f32;
+                    let rot = -route.at(d - back).heading as f32;
+                    out[MONOLITH]
+                        .extend_from_slice(&[rx, foot, rz, rot, size, size, 1.0, 1.0, 1.0]);
+                    shadows.extend_from_slice(&[rx, ground(x, z) as f32 + 0.08, rz, 1.4]);
+                }
+            }
+        }
+    }
+
     /// Along the road in the Japanese countryside, planted as people plant:
     /// cherries in groups of three to eight at uneven spacing, on one side
     /// or both, more often near a farm, a shrine or a temple, with gaps and
@@ -2460,6 +2760,7 @@ impl RouteGeo {
         let cells = (size / cell).ceil() as i64;
         let palette = Palette::of(self.route.scenery);
         let japan = self.route.scenery.spec().planting == Planting::Japanese;
+        let other = self.route.scenery.spec().planting == Planting::Otherworld;
         let farms: Vec<&Building> = self
             .farms
             .iter()
@@ -2503,6 +2804,19 @@ impl RouteGeo {
                             &mut shadows,
                         )
                     {
+                        continue;
+                    }
+                    if other {
+                        self.other_cell(
+                            &palette,
+                            (x, z),
+                            &spot,
+                            ground,
+                            &rel,
+                            &mut rng,
+                            &mut out,
+                            &mut shadows,
+                        );
                         continue;
                     }
                     // Bales lie in mown fields, open and away from the road; with
@@ -2630,6 +2944,9 @@ impl RouteGeo {
             self.japanese_roadside(window, ground, &rel, &farms, &mut out, &mut shadows);
             self.tea_fields(window, ground, &rel, &farms, &mut out[TEA]);
         }
+        if other {
+            self.other_roadside((x0, z0, size), ground, &rel, &mut out, &mut shadows);
+        }
         for b in farms {
             let (rx, rz) = rel(b.x, b.z);
             let gh = ground(b.x, b.z) as f32;
@@ -2753,6 +3070,7 @@ pub struct FarData {
     /// The mountains beyond its edge (`mountains::build`), from the same
     /// centre.
     pub mountains: Vec<f32>,
+    pub wonders: Arc<Vec<Wonder>>,
     pub route_id: String,
 }
 
@@ -3131,7 +3449,7 @@ mod tests {
     /// is the kind's.
     #[test]
     fn object_numbers_match_their_entries() {
-        use super::super::{buildings, fields, japanese, mesh};
+        use super::super::{buildings, fields, japanese, mesh, otherworld};
         type Model = fn() -> mesh::Mesh;
         let kinds: [(usize, Model, Group); KINDS] = [
             (PINE, mesh::pine, Group::Tree),
@@ -3156,6 +3474,13 @@ mod tests {
             (TORO, japanese::toro, Group::Building),
             (PAGODA, japanese::pagoda, Group::Building),
             (TEA, japanese::tea_row, Group::Still),
+            (BELL, otherworld::bell_tree, Group::Tree),
+            (CLOCK, otherworld::clock_tree, Group::Tree),
+            (PLATE, otherworld::plate_tree, Group::Tree),
+            (CURL, otherworld::curl, Group::Bush),
+            (REEDS, otherworld::reeds, Group::Bush),
+            (CRYSTAL, otherworld::crystal, Group::Still),
+            (MONOLITH, otherworld::monolith, Group::Building),
         ];
         for (k, model, group) in kinds {
             assert!(
@@ -3275,7 +3600,8 @@ mod tests {
         for r in route::builtin() {
             let g = RouteGeo::new(&r);
             let farms = &g.farms;
-            if r.scenery == Scenery::Alpine {
+            if r.scenery.spec().buildings == Buildings::None {
+                assert!(farms.is_empty(), "{}: buildings", r.id);
                 continue;
             }
             assert!(farms.len() >= 3, "{}: {} buildings", r.id, farms.len());
@@ -3365,6 +3691,7 @@ mod tests {
                 BALE => (0.06, |_| BALE_FOOT),
                 WALL => (0.03, |_| 0.4),
                 TEA => (0.0, |_| 2.0),
+                CURL | REEDS | CRYSTAL => (0.05, |i| BUSH_FOOT * i[4] as f64),
                 _ => panic!("kind {k}: say here how it stands on the ground"),
             };
             (k, sunk, foot)

@@ -7,7 +7,9 @@
 //! New kinds (a maple, a palm) are added here: a model, its size and colour,
 //! its share in each palette and what land it likes; nothing else changes.
 
-use super::terrain::{BIRCH, BROADLEAF, KUROMATSU, MAPLE, MOMIJI, OAK, PINE, SAKURA, SUGI};
+use super::terrain::{
+    BELL, BIRCH, BROADLEAF, CLOCK, KUROMATSU, MAPLE, MOMIJI, OAK, PINE, PLATE, SAKURA, SUGI,
+};
 use crate::route::Scenery;
 use crate::scenery::{Buildings, Tree};
 
@@ -169,6 +171,46 @@ const fn black_pine(share: f64) -> TreeKind {
     }
 }
 
+/// Bell trees, the common tree of Otherworld.
+const fn bell(share: f64) -> TreeKind {
+    TreeKind {
+        kind: BELL,
+        share,
+        likes: anywhere,
+        height: 17.0,
+        width: 1.0,
+        warm: 0.0,
+    }
+}
+
+/// Dandelion clocks stand in the open.
+const fn clock(share: f64) -> TreeKind {
+    TreeKind {
+        kind: CLOCK,
+        share,
+        likes: open_land,
+        height: 9.0,
+        width: 1.0,
+        warm: 0.0,
+    }
+}
+
+/// Plate trees make the deep woods, taller than the rest.
+const fn plate(share: f64) -> TreeKind {
+    TreeKind {
+        kind: PLATE,
+        share,
+        likes: deep_forest,
+        height: 27.0,
+        width: 0.85,
+        warm: 0.0,
+    }
+}
+
+fn deep_forest(s: &Spot) -> f64 {
+    (s.forest * 1.7 - 0.3).clamp(0.0, 1.0)
+}
+
 const fn tree(t: Tree, share: f64) -> TreeKind {
     match t {
         Tree::Pine => pine(share),
@@ -179,6 +221,9 @@ const fn tree(t: Tree, share: f64) -> TreeKind {
         Tree::JapaneseMaple => japanese_maple(share),
         Tree::Cedar => cedar(share),
         Tree::BlackPine => black_pine(share),
+        Tree::Bell => bell(share),
+        Tree::Clock => clock(share),
+        Tree::Plate => plate(share),
     }
 }
 
@@ -195,7 +240,10 @@ impl Palette {
     pub fn of(scenery: Scenery) -> Palette {
         let p = &scenery.spec().plants;
         let mut trees: Vec<TreeKind> = p.trees.iter().map(|&(t, share)| tree(t, share)).collect();
-        trees.push(BROADLEAF_TREE);
+        // (Nothing of ours grows on Otherworld: the last of its own does.)
+        if !scenery.spec().otherworld {
+            trees.push(BROADLEAF_TREE);
+        }
         Palette {
             trees,
             bushes: p.bushes,
