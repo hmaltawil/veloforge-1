@@ -18,11 +18,14 @@ mod japanese;
 mod lettering;
 mod math;
 mod mesh;
+mod other_shaders;
+mod otherworld;
 mod preview;
 pub use preview::Preview;
 pub(crate) mod mountains;
 mod shaders;
 mod terrain;
+mod wonders;
 
 use crate::route::{Route, Scenery};
 use eframe::egui::{self, Pos2, Rect};
@@ -266,6 +269,79 @@ struct Look {
     grass: [V3; 3],
     /// How hard the wind blows through grass and trees.
     wind: f32,
+    /// How strongly Otherworld's life glows, and how bright its planet is.
+    life: f32,
+    planet: f32,
+}
+
+/// Towards Otherworld's planet: low over the land, always there.
+fn planet_dir() -> V3 {
+    dir(0.86, 0.25)
+}
+
+/// The light on Otherworld's planet, given the sun's direction: by day the
+/// sun's own; at night the sun is behind you, and the planet nearly full.
+fn planet_sun(l: &Look) -> V3 {
+    if l.night > 0.5 {
+        dir(planet_dir()[0].atan2(-planet_dir()[2]) + 2.2, 0.35)
+    } else {
+        l.sun_dir
+    }
+}
+
+/// Otherworld's own light at each time of day, over what `look` set.
+fn other_look(l: &mut Look, time: TimeOfDay) {
+    match time {
+        TimeOfDay::Day => {
+            l.sky_anti = srgb(172, 136, 222);
+            l.sun_dir = dir(2.3, 0.6);
+            l.cloud_lit = [1.2, 1.0, 0.94];
+            l.cloud_dark = [0.5, 0.4, 0.62];
+            l.life = 0.1;
+            l.planet = 1.0;
+            l.grade = [0.32, 1.14, 0.24];
+        }
+        TimeOfDay::Evening => {
+            l.sky_top = srgb(38, 30, 122);
+            l.sky_hor = srgb(255, 146, 104);
+            l.sky_anti = srgb(126, 82, 190);
+            l.grade = [0.3, 1.0, 0.24];
+            l.tint_shadow = [0.8, 0.95, 1.16];
+            l.sun_col = [1.5, 0.8, 0.44];
+            l.cloud_lit = [1.5, 0.58, 0.46];
+            l.cloud_dark = [0.3, 0.16, 0.34];
+            l.life = 0.4;
+            l.planet = 0.95;
+        }
+        TimeOfDay::Night => {
+            // By the planet's light.
+            l.sky_top = srgb(5, 7, 26);
+            l.sky_hor = srgb(16, 40, 62);
+            l.sky_anti = srgb(26, 20, 58);
+            l.sun_col = [0.19, 0.2, 0.27];
+            l.sun_dir = planet_dir();
+            l.glow = 0.0;
+            l.cloud_lit = [0.07, 0.085, 0.12];
+            l.cloud_dark = [0.018, 0.02, 0.04];
+            l.desat = 0.04;
+            l.life = 1.0;
+            l.planet = 0.42;
+            l.bloom = 0.17;
+            l.grade = [0.25, 1.1, 0.34];
+            l.tint_shadow = [0.94, 0.97, 1.08];
+        }
+    }
+}
+
+/// The colour Otherworld answers in at `effort` (1 at threshold): cool when
+/// you ride easy, gold at threshold, red above it.
+fn pulse_colour(effort: f32) -> V3 {
+    let gold = mix3(
+        [0.09, 0.8, 0.74],
+        [1.0, 0.62, 0.12],
+        smoothstep(0.82, 1.04, effort),
+    );
+    mix3(gold, [1.0, 0.16, 0.12], smoothstep(1.12, 1.5, effort))
 }
 
 fn dir(azimuth: f32, elevation: f32) -> V3 {
@@ -324,6 +400,8 @@ fn look(s: Scenery, sky: Sky) -> Look {
         tint_light: [1.02, 1.0, 0.97],
         grass,
         wind: 0.6,
+        life: 0.0,
+        planet: 0.0,
     };
     match sky.time {
         TimeOfDay::Day => {}
@@ -367,6 +445,9 @@ fn look(s: Scenery, sky: Sky) -> Look {
             l.tint_light = [1.0, 1.0, 1.0];
         }
     }
+    if s.spec().otherworld {
+        other_look(&mut l, sky.time);
+    }
     match sky.weather {
         Weather::Clear => {}
         Weather::Cloudy | Weather::Rain => {
@@ -388,6 +469,10 @@ fn look(s: Scenery, sky: Sky) -> Look {
             l.rays *= 0.25;
             l.grade[1] *= 0.92;
             l.wind = if rain { 1.4 } else { 0.9 };
+            if s.spec().otherworld {
+                l.life = (l.life + 0.12).min(1.0);
+                l.planet *= if rain { 0.25 } else { 0.6 };
+            }
         }
         Weather::Fog => {
             // One even grey: sky, clouds and distance all melt together.
@@ -411,6 +496,10 @@ fn look(s: Scenery, sky: Sky) -> Look {
             l.bloom *= 1.8;
             l.grade[1] *= 0.85;
             l.wind = 0.25;
+            if s.spec().otherworld {
+                l.life = (l.life + 0.2).min(1.0);
+                l.planet = 0.0;
+            }
         }
     }
     l
@@ -621,6 +710,15 @@ struct FrameData {
     /// HUD panels relative to the view's top left corner, in points.
     glass: Vec<([f32; 4], f32)>,
     sea: bool,
+    /// Another world: drawn with its own shaders.
+    otherworld: bool,
+    /// Its great things in or near view, by model, nearest first.
+    wonders: [Vec<f32>; wonders::MODELS],
+    /// Your rider's place, pedal stroke, effort and how strongly the world
+    /// answers them, and how far along the road they are.
+    rider: V3,
+    pulse: V3,
+    rider_d: f32,
     lamp_pos: V3,
     lamp_dir: V3,
     light_vp: [M4; 2],
@@ -667,6 +765,14 @@ pub struct GpuWorld {
     prep_ms: f32,
     /// The land window drawn now, for standing roadside things on it.
     land: Option<Arc<TerrainData>>,
+    /// Otherworld's great things along the route, once they are placed, and
+    /// how hard you ride, eased (its light answers it).
+    wonders: Arc<Vec<wonders::Wonder>>,
+    pulse: f32,
+    /// How far its next ring of light has got (0 to 1), and the cranks' angle
+    /// it was worked out from.
+    rings: f32,
+    crank: f32,
     /// Frames drawn since the route's first land arrived (see
     /// [`GpuWorld::land_ready`]).
     land_frames: u32,
@@ -699,6 +805,10 @@ impl Default for GpuWorld {
             },
             prep_ms: 0.0,
             land: None,
+            wonders: Default::default(),
+            pulse: 0.0,
+            rings: 0.0,
+            crank: 0.0,
             land_frames: 0,
         }
     }
@@ -976,6 +1086,7 @@ impl GpuWorld {
             self.route = Some(Arc::new(route.clone()));
             self.water_side = inside_of(route);
             self.terrain = None;
+            self.wonders = Default::default();
             self.land_frames = 0;
             self.pending = false;
             self.initialised = false;
@@ -1087,7 +1198,10 @@ impl GpuWorld {
                     self.pending = false;
                     upload = Some(Arc::new(*t));
                 }
-                Built::Far(t) if t.route_id == route.id => far = Some(Arc::new(t)),
+                Built::Far(t) if t.route_id == route.id => {
+                    self.wonders = t.wonders.clone();
+                    far = Some(Arc::new(t));
+                }
                 _ => {}
             }
         }
@@ -1355,7 +1469,9 @@ impl GpuWorld {
         let mut planks = Vec::new();
         let mut lettering = mesh::Mesh::default();
         let mut k = ((d - 20.0) / 50.0).ceil() as i64;
-        while (k as f64) * 50.0 < d + 700.0 {
+        // (Otherworld's road is marked by the light in its edges.)
+        let spec = route.scenery.spec();
+        while !spec.otherworld && (k as f64) * 50.0 < d + 700.0 {
             let ps = k as f64 * 50.0;
             let p = route.at(ps);
             for side in [-1.0, 1.0] {
@@ -1389,7 +1505,8 @@ impl GpuWorld {
         }
         for (ks, text) in route.banners(d - 10.0, d + 500.0) {
             let p = route.at(ks);
-            for side in [-1.0, 1.0] {
+            let frame: &[f64] = if spec.otherworld { &[] } else { &[-1.0, 1.0] };
+            for &side in frame {
                 // Reaching well into the ground, wherever it lies.
                 let pos = rp(
                     p.x + side * 5.4 * p.heading.cos(),
@@ -1400,29 +1517,31 @@ impl GpuWorld {
                     .extend_from_slice(&[pos[0], pos[1], pos[2], 0.0, 0.3, 8.3, 0.03, 0.03, 0.035]);
             }
             let centre = rp(p.x, p.ele + 3.9, p.z);
-            planks.extend_from_slice(&[
-                centre[0],
-                centre[1],
-                centre[2],
-                -p.heading as f32,
-                11.1,
-                1.2,
-                0.02,
-                0.022,
-                0.028,
-            ]);
-            // An accent stripe along the banner's lower edge.
-            planks.extend_from_slice(&[
-                centre[0],
-                centre[1] - 0.09,
-                centre[2],
-                -p.heading as f32,
-                11.3,
-                0.1,
-                0.72,
-                0.16,
-                0.03,
-            ]);
+            if !spec.otherworld {
+                planks.extend_from_slice(&[
+                    centre[0],
+                    centre[1],
+                    centre[2],
+                    -p.heading as f32,
+                    11.1,
+                    1.2,
+                    0.02,
+                    0.022,
+                    0.028,
+                ]);
+                // An accent stripe along the banner's lower edge.
+                planks.extend_from_slice(&[
+                    centre[0],
+                    centre[1] - 0.09,
+                    centre[2],
+                    -p.heading as f32,
+                    11.3,
+                    0.1,
+                    0.72,
+                    0.16,
+                    0.03,
+                ]);
+            }
             // The lettering on the banner's face, towards the riders coming.
             let right = [p.heading.cos() as f32, 0.0, p.heading.sin() as f32];
             let face = [-(p.heading.sin() as f32), 0.0, p.heading.cos() as f32];
@@ -1436,20 +1555,18 @@ impl GpuWorld {
             } else {
                 0.62
             };
-            lettering::paint(
-                &mut lettering,
-                &text,
-                at,
-                right,
-                [0.0, 1.0, 0.0],
-                height,
-                [0.82, 0.82, 0.8],
-            );
+            // Otherworld's stand in the air on their own, of light.
+            let (size, col) = if spec.otherworld {
+                lettering.mat = mesh::MAT_LAMP;
+                (1.3 * height, [0.3, 0.95, 0.88])
+            } else {
+                (height, [0.82, 0.82, 0.8])
+            };
+            lettering::paint(&mut lettering, &text, at, right, [0.0, 1.0, 0.0], size, col);
         }
         loose.extend(lettering.v);
 
         // --- fences along the fields -----------------------------------------
-        let spec = route.scenery.spec();
         let fence_sides: &[f64] = if spec.fences {
             spec.edge_sides(self.water_side)
         } else {
@@ -1521,7 +1638,9 @@ impl GpuWorld {
         }
 
         // --- birds wheeling over the road ahead ------------------------------
-        if scene.sky.time != TimeOfDay::Night
+        if spec.otherworld {
+            loose.extend(self.leviathans(route, d, &rp));
+        } else if scene.sky.time != TimeOfDay::Night
             && matches!(scene.sky.weather, Weather::Clear | Weather::Cloudy)
         {
             let block = ((d + 150.0) / 700.0).floor();
@@ -1567,6 +1686,33 @@ impl GpuWorld {
         }
 
         let look = look(route.scenery, scene.sky);
+        // How the world answers you: as you turn the pedals, as hard as you
+        // push, easing off when you stop.
+        let you = scene.riders.first();
+        let effort = you.map_or(0.0, |r| if r.pedalling { r.effort } else { 0.0 });
+        self.pulse += (effort - self.pulse) * (1.0 - (-dt as f32 * 1.2).exp());
+        if let Some(r) = you {
+            // One ring for every three turns, so they roll out unhurried. (The
+            // cranks ease level when coasting: that sends none.)
+            let turned = (r.crank - self.crank).rem_euclid(std::f32::consts::TAU);
+            if r.pedalling && turned < std::f32::consts::PI {
+                self.rings = (self.rings + turned / (3.0 * std::f32::consts::TAU)).fract();
+            }
+            self.crank = r.crank;
+        }
+        let pulse = [
+            self.rings,
+            self.pulse,
+            (0.3 + 0.9 * self.pulse).min(1.5)
+                * smoothstep(0.05, 0.3, self.pulse)
+                * (0.22 + 0.78 * look.life),
+        ];
+        let rider = own_centre.map_or(eye, |c| add(c, [0.0, -0.9, 0.0]));
+        let wonders = if spec.otherworld {
+            self.wonders_seen(&vp, eye, fwd, &rp)
+        } else {
+            Default::default()
+        };
         let cam_vel = {
             let h = route.at(d);
             let v = scene.riders.first().map(|r| r.speed).unwrap_or(0.0) as f32;
@@ -1641,6 +1787,11 @@ impl GpuWorld {
                 })
                 .collect(),
             sea: route.scenery.spec().water == crate::scenery::Water::Sea,
+            otherworld: spec.otherworld,
+            wonders,
+            rider,
+            pulse,
+            rider_d: d as f32,
             lamp_pos,
             lamp_dir,
             terrain: upload,
@@ -1670,6 +1821,115 @@ impl GpuWorld {
                 );
             }
         }
+    }
+}
+
+impl GpuWorld {
+    /// Otherworld's leviathans over the road ahead: one great one and its
+    /// calf in each stretch of 1.6 km, swimming in a wide ring across it.
+    fn leviathans(&self, route: &Route, d: f64, rp: &dyn Fn(f64, f64, f64) -> V3) -> Vec<f32> {
+        let mut m = mesh::Mesh::default();
+        let stretch = 1600.0;
+        let first = ((d - 500.0) / stretch).floor();
+        for k in 0..2 {
+            let block = first + k as f64;
+            let seed = terrain_hash(block as i64, 11, route.seed);
+            let part = |n: u32| ((seed >> (8 * n)) & 255) as f32 / 255.0;
+            let middle = (block + 0.5) * stretch;
+            let c = route.at(middle);
+            // Over the highest of the road they circle, should it climb.
+            let over = (-6..=6)
+                .map(|k| route.at(middle + 45.0 * k as f64).ele)
+                .fold(c.ele, f64::max);
+            let turn = if seed & 1 == 0 { 1.0f32 } else { -1.0 };
+            for (calf, l) in [(0.0f32, 46.0 + 22.0 * part(1)), (1.0, 19.0)] {
+                let (rx, rz) = (150.0 + 80.0 * part(2), 95.0 + 60.0 * part(3));
+                let speed = 7.5;
+                let a = turn * (self.time as f32 * speed / rx) + part(4) * std::f32::consts::TAU
+                    - turn * calf * 0.3;
+                let high = 52.0 + 34.0 * part(5) + 9.0 * (a * 2.0 + 1.0).sin() - calf * 12.0;
+                let at = |a: f32| {
+                    [
+                        a.cos() * (rx + calf * 16.0),
+                        high,
+                        a.sin() * (rz + calf * 16.0),
+                    ]
+                };
+                let centre = rp(c.x, over, c.z);
+                let (p, q) = (at(a), at(a + turn * 0.02));
+                let fwd = norm(sub(q, p));
+                let right = norm(cross(fwd, [0.0, 1.0, 0.0]));
+                let f = mesh::Frame {
+                    pos: add(centre, p),
+                    fwd,
+                    up: cross(right, fwd),
+                    right,
+                }
+                // Leaning into the turn.
+                .rolled(turn * 0.2);
+                let stroke = self.time as f32 * if calf > 0.0 { 1.5 } else { 0.85 }
+                    + part(6) * std::f32::consts::TAU;
+                otherworld::leviathan(&mut m, &f, l, stroke);
+            }
+        }
+        m.v
+    }
+
+    /// Otherworld's great things in view, and those close enough for their
+    /// shadows to fall into it, as instances of each model, nearest first.
+    fn wonders_seen(
+        &self,
+        vp: &M4,
+        eye: V3,
+        fwd: V3,
+        rp: &dyn Fn(f64, f64, f64) -> V3,
+    ) -> [Vec<f32>; wonders::MODELS] {
+        let reach_x = len([vp[0], vp[4], vp[8]]);
+        let reach_y = len([vp[1], vp[5], vp[9]]);
+        let mut seen: [Vec<(f32, [f32; INSTANCE_STRIDE])>; wonders::MODELS] = Default::default();
+        for w in self.wonders.iter() {
+            let p = rp(w.at[0], w.at[1], w.at[2]);
+            let rel = sub(p, eye);
+            let dist = len(rel);
+            let r = w.reach;
+            let behind = dot(rel, fwd) < -r;
+            let q = transform(vp, [p[0], p[1], p[2], 1.0]);
+            let out = behind || q[0].abs() > q[3] + r * reach_x || q[1].abs() > q[3] + r * reach_y;
+            if dist > 7000.0 || (out && dist > 260.0 + r.min(150.0)) {
+                continue;
+            }
+            // Coming out of the haze, not all at once.
+            let grown = smoothstep(7000.0, 5600.0, dist);
+            let inst = [
+                p[0],
+                p[1],
+                p[2],
+                w.rot,
+                w.scale[0] * grown,
+                w.scale[1] * grown,
+                1.0,
+                1.0,
+                1.0,
+            ];
+            let model = match w.far() {
+                Some((far, from)) if dist > from => far,
+                _ => w.model,
+            };
+            seen[model].push((dist, inst));
+            if w.model == wonders::GATE && dist < 340.0 {
+                seen[wonders::FILM].push((dist, inst));
+            }
+        }
+        let mut n = 0;
+        seen.map(|mut list| {
+            list.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            // What is seen through, furthest first.
+            if n >= wonders::SOLID {
+                list.reverse();
+            }
+            n += 1;
+            list.into_iter().flat_map(|(_, i)| i).collect()
+        })
     }
 }
 
@@ -2051,6 +2311,12 @@ struct GlState {
     preview_target: Option<preview::PreviewTarget>,
     pub error: Option<String>,
     programs: HashMap<&'static str, Program>,
+    /// Whether Otherworld's shaders are in `programs` now: they change
+    /// places with the usual ones, whichever are not in use in `resting`.
+    in_otherworld: bool,
+    resting: HashMap<&'static str, Program>,
+    /// The models of its great things (`wonders.rs`), once it is ridden.
+    wonders: Vec<Buffers>,
     sky_vao: Option<glow::VertexArray>,
     /// A 1 x 1 picture for [`Self::touch`].
     touch_target: Option<Target>,
@@ -2737,6 +3003,8 @@ fn grass_anchor(origin: (f64, f64), patch: f64) -> ((f32, f32), (f32, f32)) {
     )
 }
 const RAIN_DROPS: usize = 6000;
+/// Seeds adrift around you in Otherworld (the first of the rain's drops).
+const SPORES: i32 = 1100;
 /// Texture units.
 const UNIT_HEIGHT: u32 = 4;
 const UNIT_SM0: u32 = 5;
@@ -3099,33 +3367,7 @@ impl GlState {
                     self.objects.push(b);
                     continue;
                 }
-                let (unique, indices) = weld::<{ mesh::VERTEX_STRIDE }>(&m.v);
-                let mut b = Self::buffers(
-                    gl,
-                    &[(3, 0), (3, 3), (3, 6), (1, 9)],
-                    mesh::VERTEX_STRIDE as i32,
-                    &unique,
-                    Some(instance),
-                )?;
-                let ebo = gl.create_buffer()?;
-                gl.bind_vertex_array(Some(b.vao));
-                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
-                if unique.len() / mesh::VERTEX_STRIDE <= u16::MAX as usize + 1 {
-                    let short: Vec<u16> = indices.iter().map(|&i| i as u16).collect();
-                    let raw: Vec<u8> = short.iter().flat_map(|i| i.to_ne_bytes()).collect();
-                    gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, &raw, glow::STATIC_DRAW);
-                    b.index_type = glow::UNSIGNED_SHORT;
-                } else {
-                    gl.buffer_data_u8_slice(
-                        glow::ELEMENT_ARRAY_BUFFER,
-                        bytes_u32(&indices),
-                        glow::STATIC_DRAW,
-                    );
-                }
-                gl.bind_vertex_array(None);
-                b.ebo = Some(ebo);
-                b.count = indices.len() as i32;
-                self.objects.push(b);
+                self.objects.push(Self::model_buffers(gl, m, instance)?);
             }
             // The loose triangles are drawn once with an identity instance.
             let loose = &mut self.objects[OBJ_LOOSE];
@@ -3183,6 +3425,221 @@ impl GlState {
             gl.bind_vertex_array(None);
             Ok(())
         }
+    }
+
+    /// A model on the graphics card, its corners shared (`weld`) and drawn
+    /// from indices, once for each instance laid out as `instance`.
+    unsafe fn model_buffers(
+        gl: &glow::Context,
+        m: &mesh::Mesh,
+        instance: &[(i32, i32)],
+    ) -> Result<Buffers, String> {
+        unsafe {
+            let (unique, indices) = weld::<{ mesh::VERTEX_STRIDE }>(&m.v);
+            let mut b = Self::buffers(
+                gl,
+                &[(3, 0), (3, 3), (3, 6), (1, 9)],
+                mesh::VERTEX_STRIDE as i32,
+                &unique,
+                Some(instance),
+            )?;
+            let ebo = gl.create_buffer()?;
+            gl.bind_vertex_array(Some(b.vao));
+            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
+            if unique.len() / mesh::VERTEX_STRIDE <= u16::MAX as usize + 1 {
+                let short: Vec<u16> = indices.iter().map(|&i| i as u16).collect();
+                let raw: Vec<u8> = short.iter().flat_map(|i| i.to_ne_bytes()).collect();
+                gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, &raw, glow::STATIC_DRAW);
+                b.index_type = glow::UNSIGNED_SHORT;
+            } else {
+                gl.buffer_data_u8_slice(
+                    glow::ELEMENT_ARRAY_BUFFER,
+                    bytes_u32(&indices),
+                    glow::STATIC_DRAW,
+                );
+            }
+            gl.bind_vertex_array(None);
+            b.ebo = Some(ebo);
+            b.count = indices.len() as i32;
+            Ok(b)
+        }
+    }
+
+    /// Turn to Otherworld's shaders or back to the usual ones: the ones of
+    /// the same name change places, so all that draws with them stays as it
+    /// is. The first time, its shaders and models are made (while the land
+    /// is still behind its loading card).
+    unsafe fn enter_world(&mut self, gl: &glow::Context, other: bool) -> Result<(), String> {
+        if other == self.in_otherworld {
+            return Ok(());
+        }
+        std::mem::swap(&mut self.programs, &mut self.resting);
+        if other && self.wonders.is_empty() {
+            unsafe { self.make_otherworld(gl)? };
+        }
+        // Those both use, kept in one place.
+        for name in self.resting.keys().copied().collect::<Vec<_>>() {
+            if !self.programs.contains_key(name) {
+                let p = self.resting.remove(name).unwrap();
+                self.programs.insert(name, p);
+            }
+        }
+        self.in_otherworld = other;
+        Ok(())
+    }
+
+    /// Otherworld's shaders (into `programs`) and models.
+    unsafe fn make_otherworld(&mut self, gl: &glow::Context) -> Result<(), String> {
+        use other_shaders::*;
+        use shaders::*;
+        let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
+        let nt = noise_tex.as_str();
+        let (hn, hl, hv, hf) = if haze_off() {
+            ("", "", "", "")
+        } else {
+            (NOISE, LIGHT, HAZE_VS, "#define HAZE_VERTEX\n")
+        };
+        let terrain = ["a_pos", "a_nrm", "a_dist", "a_forest"];
+        let object = [
+            "a_pos",
+            "a_nrm",
+            "a_col",
+            "a_mat",
+            "i_pos_rot",
+            "i_scale",
+            "i_tint",
+        ];
+        let mut fade = object.to_vec();
+        fade.push("i_lod");
+        let card = ["a_corner", "i_pos_rot", "i_scale", "i_tint", "i_lod"];
+        let ow = OTHERWORLD;
+        unsafe {
+            self.compile(
+                gl,
+                "sky",
+                &[SCREEN_VS],
+                &[ow, nt, NOISE, LIGHT, OTHER, OTHER_SKY_FS],
+                &[],
+            )?;
+            self.compile(
+                gl,
+                "figure",
+                &[hn, hl, hv, FIGURE_VS],
+                &[ow, hf, NOISE, LIGHT, OTHER, FIGURE_FS],
+                &FIGURE_ATTRIBS,
+            )?;
+            self.compile(
+                gl,
+                "terrain",
+                &[hn, hl, hv, TERRAIN_VS],
+                &[
+                    ow,
+                    hf,
+                    nt,
+                    NOISE,
+                    LIGHT,
+                    OTHER,
+                    GROUND_MAP,
+                    OTHER_TERRAIN_FS,
+                ],
+                &terrain,
+            )?;
+            self.compile(
+                gl,
+                "terrain_far",
+                &[TERRAIN_VS],
+                &[
+                    ow,
+                    FAR_LAND,
+                    nt,
+                    NOISE,
+                    LIGHT,
+                    OTHER,
+                    GROUND_MAP,
+                    OTHER_TERRAIN_FS,
+                ],
+                &terrain,
+            )?;
+            self.compile(
+                gl,
+                "road",
+                &[hn, hl, hv, ROAD_VS],
+                &[ow, hf, nt, NOISE, LIGHT, OTHER, GROUND_MAP, OTHER_ROAD_FS],
+                &["a_pos", "a_uv"],
+            )?;
+            self.compile(
+                gl,
+                "object",
+                &[NOISE, hl, hv, WIND, OBJECT_VS],
+                &[ow, hf, nt, NOISE, LIGHT, OTHER, FOLIAGE, OBJECT_FS],
+                &object,
+            )?;
+            self.compile(
+                gl,
+                "object_fade",
+                &[LOD_FADE, NOISE, hl, hv, WIND, OBJECT_VS],
+                &[
+                    ow, hf, LOD_FADE, nt, NOISE, LIGHT, OTHER, FOLIAGE, LOD_FS, OBJECT_FS,
+                ],
+                &fade,
+            )?;
+            self.compile(
+                gl,
+                "card",
+                &[NOISE, WIND, IMPOSTOR_VS],
+                &[
+                    ow,
+                    NOISE,
+                    LIGHT,
+                    OTHER,
+                    FOLIAGE,
+                    LOD_FS,
+                    IMPOSTOR_SURFACE,
+                    IMPOSTOR_FS,
+                ],
+                &card,
+            )?;
+            self.compile(
+                gl,
+                "grass",
+                &[ow, GRASS_VS],
+                &[ow, NOISE, LIGHT, OTHER, GRASS_FS],
+                &["a_pos", "a_col", "i_base", "i_turn", "i_blade"],
+            )?;
+            self.compile(
+                gl,
+                "water",
+                &[WATER_VS],
+                &[ow, nt, NOISE, LIGHT, OTHER, WATER_FS],
+                &["a_pos"],
+            )?;
+            self.compile(
+                gl,
+                "mountain",
+                &[MOUNTAIN_VS],
+                &[ow, nt, NOISE, LIGHT, OTHER, MOUNTAIN_RIBS, MOUNTAIN_FS],
+                &["a_pos", "a_nrm", "a_mat", "a_beyond"],
+            )?;
+            self.compile(
+                gl,
+                "spores",
+                &[NOISE, SPORE_VS],
+                &[NOISE, LIGHT, OTHER, SPORE_FS],
+                &["a_corner", "i_seed"],
+            )?;
+            self.compile(
+                gl,
+                "veil",
+                &[NOISE, WIND, OBJECT_VS],
+                &[nt, NOISE, LIGHT, OTHER, VEIL_FS],
+                &object,
+            )?;
+            for k in 0..wonders::MODELS {
+                let b = Self::model_buffers(gl, &wonders::model(k), &[(4, 0), (2, 4), (3, 6)])?;
+                self.wonders.push(b);
+            }
+        }
+        Ok(())
     }
 
     /// Grass tufts for the chosen quality: a few variants of the tuft, each
@@ -3583,6 +4040,13 @@ impl GlState {
                         CARD if cards => {
                             card[t].extend_from_slice(&grown);
                             card[t].extend_from_slice(&[fin, fout]);
+                        }
+                        // (Nothing simple stands in for Otherworld's: whole, or
+                        // left out further off until the cards are there.)
+                        CARD if f.otherworld => {
+                            if dist < 350.0 {
+                                near[kind].extend_from_slice(inst);
+                            }
                         }
                         CARD => {
                             // Conifers far off as the far pine, the rest as the far
@@ -4584,6 +5048,16 @@ impl GlState {
             ] {
                 p.f1(gl, name, v);
             }
+            if f.otherworld {
+                p.v3(gl, "u_rider", f.rider);
+                p.v3(gl, "u_pulse", f.pulse);
+                p.v3(gl, "u_pulse_col", pulse_colour(f.pulse[1]));
+                p.v3(gl, "u_planet", planet_dir());
+                p.v3(gl, "u_planet_sun", planet_sun(l));
+                p.f1(gl, "u_rider_d", f.rider_d);
+                p.f1(gl, "u_life", l.life);
+                p.f1(gl, "u_planet_lum", l.planet);
+            }
             p.f2(gl, "u_origin", f.origin.0 as f32, f.origin.1 as f32);
             p.m4(gl, "u_lvp0", &f.light_vp[0]);
             p.m4(gl, "u_lvp1", &far_vp);
@@ -5053,6 +5527,19 @@ impl GlState {
                 self.draw_instanced(gl, &[OBJ_POST, OBJ_PLANK]);
                 self.draw_instanced(gl, &[OBJ_LOOSE]);
                 self.draw_instanced(gl, &BUILDINGS);
+                if f.otherworld {
+                    // The near models only: the far ones stand further off
+                    // than shadows are drawn.
+                    for m in [
+                        wonders::SPIRE,
+                        wonders::SPIRE + 1,
+                        wonders::SPIRE + 2,
+                        wonders::GATE,
+                    ] {
+                        let b = &self.wonders[m];
+                        Self::draw_object(gl, b, b.instances);
+                    }
+                }
                 // Other riders; yours casts into the close-up map instead.
                 let first = usize::from(f.close_vp.is_some());
                 let p = self.programs.get_mut("sh_figure").unwrap();
@@ -5603,6 +6090,10 @@ impl GlState {
                 self.ready = true;
                 self.make_card_room(gl);
             }
+            if let Err(e) = self.enter_world(gl, f.otherworld) {
+                self.error = Some(e);
+                return;
+            }
             self.take_figures(gl);
             if let Some(t) = &f.terrain {
                 self.land_uploads += 1;
@@ -5662,6 +6153,11 @@ impl GlState {
             loose.count = (f.loose.len() / mesh::VERTEX_STRIDE) as i32;
             self.ensure_card_textures(gl);
             self.split_scattered(gl, f);
+            if f.otherworld {
+                for (b, list) in self.wonders.iter_mut().zip(&f.wonders) {
+                    Self::set_instances(gl, b, list, INSTANCE_STRIDE);
+                }
+            }
             Self::set_instances(gl, &mut self.objects[OBJ_POST], &f.posts, INSTANCE_STRIDE);
             Self::set_instances(
                 gl,
@@ -5791,6 +6287,11 @@ impl GlState {
                 gl,
                 &[OBJ_WALL_FAR, OBJ_POST, OBJ_REFLECTOR, OBJ_PLANK, OBJ_LOOSE],
             );
+            if f.otherworld {
+                for b in &self.wonders[..wonders::SOLID] {
+                    Self::draw_object(gl, b, b.instances);
+                }
+            }
             self.common(gl, "figure", f);
             self.draw_figures(gl, "figure", |s| s.bike.as_ref(), &f.bikes, 0);
             self.draw_figures(gl, "figure", |s| s.rider.as_ref(), &f.riders, 0);
@@ -6035,7 +6536,12 @@ impl GlState {
                 .map(|w| (w.vao, w.count));
             if let Some((vao, count)) = water {
                 if let Some(t) = &self.targets {
-                    let rows = water_rows(&f.inv_vp, f.cam, self.water_level, t.h);
+                    let rows = if f.otherworld {
+                        // All of it: what stands over the lake is mirrored.
+                        t.h
+                    } else {
+                        water_rows(&f.inv_vp, f.cam, self.water_level, t.h)
+                    };
                     let (color, depth) = Self::scene_for_water(gl, t, rows);
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.scene_fbo));
                     gl.active_texture(glow::TEXTURE0 + 1);
@@ -6053,6 +6559,7 @@ impl GlState {
                 let (sw, sh) = seen.unwrap_or((1, 1));
                 p.f2(gl, "u_res", sw as f32, sh as f32);
                 p.f1(gl, "u_sea", if f.sea { 1.0 } else { 0.0 });
+                p.m4(gl, "u_mirror_vp", &f.vp);
                 gl.bind_vertex_array(Some(vao));
                 gl.draw_arrays(glow::TRIANGLES, 0, count);
             }
@@ -6071,6 +6578,29 @@ impl GlState {
                     gl.disable(glow::BLEND);
                     gl.depth_mask(true);
                 }
+            }
+
+            if f.otherworld {
+                gl.enable(glow::BLEND);
+                gl.depth_mask(false);
+                // Falling water and the rings' films, then what drifts in
+                // the air, which only adds light.
+                gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+                self.common(gl, "veil", f);
+                for b in &self.wonders[wonders::SOLID..] {
+                    Self::draw_object(gl, b, b.instances);
+                }
+                if let Some(r) = self.rain.as_ref().filter(|_| f.look.wet < 1.0) {
+                    let (vao, count, n) = (r.vao, r.count, SPORES.min(r.instances));
+                    gl.blend_func(glow::ONE, glow::ONE);
+                    self.common(gl, "spores", f);
+                    let p = self.programs.get_mut("spores").unwrap();
+                    p.v3(gl, "u_right", norm(cross(f.fwd, [0.0, 1.0, 0.0])));
+                    gl.bind_vertex_array(Some(vao));
+                    gl.draw_arrays_instanced(glow::TRIANGLES, 0, count, n);
+                }
+                gl.disable(glow::BLEND);
+                gl.depth_mask(true);
             }
 
             // --- finishing ---------------------------------------------------

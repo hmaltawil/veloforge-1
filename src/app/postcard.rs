@@ -156,6 +156,142 @@ pub(super) fn round_corners(p: &egui::Painter, r: Rect, radius: f32, bg: Color32
     }
 }
 
+/// Otherworld's planet at `at`, `r` across (radius), its rings aslant and
+/// its side away from the sun lost in the `sky`.
+fn planet(p: &egui::Painter, at: Pos2, r: f32, light: Light, sky: Color32) {
+    let dim = match light {
+        Light::Day => 0.18,
+        Light::Evening => 0.1,
+        Light::Night => 0.0,
+    };
+    let tone = |c: [u8; 3]| mix(rgb(c), sky, dim);
+    let (sin, cos) = (-0.38f32).sin_cos();
+    // From the planet's own upright axes to the card's.
+    let to = |x: f32, y: f32| at + egui::vec2(x * cos - y * sin, x * sin + y * cos) * r;
+    let rings = |front: bool| {
+        for (reach, wide, c, a) in [
+            (1.42, 0.10, [226, 196, 158], 0.75),
+            (1.62, 0.13, [204, 164, 140], 0.85),
+            (1.86, 0.15, [236, 212, 178], 0.7),
+            (2.08, 0.05, [196, 160, 150], 0.5),
+        ] {
+            let arc = (0..=48)
+                .map(|k| {
+                    let a = k as f32 / 48.0 * std::f32::consts::PI;
+                    let y = a.sin() * reach * 0.23;
+                    to(a.cos() * reach, if front { y } else { -y })
+                })
+                .collect();
+            p.add(egui::Shape::line(
+                arc,
+                Stroke::new(wide * r * 0.6, tone(c).gamma_multiply(a)),
+            ));
+        }
+    };
+    rings(false);
+    // The globe in bands, each a slice across it, darker to the left.
+    let bands: [[u8; 3]; 9] = [
+        [146, 122, 128],
+        [214, 172, 128],
+        [240, 222, 192],
+        [190, 112, 78],
+        [236, 204, 160],
+        [206, 140, 96],
+        [242, 226, 200],
+        [176, 104, 80],
+        [140, 112, 120],
+    ];
+    let mut m = egui::Mesh::default();
+    let rows = 54;
+    for k in 0..=rows {
+        let y = -1.0 + 2.0 * k as f32 / rows as f32;
+        let half = (1.0 - y * y).max(0.0).sqrt();
+        let c = tone(bands[(k * bands.len() / (rows + 1)).min(bands.len() - 1)]);
+        for (t, dark) in [(-1.0f32, 0.92), (-0.3, 0.55), (0.35, 0.05), (1.0, 0.0)] {
+            m.colored_vertex(to(half * t, y), mix(c, sky, dark));
+        }
+        if k > 0 {
+            for q in 0..3 {
+                let b = (k * 4 + q) as u32;
+                m.add_triangle(b - 4, b - 3, b);
+                m.add_triangle(b - 3, b, b + 1);
+            }
+        }
+    }
+    p.add(egui::Shape::mesh(m));
+    rings(true);
+}
+
+/// A spire of banded stone with its foot at `at`, narrow in the middle.
+fn spire(p: &egui::Painter, at: Pos2, tall: f32, stone: Color32, pale: Color32) {
+    let bands = 7;
+    let half = |t: f32| tall * (0.13 + 0.1 * (2.0 * t - 1.1) * (2.0 * t - 1.1));
+    for k in 0..bands {
+        let (a, b) = (k as f32 / bands as f32, (k + 1) as f32 / bands as f32);
+        let (ya, yb) = (at.y - tall * a, at.y - tall * b);
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(at.x - half(a), ya),
+                Pos2::new(at.x + half(a), ya),
+                Pos2::new(at.x + half(b), yb),
+                Pos2::new(at.x - half(b), yb),
+            ],
+            if k % 2 == 0 { stone } else { pale },
+            Stroke::NONE,
+        ));
+    }
+}
+
+/// An island in the sky, `r` across (radius), with water falling from it.
+fn island(p: &egui::Painter, at: Pos2, r: f32, stone: Color32, moss: Color32) {
+    p.line_segment(
+        [
+            at + egui::vec2(0.72 * r, 0.0),
+            at + egui::vec2(0.72 * r, 2.4 * r),
+        ],
+        Stroke::new(1.5, Color32::from_white_alpha(70)),
+    );
+    let v = egui::vec2;
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            at + v(-r, 0.0),
+            at + v(r, 0.0),
+            at + v(0.45 * r, 0.55 * r),
+            at + v(-0.1 * r, r),
+            at + v(-0.6 * r, 0.45 * r),
+        ],
+        stone,
+        Stroke::NONE,
+    ));
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            at + v(-r, 0.0),
+            at + v(-0.5 * r, -0.22 * r),
+            at + v(0.45 * r, -0.25 * r),
+            at + v(r, 0.0),
+        ],
+        moss,
+        Stroke::NONE,
+    ));
+}
+
+/// One of Otherworld's bell trees, `tall` high, its foot at `at`.
+fn bell_tree(p: &egui::Painter, at: Pos2, tall: f32, bell: Color32, trunk: Color32) {
+    let top = at.y - tall;
+    p.line_segment(
+        [at, Pos2::new(at.x, top + 0.2 * tall)],
+        Stroke::new(1.5, trunk),
+    );
+    let half = 0.6 * tall;
+    let dome = (0..=10)
+        .map(|k| {
+            let a = k as f32 / 10.0 * std::f32::consts::PI;
+            Pos2::new(at.x - a.cos() * half, top + 0.4 * tall * (1.0 - a.sin()))
+        })
+        .collect();
+    p.add(egui::Shape::convex_polygon(dome, bell, Stroke::NONE));
+}
+
 /// Paint `route` into `rect` in `light`. `bg` is what lies around the
 /// card, for its rounded corners.
 pub(super) fn paint(p: &egui::Painter, rect: Rect, route: &Route, light: Light, bg: Color32) {
@@ -219,6 +355,8 @@ pub(super) fn paint(p: &egui::Painter, rect: Rect, route: &Route, light: Light, 
         p.circle_filled(c, r, col);
     };
     match light {
+        // (Otherworld's planet takes the sun's place.)
+        Light::Day if spec.otherworld => {}
         Light::Day => glow(
             Pos2::new(rect.left() + w * 0.8, rect.top() + h * 0.2),
             h * 0.07,
@@ -240,12 +378,18 @@ pub(super) fn paint(p: &egui::Painter, rect: Rect, route: &Route, light: Light, 
                     Color32::WHITE.gamma_multiply(a * (1.0 - (y - rect.top()) / h)),
                 );
             }
-            glow(
-                Pos2::new(rect.left() + w * 0.82, rect.top() + h * 0.2),
-                h * 0.05,
-                Color32::from_rgb(236, 238, 250),
-            );
+            if !spec.otherworld {
+                glow(
+                    Pos2::new(rect.left() + w * 0.82, rect.top() + h * 0.2),
+                    h * 0.05,
+                    Color32::from_rgb(236, 238, 250),
+                );
+            }
         }
+    }
+    if spec.otherworld {
+        let at = Pos2::new(rect.left() + w * 0.66, rect.top() + h * 0.27);
+        planet(&p, at, h * 0.21, light, sky_top);
     }
 
     // Columns the hills are drawn in.
@@ -336,6 +480,30 @@ pub(super) fn paint(p: &egui::Painter, rect: Rect, route: &Route, light: Light, 
         }
     }
 
+    // Otherworld's spires stand in its lake, and islands hang over them.
+    if spec.otherworld {
+        for i in 0..9u64 {
+            let x = rect.left() + w * (0.46 + 0.54 * (i as f32 + hash(i, seed ^ 41)) / 9.0);
+            let tall = h * (0.05 + 0.15 * hash(i, seed ^ 42).powi(2));
+            let foot = horizon + (shore - horizon) * (0.1 + 0.6 * hash(i, seed ^ 43));
+            spire(
+                &p,
+                Pos2::new(x, foot),
+                tall,
+                lit(s.rock, 0.2),
+                lit(s.mtn_top, 0.15),
+            );
+        }
+        for i in 0..5u64 {
+            let at = Pos2::new(
+                rect.left() + w * (0.42 + 0.56 * hash(i, seed ^ 44)),
+                rect.top() + h * (0.22 + 0.24 * hash(i, seed ^ 45)),
+            );
+            let r = h * (0.02 + 0.035 * hash(i, seed ^ 46));
+            island(&p, at, r, lit(s.rock, 0.25), lit(s.grass_a, 0.15));
+        }
+    }
+
     // Wooded hills between.
     let base = if matches!(spec.water, Water::None) {
         horizon + h * 0.03
@@ -376,7 +544,9 @@ pub(super) fn paint(p: &egui::Painter, rect: Rect, route: &Route, light: Light, 
         let (x, y) = (xs[k], mid[k] + 1.5);
         let size = h * (0.03 + 0.035 * hash(i, seed ^ 32));
         let col = lit(if i % 3 == 0 { s.tree_b } else { s.tree_a }, 0.28);
-        if pines || hash(i, seed ^ 33) < 0.3 {
+        if spec.otherworld {
+            bell_tree(&p, Pos2::new(x, y), size * 1.5, col, lit(s.trunk, 0.3));
+        } else if pines || hash(i, seed ^ 33) < 0.3 {
             p.add(egui::Shape::convex_polygon(
                 vec![
                     Pos2::new(x, y - size * 1.9),

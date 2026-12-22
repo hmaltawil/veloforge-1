@@ -212,6 +212,13 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/shaders.rs`, `mesh.rs`, `flora.rs`, `fields.rs`, `buildings.rs`,
   `lettering.rs`, `japanese.rs`: shaders and models (`japanese.rs`: the
   Japan scenery's trees, farmhouse, shrine gate, lantern and pagoda)
+- `src/gfx/otherworld.rs`, `other_shaders.rs`, `wonders.rs`: the Otherworld
+  scenery's models, shaders and the placing of its great things (rings over
+  the road, islands, spires). Its shaders replace the shared ones of the
+  same name only while it is ridden (`enter_world`, built the first time);
+  the others get `#ifdef OTHERWORLD` parts. Its rings of light follow the
+  pedals (`u_pulse`), so `VELOFORGE_STILL` pictures don't show them: use
+  `--demo --km` (`--route halo` is its built-in route)
 - `src/gfx/figure.rs`: the rider and the race bike, textured models read from
   `assets/figures` and bent by bones on the graphics card (`FIGURE_VS`,
   `FIGURE_FS`), and the colours they are painted in; `src/gfx/body.rs` is
