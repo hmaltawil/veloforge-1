@@ -1690,7 +1690,7 @@ impl App {
 impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         // On a narrow window the name and the chips' details make way.
-        let compact = ui.available_width() < 1120.0;
+        let compact = ui.available_width() < 1220.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = if compact { 0.0 } else { 4.0 };
             ui.add_space(4.0);
@@ -1769,21 +1769,15 @@ impl App {
                             );
                         });
                 };
+                let trainer = self.trainer_link().map(|l| l.name.clone());
+                let phone = self.remote.as_ref().is_some_and(|r| r.phone_connected());
+                let shown = self.bar_details(ui, trainer.as_deref(), phone, compact);
                 chip(ui, fresh(&self.metrics.hr).is_some(), "HR");
-                if self.remote.as_ref().is_some_and(|r| r.phone_connected()) {
+                if shown.phone {
                     chip(ui, true, "Phone");
                 }
                 chip(ui, fresh(&self.metrics.power).is_some(), "Power");
-                let trainer = self.trainer_link().map(|l| l.name.clone());
-                chip(
-                    ui,
-                    trainer.is_some(),
-                    match &trainer {
-                        Some(_) if compact => "Trainer",
-                        Some(name) => name,
-                        None => "No trainer",
-                    },
-                );
+                chip(ui, trainer.is_some(), shown.trainer);
                 if self.ride.state != ride::State::Running {
                     if let Some(crate::update::Status::Available(r)) = &self.update {
                         let label = if compact {
@@ -1815,28 +1809,115 @@ impl App {
                     let t = ui.input(|i| i.time);
                     let pulse = 0.55 + 0.45 * (t * 2.6).sin() as f32;
                     ui.add_space(4.0);
-                    ui.label(
+                    let clock = ui.label(
                         RichText::new(fmt_clock(self.ride.elapsed))
                             .font(theme::medium(12.5))
                             .color(Color32::from_rgb(240, 120, 110)),
                     );
+                    let not_saved = "Rides with the simulated trainer are not saved";
+                    if self.practice() {
+                        clock.on_hover_text(not_saved);
+                    }
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                     ui.painter()
                         .circle_filled(r.center(), 4.0, theme::BAD.gamma_multiply(pulse));
                     // Right to left: before the light, so it reads
                     // "Practice, not saved ● 0:19".
-                    if self.practice() {
+                    if let Some(label) = shown.practice {
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new("Practice, not saved")
+                            RichText::new(label)
                                 .font(theme::regular(12.0))
                                 .color(theme::TEXT_DIM),
                         )
-                        .on_hover_text("Rides with the simulated trainer are not saved");
+                        .on_hover_text(not_saved);
                     }
                 }
             });
         });
+    }
+
+    /// What the right of the top bar says in the room `ui` has left beside
+    /// the tabs, the least needed giving way first: the trainer's name, then
+    /// the words on a practice ride (the ride screen says it too), then the
+    /// phone.
+    fn bar_details<'a>(
+        &self,
+        ui: &egui::Ui,
+        trainer: Option<&'a str>,
+        phone: bool,
+        compact: bool,
+    ) -> BarDetails<'a> {
+        let wide = |text: &str, font: egui::FontId| {
+            ui.painter()
+                .layout_no_wrap(text.to_string(), font, Color32::WHITE)
+                .size()
+                .x
+        };
+        let gap = ui.spacing().item_spacing.x;
+        // A chip: its margins, its dot and its words.
+        let chip = |text: &str| wide(text, theme::medium(12.0)) + 34.0 + gap;
+        let running = self.ride.state == ride::State::Running;
+        let mut fixed = chip("HR") + chip("Power") + 12.0;
+        if running {
+            // The clock (as wide whatever its digits, so nothing comes and
+            // goes with the seconds) and its light.
+            let clock: String = fmt_clock(self.ride.elapsed)
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '0' } else { c })
+                .collect();
+            fixed += 4.0 + wide(&clock, theme::medium(12.5)) + gap + 10.0 + gap;
+        } else if let Some(crate::update::Status::Available(r)) = &self.update {
+            fixed += wide(&format!("Update {}", r.version), theme::medium(12.0)) + 22.0 + gap;
+        }
+        let room = ui.available_width() - fixed;
+        let short = if trainer.is_some() {
+            "Trainer"
+        } else {
+            "No trainer"
+        };
+        let full = trainer.filter(|_| !compact).unwrap_or(short);
+        let practice = running && self.practice();
+        let said = |words: &'static str| practice.then_some(words);
+        let mut shown = BarDetails {
+            trainer: full,
+            practice: said("Practice, not saved"),
+            phone,
+        };
+        for less in [
+            BarDetails {
+                trainer: short,
+                ..shown
+            },
+            BarDetails {
+                trainer: short,
+                practice: said("Not saved"),
+                phone,
+            },
+            BarDetails {
+                trainer: short,
+                practice: None,
+                phone,
+            },
+            BarDetails {
+                trainer: short,
+                practice: None,
+                phone: false,
+            },
+        ] {
+            let mut need = chip(shown.trainer);
+            if let Some(words) = shown.practice {
+                need += 6.0 + wide(words, theme::regular(12.0)) + gap;
+            }
+            if shown.phone {
+                need += chip("Phone");
+            }
+            if need <= room {
+                break;
+            }
+            shown = less;
+        }
+        shown
     }
 
     // ------------------------------------------------------------------
@@ -1856,6 +1937,15 @@ impl App {
 
     // ------------------------------------------------------------------
     // Settings
+}
+
+/// What the right of the top bar has room to say (see `App::bar_details`).
+#[derive(Clone, Copy)]
+struct BarDetails<'a> {
+    trainer: &'a str,
+    /// The words on a practice ride, if it is one and they fit.
+    practice: Option<&'static str>,
+    phone: bool,
 }
 
 /// The route `want` names (`--route`): the one with that id, else the
