@@ -34,11 +34,14 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 
 It also works in metric or imperial, reads heart rate, power and cadence sensors, and counts you into each interval with a 3-2-1.
 
+![Your rider and bike close up: from the front, the kit and helmet, the bike, and from behind](docs/rider-and-bike.jpg)
+
 | | |
 |---|---|
-| ![Drafting behind a pacer](docs/ride-pacer.png)<br>Drafting behind a pacer | ![A threshold workout at night](docs/ride-night.png)<br>A threshold workout at night |
-| ![The Island Coast at sunset](docs/ride-coast.png)<br>The Island Coast at sunset | ![Racing a ghost on Lakeside Flats](docs/ride-lake.png)<br>Racing your ghost on a cloudy day |
-| ![Side view on a 13% climb](docs/ride-side.png)<br>Side view on a 13% climb | ![The dashboard in imperial units](docs/dashboard.png)<br>The dashboard, in imperial units |
+| ![Otherworld at night](docs/ride-otherworld.png)<br>Otherworld at night: the road lights up as you pedal | ![Riding by Sakura Lake in Japan](docs/ride-japan.png)<br>Cherry trees and rice fields by Sakura Lake |
+| ![Drafting behind a pacer](docs/ride-pacer.png)<br>Drafting behind a pacer | ![Racing a ghost on Lakeside Flats](docs/ride-lake.png)<br>Racing your ghost on a cloudy day |
+| ![The Island Coast at sunset](docs/ride-coast.png)<br>The Island Coast at sunset | ![A threshold workout at night](docs/ride-night.png)<br>A threshold workout at night |
+| ![Choosing a kit and bike colours](docs/kit.png)<br>Your kit and bike: a club kit or your own colours | ![The dashboard in imperial units](docs/dashboard.png)<br>The dashboard, in imperial units |
 | ![The workout builder](docs/builder.png)<br>The workout builder | ![Ride details](docs/ride-details.png)<br>Ride details: a 20-minute FTP test |
 | ![Progress](docs/progress.png)<br>Your totals, fitness and weekly hours | ![Calendar](docs/calendar.png)<br>A training plan in the calendar |
 | ![Home](docs/home.png)<br>Home: today's ride on a postcard of your route, and your week | ![History](docs/history.png)<br>History: your rides month by month |
