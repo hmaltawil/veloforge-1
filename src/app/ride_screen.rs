@@ -302,8 +302,87 @@ impl App {
 
     /// The controls you need on the bike: the view, the sky, starting,
     /// pausing and finishing, and the ride's own settings (in the panel at
-    /// the top of the Ride tab).
+    /// the top of the Ride tab). On one row if there is room, their buttons
+    /// a little narrower if that is what it takes; else on as many as they
+    /// need, broken between groups and never inside one.
     fn ride_controls(&mut self, ui: &mut egui::Ui) {
+        let mut groups: Vec<fn(&mut Self, &mut egui::Ui)> = vec![Self::view_controls];
+        // Riding with someone can change on the way (a pacer's power).
+        if self.ride_active() {
+            groups.push(Self::companion_menu);
+        }
+        groups.push(Self::start_controls);
+        groups.push(Self::mode_controls);
+        if self.gears_on() {
+            groups.push(Self::gear_controls);
+        }
+        // A line sets the gears off from what is beside them.
+        const LINE_W: f32 = 6.0;
+        let gears_at = self.gears_on().then(|| groups.len() - 1);
+        let gap = ui.spacing().item_spacing.x;
+        let mut widths = self.group_widths(ui, &groups);
+        let mut whole = widths.iter().map(|w| w + gap).sum::<f32>() + KEYBOARD_W;
+        if gears_at.is_some() {
+            whole += LINE_W + gap;
+        }
+        if whole > ui.available_width() {
+            let s = ui.spacing_mut();
+            s.button_padding.x = 7.0;
+            s.item_spacing.x = 4.0;
+            widths = self.group_widths(ui, &groups);
+        }
+        for (i, (group, w)) in groups.iter().zip(widths).enumerate() {
+            let line = if gears_at == Some(i) {
+                LINE_W + ui.spacing().item_spacing.x
+            } else {
+                0.0
+            };
+            if i > 0 && w + line > ui.available_size_before_wrap().x {
+                ui.end_row();
+                // Or a small button or a word starting the row sits at its top.
+                ui.set_row_height(ui.spacing().interact_size.y);
+            } else if gears_at == Some(i) {
+                ui.add(egui::Separator::default().spacing(LINE_W));
+            }
+            group(self, ui);
+        }
+        // Only a hint, so it never takes a row of its own: on a narrow
+        // window it is left out rather than wrapped.
+        if ui.available_size_before_wrap().x < KEYBOARD_W {
+            return;
+        }
+        let icon = keyboard_icon(ui).on_hover_text("Keyboard shortcuts");
+        shortcuts_card(&icon);
+    }
+
+    /// How wide each group of controls is on one row, spaced as in `ui`:
+    /// laid out where nothing shows and nothing can be clicked.
+    fn group_widths(
+        &mut self,
+        ui: &mut egui::Ui,
+        groups: &[fn(&mut Self, &mut egui::Ui)],
+    ) -> Vec<f32> {
+        let far = Rect::from_min_size(ui.max_rect().min, Vec2::new(10_000.0, 40.0));
+        groups
+            .iter()
+            .enumerate()
+            .map(|(i, group)| {
+                let mut trial = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("controls-width", i))
+                        .max_rect(far)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center))
+                        .invisible(),
+                );
+                trial.set_clip_rect(Rect::NOTHING);
+                group(self, &mut trial);
+                trial.min_rect().width()
+            })
+            .collect()
+    }
+
+    /// 3D or dashboard, the sky, and the ride's sounds.
+    fn view_controls(&mut self, ui: &mut egui::Ui) {
         let mut v = self.store.settings.view_3d;
         if segmented(
             ui,
@@ -327,10 +406,10 @@ impl App {
         if icon_button(ui, icon, "", None).on_hover_text(tip).clicked() {
             self.mute_ride();
         }
-        // Riding with someone can change on the way (a pacer's power).
-        if self.ride_active() {
-            self.companion_menu(ui);
-        }
+    }
+
+    /// Starting, pausing and finishing.
+    fn start_controls(&mut self, ui: &mut egui::Ui) {
         match self.ride.state {
             ride::State::Ready => {
                 let can = self.can_start();
@@ -355,7 +434,8 @@ impl App {
                 } else {
                     (Icon::Play, "Resume")
                 };
-                if fixed_width(ui, 84.0, |ui| icon_button(ui, icon, label, None))
+                let w = 66.0 + 2.0 * ui.spacing().button_padding.x;
+                if fixed_width(ui, w, |ui| icon_button(ui, icon, label, None))
                     .on_hover_text("Space")
                     .clicked()
                 {
@@ -381,6 +461,11 @@ impl App {
                 }
             }
         }
+    }
+
+    /// What the kind of ride sets: a workout's intensity, the slope, the
+    /// heart rate to hold, or how much of the hills you feel.
+    fn mode_controls(&mut self, ui: &mut egui::Ui) {
         match self.ride.mode {
             Mode::Workout => {
                 if self.ride_active()
@@ -461,8 +546,11 @@ impl App {
                 );
             }
         }
+    }
+
+    /// The virtual gear, and shifting it.
+    fn gear_controls(&mut self, ui: &mut egui::Ui) {
         if let Some((label, note, warn)) = self.gear_status() {
-            ui.separator();
             if ui
                 .small_button(" - ")
                 .on_hover_text("Shift to an easier gear (- or [)")
@@ -500,13 +588,6 @@ impl App {
                 self.shift(true);
             }
         }
-        // Only a hint, so it never takes a row of its own: on a narrow
-        // window it is left out rather than wrapped.
-        if ui.available_size_before_wrap().x < 24.0 {
-            return;
-        }
-        let icon = keyboard_icon(ui).on_hover_text("Keyboard shortcuts");
-        shortcuts_card(&icon);
     }
 
     /// The ride's controls, floating over the top of the view, centred on
@@ -792,7 +873,8 @@ impl App {
             format!("{} · {}", s.time_of_day.label(), s.weather.label())
         };
         let mut changed = false;
-        fixed_menu(ui, 116.0, label, |ui| {
+        let menu_w = 94.0 + 2.0 * ui.spacing().button_padding.x;
+        fixed_menu(ui, menu_w, label, |ui| {
             ui.set_min_width(170.0);
             ui.label(RichText::new("Time of day").weak());
             for t in TimeOfDay::ALL {
@@ -824,15 +906,17 @@ impl App {
             Some(ride::Companion::Pacer(p)) => format!("Pacer {:.0} W", p.watts),
             Some(ride::Companion::Ghost(_)) => "Ghost".to_string(),
         };
-        let ghosts: Vec<(String, ride::Summary)> = self
-            .ghost_candidates()
-            .into_iter()
-            .map(|h| (Self::ghost_label(h), h.clone()))
-            .collect();
         let ftp = self.store.settings.ftp;
         let mut load = None;
-        fixed_menu(ui, 116.0, label, |ui| {
+        // Wide enough for "Pacer 155 W".
+        let menu_w = 104.0 + 2.0 * ui.spacing().button_padding.x;
+        fixed_menu(ui, menu_w, label, |ui| {
             ui.set_min_width(260.0);
+            let ghosts: Vec<(String, ride::Summary)> = self
+                .ghost_candidates()
+                .into_iter()
+                .map(|h| (Self::ghost_label(h), h.clone()))
+                .collect();
             if ui
                 .selectable_label(self.ride.companion.is_none(), "Ride alone")
                 .clicked()

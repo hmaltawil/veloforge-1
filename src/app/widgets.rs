@@ -917,13 +917,16 @@ pub(super) fn start_button(ui: &mut egui::Ui, text: &str, width: f32) -> egui::R
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A small keyboard drawn in faint lines, brighter under the pointer: the
-/// sign for the keys' help.
 /// The shortcuts card's id (open or not is kept under it).
 const SHORTCUTS: &str = "ride-shortcuts";
 
+/// How wide the keyboard sign is.
+pub(super) const KEYBOARD_W: f32 = 24.0;
+
+/// A small keyboard drawn in faint lines, brighter under the pointer: the
+/// sign for the keys' help.
 pub(super) fn keyboard_icon(ui: &mut egui::Ui) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 18.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(KEYBOARD_W, 18.0), egui::Sense::click());
     let open: bool = ui
         .ctx()
         .data(|d| d.get_temp(egui::Id::unique(SHORTCUTS)))
