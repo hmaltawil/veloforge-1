@@ -737,9 +737,8 @@ fn pennant(m: &mut Mesh, c: V3, col: V3) {
             [at(a[0], a[1], a[2]), at(a[0], a[3], a[2])],
             [at(b[0], b[1], b[2]), at(b[0], b[3], b[2])],
         );
-        for out in [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]] {
-            m.facing(vec![p[0], q[0], q[1], p[1]], out, col);
-        }
+        // (One sheet, lit on the side you see: `OBJECT_FS`.)
+        m.facing(vec![p[0], q[0], q[1], p[1]], [0.0, 0.0, 1.0], col);
     }
     m.mat = MAT_MATT;
 }

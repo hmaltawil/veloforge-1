@@ -746,12 +746,14 @@ void main() {
     // The meadow's flowers where none stand yet: a dab for each plant, and
     // further off what they come to together, more of it the flatter you
     // look over them.
-    if (u_standing > 0.5 || dcam < 220.0) {
-        vec4 wild = wild_flowers(w, hash12(floor(w * 2.1) + 3.3));
-        float fit = wild.a * smoothstep(6.5, 7.5, v_dist) * smoothstep(0.7, 0.85, n.y)
+    // (Not in the lake's mirror, seen from under the water.)
+    if (dcam < 220.0 && u_cam.y > u_water) {
+        float fit = smoothstep(6.5, 7.5, v_dist) * smoothstep(0.7, 0.85, n.y)
             * smoothstep(1.0, 1.6, v_pos.y - u_water) * (1.0 - smoothstep(0.1, 0.4, abs(v_forest)))
             * (1.0 - smoothstep(26.0, 34.0, v_dist) * float(u_fields != 0));
         if (fit > 0.0) {
+            vec4 wild = wild_flowers(w, hash12(floor(w * 2.1) + 3.3));
+            fit *= wild.a * smoothstep(220.0, 160.0, dcam);
             vec2 fw = fwidth(w * 2.1);
             float px = max(fw.x, fw.y);
             vec2 cell = floor(w * 2.1);
@@ -1746,10 +1748,19 @@ void main() {
         // Smoke: soft, lit mostly by the sky, a little by the sun.
         lit = v_col * (ambient(n) * 1.15 + u_sun_col * vis * max(dot(n, u_sun) * 0.5 + 0.5, 0.0) * 0.55);
     } else if (v_mat > 6.5) {
-        // Fabric: matt, with a soft sheen as it turns away from you.
+        // Fabric: matt, with a soft sheen as it turns away from you. (By the
+        // lake sails and flags are one sheet, lit on the side you see: two
+        // back to back flicker through each other from afar.)
+#ifdef LAKESIDE
+        if (dot(n, view) < 0.0) n = -n;
+#endif
         lit = shade(col, n, 1.0, vis) + col * lamp;
         float rim = pow(1.0 - max(dot(view, n), 0.0), 2.5);
         lit += (u_sun_col * vis * max(dot(n, u_sun), 0.0) * 0.5 + ambient(n)) * rim * (0.08 + col * 0.5);
+#ifdef LAKESIDE
+        // The sun shines through it from behind.
+        lit += col * u_sun_col * vis * max(-dot(n, u_sun), 0.0) * 0.55;
+#endif
     } else if (v_mat > 4.5) {
         // Leaves (see `FOLIAGE`).
 #ifdef JAPAN
@@ -2440,15 +2451,15 @@ vec3 lake_smear(vec3 sky, vec3 r, float dist, float smear) {
     vec4 q = u_mirror_vp * vec4(v_pos + vec3(r.x, -r.y, r.z) * reach, 1.0);
     if (q.w <= 0.1) return sky;
     vec2 uv = q.xy / q.w * 0.5 + 0.5;
-    float apart = smear / 3.0;
+    float apart = smear / 2.0;
     float lod = max(log2(apart * float(textureSize(u_mirror, 0).y)), 0.0);
     vec4 m = vec4(0.0);
-    for (int i = -3; i <= 3; i++) {
-        float k = float(i) / 3.0;
+    for (int i = -2; i <= 2; i++) {
+        float k = float(i) / 2.0;
         vec2 at = clamp(uv + vec2(0.0, k * smear), 0.002, 0.998);
         m += textureLod(u_mirror, at, lod) * (1.0 - 0.75 * k * k);
     }
-    m /= 4.6667;
+    m /= 3.125;
     return sky * (1.0 - 0.94 * m.a) + m.rgb * 0.94;
 }
 #endif
@@ -2462,8 +2473,10 @@ void main() {
     // Ripples flatten out with distance so the far water stays calm.
     float calm = 1.0 / (1.0 + dist * 0.004);
     float swell = mix(0.7, 1.6, u_sea);
-    vec2 g = vec2(fbm_hash(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm_hash(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
 #ifdef LAKESIDE
+    // (A lake this still shows no difference between noise worked out and
+    // noise read from its texture, which costs far less.)
+    vec2 g = vec2(fbm3(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm3(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
     // Each size of ripple only where a pixel is fine enough to show it.
     vec2 fx = dFdx(w);
     vec2 fy = dFdy(w);
@@ -2472,12 +2485,15 @@ void main() {
     float fine = 1.0 - smoothstep(0.1, 0.4, px);
     float mid = 1.0 - smoothstep(0.35, 1.3, px);
     g *= 1.0 - smoothstep(0.8, 5.0, px);
+    if (mid > 0.0) {
+        g += 0.55 * mid * (vec2(vnoise(w * 0.55 + u_time * 0.45), vnoise(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
+        g += 0.3 * fine * (vec2(vnoise(w * 2.3 - u_time * 0.9), vnoise(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
+    }
 #else
-    const float fine = 1.0;
-    const float mid = 1.0;
+    vec2 g = vec2(fbm_hash(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm_hash(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
+    g += 0.55 * (vec2(vnoise_hash(w * 0.55 + u_time * 0.45), vnoise_hash(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
+    g += 0.3 * (vec2(vnoise_hash(w * 2.3 - u_time * 0.9), vnoise_hash(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
 #endif
-    g += 0.55 * mid * (vec2(vnoise_hash(w * 0.55 + u_time * 0.45), vnoise_hash(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
-    g += 0.3 * fine * (vec2(vnoise_hash(w * 2.3 - u_time * 0.9), vnoise_hash(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
     // Long swell rolling in from the open sea.
     g += u_sea * 0.25 * vec2(cos(dot(w, vec2(0.05, 0.03)) + u_time * 0.8), cos(dot(w, vec2(-0.03, 0.06)) + u_time * 0.6));
     vec3 n = normalize(vec3(g.x * 0.3 * swell, 1.0, g.y * 0.3 * swell));

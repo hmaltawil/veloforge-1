@@ -12,8 +12,8 @@
 use super::landmarks::{turned, Kind, Stretch};
 use super::math::*;
 use super::mesh::{
-    self, hued, rnd, rough, tinted, Crown, Mesh, MAT_BOARDS, MAT_GLOSS, MAT_LAMP, MAT_LEAF,
-    MAT_MATT, MAT_SHINGLES, MAT_WINDOW, VERTEX_STRIDE,
+    self, hued, rnd, rough, tinted, Crown, Mesh, MAT_BOARDS, MAT_FABRIC, MAT_GLOSS, MAT_LAMP,
+    MAT_LEAF, MAT_MATT, MAT_SHINGLES, MAT_WINDOW, VERTEX_STRIDE,
 };
 use super::terrain::{self, RouteGeo};
 use super::wonders::{self, Rng, Wonder};
@@ -502,6 +502,77 @@ impl Mesh {
         );
     }
 
+    /// A hull as `hull` makes it, decked over and without its inside, for
+    /// boats far off.
+    fn closed_hull(&mut self, l: f32, w: f32, h: f32, col: V3, deck: V3) {
+        let ends = [(-1.0f32, 0.62f32), (0.0, 1.0), (0.6, 0.7), (1.0, 0.02)];
+        for k in ends.windows(2) {
+            let ((ta, wa), (tb, wb)) = (k[0], k[1]);
+            let (xa, xb, wa, wb) = (ta * l, tb * l, wa * w, wb * w);
+            for s in [-1.0f32, 1.0] {
+                self.facing(
+                    vec![
+                        [xa, -0.25, s * wa * 0.7],
+                        [xb, -0.25, s * wb * 0.7],
+                        [xb, h, s * wb],
+                        [xa, h, s * wa],
+                    ],
+                    [0.0, -0.2, s],
+                    col,
+                );
+            }
+            self.facing(
+                vec![[xa, h, -wa], [xb, h, -wb], [xb, h, wb], [xa, h, wa]],
+                UP,
+                deck,
+            );
+        }
+        let ws = 0.62 * w;
+        self.facing(
+            vec![
+                [-l, -0.25, -ws * 0.7],
+                [-l, -0.25, ws * 0.7],
+                [-l, h, ws],
+                [-l, h, -ws],
+            ],
+            [-1.0, 0.0, 0.0],
+            col,
+        );
+    }
+
+    /// A yacht's mainsail and jib, bellying to leeward (+z), in `across` by
+    /// `up` pieces: one sheet each, which `OBJECT_FS` lights on whichever
+    /// side you see.
+    fn sails(&mut self, across: usize, up: usize) {
+        self.mat = MAT_FABRIC;
+        for (tack, clew, head, belly) in [
+            (
+                [0.5f32, 1.75f32, 0.0f32],
+                [-3.3f32, 1.75f32, 0.75f32],
+                [0.55f32, 10.2f32, 0.0f32],
+                0.55f32,
+            ),
+            ([3.9, 1.35, 0.0], [0.3, 1.6, 0.85], [0.75, 9.0, 0.0], 0.6),
+        ] {
+            let p = |i: usize, j: usize| {
+                let (u, t) = (i as f32 / across as f32, j as f32 / up as f32);
+                let mut q = lerp(lerp(tack, head, t), lerp(clew, head, t), u);
+                q[2] += belly * (u * (1.0 - u) * 4.0) * (1.0 - t) * (0.4 + 1.2 * t);
+                q
+            };
+            for j in 0..up {
+                for i in 0..across {
+                    self.facing(
+                        vec![p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)],
+                        [0.0, 0.0, 1.0],
+                        [0.84, 0.83, 0.79],
+                    );
+                }
+            }
+        }
+        self.mat = MAT_MATT;
+    }
+
     /// A deck of planks across x, from `x0` to `x1`, its top at `y`, on
     /// posts that go down into the lake bed.
     fn deck(&mut self, x0: f32, x1: f32, half: f32, y: f32, z: f32) {
@@ -884,11 +955,20 @@ pub fn rowboat() -> Mesh {
 }
 
 /// A small sailing yacht, its white sails drawing: 8 m long, the mast 10 m.
-pub fn sailboat() -> Mesh {
+/// From far off (not `fine`) it has nothing closer together than can be told
+/// apart there, which would flicker: a closed hull, a thicker mast.
+pub fn sailboat(fine: bool) -> Mesh {
     let mut m = Mesh {
         mat: MAT_GLOSS,
         ..Default::default()
     };
+    if !fine {
+        m.closed_hull(4.0, 1.15, 0.95, [0.78, 0.78, 0.76], [0.5, 0.42, 0.33]);
+        m.mat = MAT_MATT;
+        m.tube([0.6, 0.9, 0.0], [0.6, 10.4, 0.0], 0.1, 0.06, 4, [0.5; 3]);
+        m.sails(2, 3);
+        return m;
+    }
     m.hull(
         4.0,
         1.15,
@@ -915,39 +995,7 @@ pub fn sailboat() -> Mesh {
         5,
         [0.5, 0.5, 0.5],
     );
-    // Each sail bellies to leeward (+z): strips up it, both sides.
-    let sail = |m: &mut Mesh, tack: V3, clew: V3, head: V3, belly: f32| {
-        let n = 7;
-        let p = |i: usize, j: usize| {
-            let (u, t) = (i as f32 / 4.0, j as f32 / n as f32);
-            let luff = lerp(tack, head, t);
-            let leech = lerp(clew, head, t);
-            let mut q = lerp(luff, leech, u);
-            q[2] += belly * (u * (1.0 - u) * 4.0) * (1.0 - t) * (0.4 + 1.2 * t);
-            q
-        };
-        for j in 0..n {
-            for i in 0..4 {
-                let quad = vec![p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)];
-                m.facing(quad.clone(), [0.0, 0.0, 1.0], [0.84, 0.83, 0.79]);
-                m.facing(quad, [0.0, 0.0, -1.0], [0.8, 0.8, 0.78]);
-            }
-        }
-    };
-    sail(
-        &mut m,
-        [0.5, 1.75, 0.0],
-        [-3.3, 1.75, 0.75],
-        [0.55, 10.2, 0.0],
-        0.55,
-    );
-    sail(
-        &mut m,
-        [3.9, 1.35, 0.0],
-        [0.3, 1.6, 0.85],
-        [0.75, 9.0, 0.0],
-        0.6,
-    );
+    m.sails(4, 7);
     m
 }
 
@@ -1441,7 +1489,8 @@ mod tests {
             ("boathouse", boathouse(), 5500),
             ("jetty", jetty(), 2600),
             ("rowing boat", rowboat(), 500),
-            ("sailing boat", sailboat(), 500),
+            ("sailing boat", sailboat(true), 500),
+            ("far sailing boat", sailboat(false), 80),
             ("swans", swans(), 2600),
             ("lilies", lilies(), 1200),
             ("timber gate", timber_gate(), 1300),

@@ -52,7 +52,8 @@ pub const SWANS: usize = LAKES + 8;
 pub const LILIES: usize = LAKES + 9;
 pub const TIMBER_GATE: usize = LAKES + 10;
 pub const STREET_LAMPS: usize = LAKES + 11;
-pub const MODELS: usize = LAKES + 12;
+pub const SAILBOAT_FAR: usize = LAKES + 12;
+pub const MODELS: usize = LAKES + 13;
 
 /// The model of number `k`.
 pub fn model(k: usize) -> super::mesh::Mesh {
@@ -85,7 +86,8 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         BOATHOUSE => lakeside::boathouse(),
         JETTY => lakeside::jetty(),
         ROWBOAT => lakeside::rowboat(),
-        SAILBOAT => lakeside::sailboat(),
+        SAILBOAT => lakeside::sailboat(true),
+        SAILBOAT_FAR => lakeside::sailboat(false),
         SWANS => lakeside::swans(),
         LILIES => lakeside::lilies(),
         TIMBER_GATE => lakeside::timber_gate(),
@@ -118,7 +120,9 @@ impl Wonder {
         } else if self.model == PINE_ISLE {
             Some((PINE_ISLE_FAR, 300.0))
         } else if self.model == CASTLE_ISLE {
-            Some((CASTLE_ISLE_FAR, 1600.0))
+            Some((CASTLE_ISLE_FAR, 1000.0))
+        } else if self.model == SAILBOAT {
+            Some((SAILBOAT_FAR, 260.0))
         } else if self.model == WOOD_ISLE {
             Some((WOOD_ISLE_FAR, 330.0))
         } else {

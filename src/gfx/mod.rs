@@ -5684,6 +5684,7 @@ impl GlState {
                 ("u_desat", l.desat),
                 ("u_fog_falloff", l.fog_falloff),
                 ("u_glow", l.glow),
+                ("u_mirroring", 0.0),
                 ("u_clouds", l.clouds),
                 ("u_stars", l.stars),
                 ("u_wet", l.wet),
@@ -5883,6 +5884,7 @@ impl GlState {
             p.m4(gl, "u_vp", vp);
             p.v3(gl, "u_cam", cam);
             p.v3(gl, "u_eye", cam);
+            p.f1(gl, "u_mirroring", 1.0);
         }
     }
 

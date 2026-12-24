@@ -218,6 +218,9 @@ vec2 spray_place(float mat, vec3 col, float tree, float size) {
 // read at one point, a corner slipping in and out of a twig's shadow in the
 // wind would switch the light of its whole side of the card. From a little
 // nearer the sun, so that its own card is never what shades it.
+#ifdef LAKESIDE
+uniform float u_mirroring;  // 1 while the lake's mirror is drawn
+#endif
 float soft_shadow(vec3 p, vec3 n) {
     if (u_sm.x <= 0.0) return 1.0;
     float k = 1.0 + 2.0 * (1.0 - clamp(dot(n, u_sun), 0.0, 1.0));
@@ -232,9 +235,16 @@ float soft_shadow(vec3 p, vec3 n) {
     if (far >= 1.0 && out_ >= 1.0) return 1.0;
     float near_sum = 0.0;
     float far_sum = 0.0;
-    for (int i = 0; i < 12; i++) {
+#ifdef LAKESIDE
+    // Fewer looks where they can't be told apart: in the coarse far map, and
+    // in the lake's mirror.
+    int looks = far >= 1.0 || u_mirroring > 0.5 ? 4 : 12;
+#else
+    const int looks = 12;
+#endif
+    for (int i = 0; i < looks; i++) {
         float t = float(i) * 2.39996;
-        float r = 0.65 * sqrt((float(i) + 0.5) / 12.0);
+        float r = 0.65 * sqrt((float(i) + 0.5) / float(looks));
         vec4 o = vec4((side * cos(t) + up * sin(t)) * r, 0.0);
         if (far < 1.0) {
             vec3 q = (a + (u_lvp0 * o).xyz) * 0.5 + 0.5;
@@ -245,7 +255,7 @@ float soft_shadow(vec3 p, vec3 n) {
             far_sum += textureLod(u_sm1, vec3(q.xy, clamp(q.z, 0.0, 1.0) - 0.00003), 0.0);
         }
     }
-    float vis = mix(near_sum / 12.0, mix(far_sum / 12.0, 1.0, out_), far);
+    float vis = mix(near_sum, mix(far_sum, float(looks), out_), far) / float(looks);
     return mix(1.0, vis, u_sm.x);
 }
 void leaf_out(vec3 p, vec3 n, vec3 col) {
