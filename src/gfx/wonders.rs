@@ -4,9 +4,9 @@
 //! from kilometres away, beyond the land window), from the route's seed, so
 //! they stay where they are however it is ridden.
 
-use super::landmarks;
 use super::otherworld as ow;
 use super::terrain::{Near, RouteGeo};
+use super::{lakeside, landmarks};
 use std::f64::consts::TAU;
 
 /// The models, each a number: islands and spires in `SHAPES` shapes, each
@@ -21,7 +21,7 @@ pub const GREAT: usize = GATE + 1;
 pub const FILM: usize = GREAT + 1;
 pub const FALL: usize = FILM + 1;
 /// How many of the models are Otherworld's; the rest are Japan's
-/// (`landmarks.rs`), all solid.
+/// (`landmarks.rs`) and the lake's (`lakeside.rs`), all solid.
 pub const OTHERS: usize = FALL + 1;
 /// How many of Otherworld's are solid (the rest are drawn see-through,
 /// last).
@@ -38,7 +38,21 @@ pub const LANE_GATE_FAR: usize = OTHERS + 8;
 pub const LANE_HEAD: usize = OTHERS + 9;
 pub const LANE_LAMPS: usize = OTHERS + 10;
 pub const PINE_ISLE_FAR: usize = OTHERS + 11;
-pub const MODELS: usize = OTHERS + 12;
+/// Where Japan's end and the Lakeside scenery's (`lakeside.rs`) begin.
+pub const LAKES: usize = OTHERS + 12;
+pub const CHURCH_ISLE: usize = LAKES;
+pub const CHURCH_ISLE_FAR: usize = LAKES + 1;
+pub const WOOD_ISLE: usize = LAKES + 2;
+pub const WOOD_ISLE_FAR: usize = LAKES + 3;
+pub const BOATHOUSE: usize = LAKES + 4;
+pub const JETTY: usize = LAKES + 5;
+pub const ROWBOAT: usize = LAKES + 6;
+pub const SAILBOAT: usize = LAKES + 7;
+pub const SWANS: usize = LAKES + 8;
+pub const LILIES: usize = LAKES + 9;
+pub const TIMBER_GATE: usize = LAKES + 10;
+pub const STREET_LAMPS: usize = LAKES + 11;
+pub const MODELS: usize = LAKES + 12;
 
 /// The model of number `k`.
 pub fn model(k: usize) -> super::mesh::Mesh {
@@ -63,7 +77,19 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         LANE_GATE_FAR => landmarks::lane_gate_far(),
         LANE_HEAD => landmarks::lane_head(),
         LANE_LAMPS => landmarks::lane_lamps(),
-        _ => landmarks::castle(),
+        CASTLE => landmarks::castle(),
+        CHURCH_ISLE => lakeside::church_isle(true),
+        CHURCH_ISLE_FAR => lakeside::church_isle(false),
+        WOOD_ISLE => lakeside::wood_isle(true),
+        WOOD_ISLE_FAR => lakeside::wood_isle(false),
+        BOATHOUSE => lakeside::boathouse(),
+        JETTY => lakeside::jetty(),
+        ROWBOAT => lakeside::rowboat(),
+        SAILBOAT => lakeside::sailboat(),
+        SWANS => lakeside::swans(),
+        LILIES => lakeside::lilies(),
+        TIMBER_GATE => lakeside::timber_gate(),
+        _ => lakeside::lamps(),
     }
 }
 
@@ -91,6 +117,10 @@ impl Wonder {
             Some((LANE_GATE_FAR, 55.0))
         } else if self.model == PINE_ISLE {
             Some((PINE_ISLE_FAR, 300.0))
+        } else if self.model == CHURCH_ISLE {
+            Some((CHURCH_ISLE_FAR, 480.0))
+        } else if self.model == WOOD_ISLE {
+            Some((WOOD_ISLE_FAR, 330.0))
         } else {
             None
         }
@@ -103,8 +133,12 @@ impl Wonder {
             LANE_GATE | LANE_HEAD => 1400.0,
             LANE_LAMPS => 260.0,
             LANTERNS => 1100.0,
-            BOAT => 2200.0,
-            PINE_ISLE => 4500.0,
+            BOAT | SAILBOAT => 2200.0,
+            BOATHOUSE => 1600.0,
+            JETTY | ROWBOAT => 700.0,
+            STREET_LAMPS => 500.0,
+            SWANS | LILIES => 220.0,
+            PINE_ISLE | WOOD_ISLE => 4500.0,
             _ => 7000.0,
         }
     }

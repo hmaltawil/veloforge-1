@@ -28,6 +28,8 @@ pub enum Kind {
     Gates,
     /// Tall bamboo both sides.
     Bamboo,
+    /// The Lakeside scenery's golden lindens (`lakeside.rs`).
+    Lindens,
 }
 
 /// One stretch: from `from` to `to`, in metres along the route.
@@ -39,6 +41,11 @@ pub struct Stretch {
 }
 
 impl Stretch {
+    /// Whether it runs under trees that shed petals or leaves on the road.
+    pub fn avenue(&self) -> bool {
+        matches!(self.kind, Kind::Cherries | Kind::Lindens)
+    }
+
     /// How far into it `d` is: 1 well inside, 0 outside, easing in and out
     /// over `ramp` metres.
     pub fn at(&self, d: f64, ramp: f64) -> f64 {
@@ -126,7 +133,7 @@ fn recolour(m: &mut Mesh, f: impl Fn(V3) -> V3) {
 }
 
 /// Everything in `m` turned about the y axis by `a`.
-fn turned(m: &Mesh, a: f32) -> Mesh {
+pub(super) fn turned(m: &Mesh, a: f32) -> Mesh {
     let (s, c) = a.sin_cos();
     let mut out = Mesh {
         mat: m.mat,
@@ -924,7 +931,7 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
         let (model, step, reach) = match s.kind {
             Kind::Gates => (wonders::LANE_GATE, LANE_STEP, 7.0),
             Kind::Cherries => (wonders::FESTOON, 44.0, 6.5),
-            Kind::Bamboo => continue,
+            Kind::Bamboo | Kind::Lindens => continue,
         };
         let n = ((s.to - s.from) / step) as usize;
         for k in 0..n {

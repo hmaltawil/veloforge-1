@@ -15,7 +15,7 @@
 pub enum Kind {
     /// Rolling wooded hills.
     Hills,
-    /// Pre-Alps around a lake, snow only on the highest tops.
+    /// Sharp, snow-topped ranges round a lake, forest on their lower slopes.
     Lake,
     /// High ranges: forest, rock and snow.
     Alpine,
@@ -78,7 +78,7 @@ impl Params {
         let climb = (self.max_ele - self.min_ele).max(0.0);
         match self.kind {
             Kind::Alpine => 1800.0 + climb,
-            Kind::Lake => 1300.0 + 0.8 * climb,
+            Kind::Lake => 2300.0 + 0.8 * climb,
             Kind::Hills => 380.0 + 0.6 * climb,
             Kind::Coast => 420.0 + 0.6 * climb,
             Kind::Japan => 900.0 + 0.6 * climb,
@@ -91,7 +91,7 @@ impl Params {
         match self.kind {
             // As on the land by the road.
             Kind::Alpine => self.max_ele + 90.0,
-            Kind::Lake => self.floor() + 0.5 * self.relief(),
+            Kind::Lake => self.floor() + 0.3 * self.relief(),
             Kind::Hills => 1.0e9,
             Kind::Coast => self.floor() + 0.55 * self.relief(),
             // Bare volcanic rock above it on the volcano.
@@ -105,8 +105,8 @@ impl Params {
         match self.kind {
             // As on the land by the road.
             Kind::Alpine => self.snow,
-            // Only the highest tops.
-            Kind::Lake => self.floor() + 0.8 * self.relief(),
+            // The upper faces, a first snow.
+            Kind::Lake => self.floor() + 0.42 * self.relief(),
             Kind::Hills | Kind::Coast | Kind::Otherworld => 1.0e9,
             // The volcano's upper half: above every other top.
             Kind::Japan => self.floor() + 0.55 * VOLCANO_HEIGHT,
@@ -123,7 +123,11 @@ impl Params {
 pub fn height(p: &Params, x: f64, z: f64, dist: f64) -> f64 {
     let s = p.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0x6d6f_756e;
     // Further from the roads, higher ranges.
-    let env = 0.45 + 0.55 * smoothstep(2000.0, 9000.0, dist);
+    let env = match p.kind {
+        // (Peaks close behind the lake's far shore.)
+        Kind::Lake => 0.5 + 0.5 * smoothstep(1800.0, 5200.0, dist),
+        _ => 0.45 + 0.55 * smoothstep(2000.0, 9000.0, dist),
+    };
     // Massifs and the broad gaps between them.
     let mass = smoothstep(-0.32, 0.42, fbm(x / 14000.0, z / 14000.0, 3, s + 3));
     // Warp the ridges so they wander rather than run in grid lines.
@@ -132,8 +136,10 @@ pub fn height(p: &Params, x: f64, z: f64, dist: f64) -> f64 {
     let shape = match p.kind {
         Kind::Alpine => ridged(wx / 7000.0, wz / 7000.0, 5, 0.45, s + 4) * 1.25,
         Kind::Lake => {
-            0.9 * ridged(wx / 5500.0, wz / 5500.0, 5, 0.45, s + 4)
-                + 0.3 * (0.5 + 0.5 * fbm(wx / 2000.0, wz / 2000.0, 4, s + 5))
+            // Crests drawn up where two ridges cross: peaks, not domes.
+            let a = ridged(wx / 5000.0, wz / 5000.0, 5, 0.5, s + 4);
+            let b = ridged(wx / 2700.0 + 3.1, wz / 2700.0, 4, 0.5, s + 6);
+            a * (0.5 + 0.65 * b)
         }
         Kind::Hills => {
             // Rounded tops.
@@ -159,7 +165,7 @@ pub fn height(p: &Params, x: f64, z: f64, dist: f64) -> f64 {
         // Islands: where the massif mask is low, open sea.
         Kind::Coast => mass * mass * shape * 1.2,
         // High ranges all round, the massifs higher still.
-        Kind::Alpine => (0.35 + 0.65 * mass) * shape,
+        Kind::Alpine | Kind::Lake => (0.35 + 0.65 * mass) * shape,
         _ => (0.16 + 0.84 * mass) * shape,
     };
     let land = p.floor() + p.relief() * env * rise;

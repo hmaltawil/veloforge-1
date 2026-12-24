@@ -16,6 +16,7 @@ mod hands;
 mod impostor;
 mod japan_shaders;
 mod japanese;
+mod lakeside;
 mod landmarks;
 mod lettering;
 mod math;
@@ -372,6 +373,40 @@ fn japan_look(l: &mut Look, time: TimeOfDay) {
     }
 }
 
+/// The lake's light: a crisp autumn day, the ranges flushed pink at dusk,
+/// and clear nights for the lamps on the shore.
+fn lake_look(l: &mut Look, time: TimeOfDay) {
+    match time {
+        TimeOfDay::Day => {
+            l.sky_anti = srgb(186, 206, 236);
+            l.sun_dir = dir(2.3, 0.56);
+            l.cloud_lit = [1.16, 1.1, 1.04];
+            l.cloud_dark = [0.56, 0.62, 0.74];
+            l.grade = [0.3, 1.12, 0.22];
+        }
+        TimeOfDay::Evening => {
+            l.sky_top = srgb(36, 66, 142);
+            l.sky_hor = srgb(255, 178, 112);
+            l.sky_anti = srgb(216, 132, 150);
+            l.sun_col = [1.6, 0.78, 0.36];
+            l.sun_dir = dir(2.3, 0.15);
+            l.exposure = 1.18;
+            l.cloud_lit = [1.5, 0.72, 0.5];
+            l.cloud_dark = [0.36, 0.24, 0.38];
+            l.grade = [0.3, 1.05, 0.25];
+        }
+        TimeOfDay::Night => {
+            l.sky_top = srgb(4, 9, 28);
+            l.sky_hor = srgb(20, 36, 68);
+            l.sky_anti = srgb(20, 32, 62);
+            l.sun_col = [0.15, 0.19, 0.29];
+            l.desat = 0.22;
+            l.bloom = 0.16;
+            l.grade = [0.25, 1.05, 0.33];
+        }
+    }
+}
+
 /// The colour Otherworld answers in at `effort` (1 at threshold): cool when
 /// you ride easy, gold at threshold, red above it.
 fn pulse_colour(effort: f32) -> V3 {
@@ -440,6 +475,29 @@ fn spray_values() -> Vec<u8> {
     out
 }
 
+/// An array with a default however long it is (arrays themselves have one
+/// only up to 32).
+struct Each<T, const N: usize>([T; N]);
+
+impl<T: Default, const N: usize> Default for Each<T, N> {
+    fn default() -> Self {
+        Each(std::array::from_fn(|_| T::default()))
+    }
+}
+
+impl<T, const N: usize> std::ops::Deref for Each<T, N> {
+    type Target = [T; N];
+    fn deref(&self) -> &[T; N] {
+        &self.0
+    }
+}
+
+impl<T, const N: usize> std::ops::DerefMut for Each<T, N> {
+    fn deref_mut(&mut self) -> &mut [T; N] {
+        &mut self.0
+    }
+}
+
 /// Which shaders and great things a scenery is drawn with: most share the
 /// usual ones and have none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -448,6 +506,7 @@ enum World {
     Usual,
     Otherworld,
     Japan,
+    Lakeside,
 }
 
 impl World {
@@ -457,8 +516,36 @@ impl World {
             World::Otherworld
         } else if spec.planting == crate::scenery::Planting::Japanese {
             World::Japan
+        } else if spec.planting == crate::scenery::Planting::Lakeside {
+            World::Lakeside
         } else {
             World::Usual
+        }
+    }
+
+    /// Drawn with Japan's shaders: a still lake that mirrors its shores
+    /// (`mirror_pass`), ragged leaves, avenues that shed on the road.
+    fn still_lake(self) -> bool {
+        matches!(self, World::Japan | World::Lakeside)
+    }
+
+    /// Its models among the great things that are solid.
+    fn solid(self) -> std::ops::Range<usize> {
+        match self {
+            World::Usual => 0..0,
+            World::Otherworld => 0..wonders::SOLID,
+            World::Japan => wonders::OTHERS..wonders::LAKES,
+            World::Lakeside => wonders::LAKES..wonders::MODELS,
+        }
+    }
+
+    /// The gate that carries its kilometres, if not the usual banner, and
+    /// the colour of the lettering on it.
+    fn road_gate(self) -> Option<(usize, V3)> {
+        match self {
+            World::Japan => Some((wonders::ROAD_GATE, [0.78, 0.6, 0.26])),
+            World::Lakeside => Some((wonders::TIMBER_GATE, [0.8, 0.7, 0.5])),
+            _ => None,
         }
     }
 }
@@ -547,6 +634,7 @@ fn look(s: Scenery, sky: Sky) -> Look {
         World::Usual => {}
         World::Otherworld => other_look(&mut l, sky.time),
         World::Japan => japan_look(&mut l, sky.time),
+        World::Lakeside => lake_look(&mut l, sky.time),
     }
     match sky.weather {
         Weather::Clear => {}
@@ -1206,10 +1294,10 @@ impl GpuWorld {
             self.water_side = inside_of(route);
             self.terrain = None;
             self.wonders = Default::default();
-            self.stretches = if World::of(route.scenery) == World::Japan {
-                landmarks::stretches(route)
-            } else {
-                Vec::new()
+            self.stretches = match World::of(route.scenery) {
+                World::Japan => landmarks::stretches(route),
+                World::Lakeside => lakeside::stretches(route),
+                _ => Vec::new(),
             };
             self.land_frames = 0;
             self.pending = false;
@@ -1638,18 +1726,19 @@ impl GpuWorld {
             }
             k += 1;
         }
-        // (In Japan a shrine's gate carries the kilometres.)
-        let japan = World::of(route.scenery) == World::Japan;
+        // (In Japan a shrine's gate carries the kilometres, by the lake one
+        // of timber.)
+        let gate = World::of(route.scenery).road_gate();
         let mut road_gates: Vec<f32> = Vec::new();
-        let far_banners = if japan { 900.0 } else { 500.0 };
+        let far_banners = if gate.is_some() { 900.0 } else { 500.0 };
         for (ks, text) in route.banners(d - 10.0, d + far_banners) {
             let p = route.at(ks);
-            let frame: &[f64] = if spec.otherworld || japan {
+            let frame: &[f64] = if spec.otherworld || gate.is_some() {
                 &[]
             } else {
                 &[-1.0, 1.0]
             };
-            if japan {
+            if gate.is_some() {
                 let at = rp(p.x, p.ele, p.z);
                 let rot = -p.heading as f32;
                 road_gates.extend([at[0], at[1], at[2], rot, 1.0, 1.0, 1.0, 1.0, 1.0]);
@@ -1665,7 +1754,7 @@ impl GpuWorld {
                     .extend_from_slice(&[pos[0], pos[1], pos[2], 0.0, 0.3, 8.3, 0.03, 0.03, 0.035]);
             }
             let centre = rp(p.x, p.ele + 3.9, p.z);
-            if !spec.otherworld && !japan {
+            if !spec.otherworld && gate.is_none() {
                 planks.extend_from_slice(&[
                     centre[0],
                     centre[1],
@@ -1694,7 +1783,7 @@ impl GpuWorld {
             let right = [p.heading.cos() as f32, 0.0, p.heading.sin() as f32];
             let face = [-(p.heading.sin() as f32), 0.0, p.heading.cos() as f32];
             // (The banner's plank is 0.03 thick before its width scales it.)
-            let at = if japan {
+            let at = if gate.is_some() {
                 add(
                     rp(p.x, p.ele + landmarks::BOARD_Y, p.z),
                     scale(face, landmarks::BOARD_Z),
@@ -1705,7 +1794,7 @@ impl GpuWorld {
                     scale(face, 0.03 * 11.1 + 0.02),
                 )
             };
-            let room = if japan { 9.8 } else { 10.4 };
+            let room = if gate.is_some() { 9.8 } else { 10.4 };
             let height = if lettering::width(&text, 0.62) > room {
                 0.5
             } else {
@@ -1715,8 +1804,8 @@ impl GpuWorld {
             let (size, col) = if spec.otherworld {
                 lettering.mat = mesh::MAT_LAMP;
                 (1.3 * height, [0.3, 0.95, 0.88])
-            } else if japan {
-                (height, [0.78, 0.6, 0.26])
+            } else if let Some((_, col)) = gate {
+                (height, col)
             } else {
                 (height, [0.82, 0.82, 0.8])
             };
@@ -1872,12 +1961,14 @@ impl GpuWorld {
         let rider = own_centre.map_or(eye, |c| add(c, [0.0, -0.9, 0.0]));
         let world = World::of(route.scenery);
         let mut wonders = if world == World::Usual {
-            Default::default()
+            std::array::from_fn(|_| Vec::new())
         } else {
             let dark = scene.sky.time != TimeOfDay::Day;
             self.wonders_seen(&vp, eye, fwd, dark, &rp)
         };
-        wonders[wonders::ROAD_GATE].extend(road_gates);
+        if let Some((model, _)) = gate {
+            wonders[model].extend(road_gates);
+        }
         let (petals, avenue) = self.under_cherries(route, d);
         let cam_vel = {
             let h = route.at(d);
@@ -2054,7 +2145,7 @@ impl GpuWorld {
         let mut near: Vec<(f64, f64, f64)> = Vec::new();
         let mut thick = 0.0f64;
         for s in &self.stretches {
-            if s.kind != landmarks::Kind::Cherries {
+            if !s.avenue() {
                 continue;
             }
             thick = thick.max(s.at(on + 6.0, 50.0));
@@ -2086,7 +2177,8 @@ impl GpuWorld {
     ) -> [Vec<f32>; wonders::MODELS] {
         let reach_x = len([vp[0], vp[4], vp[8]]);
         let reach_y = len([vp[1], vp[5], vp[9]]);
-        let mut seen: [Vec<(f32, [f32; INSTANCE_STRIDE])>; wonders::MODELS] = Default::default();
+        let mut seen: [Vec<(f32, [f32; INSTANCE_STRIDE])>; wonders::MODELS] =
+            std::array::from_fn(|_| Vec::new());
         for w in self.wonders.iter() {
             if w.model == wonders::LANTERNS && !dark {
                 continue;
@@ -2530,11 +2622,11 @@ struct GlState {
     /// Whether Otherworld's shaders are in `programs` now: they change
     /// places with the usual ones, whichever are not in use in `resting`.
     world: World,
-    resting: [HashMap<&'static str, Program>; 3],
+    resting: [HashMap<&'static str, Program>; 4],
     /// The models of its great things (`wonders.rs`), once it is ridden.
-    wonders: [Option<Buffers>; wonders::MODELS],
+    wonders: Each<Option<Buffers>, { wonders::MODELS }>,
     /// The names of each world's own shaders, once made.
-    own: [Vec<&'static str>; 3],
+    own: [Vec<&'static str>; 4],
     sky_vao: Option<glow::VertexArray>,
     /// A 1 x 1 picture for [`Self::touch`].
     touch_target: Option<Target>,
@@ -2557,7 +2649,7 @@ struct GlState {
     objects: Vec<Buffers>,
     /// All instances of the current terrain window, per kind; split into
     /// near and far each frame.
-    scattered: [Vec<f32>; KINDS],
+    scattered: Each<Vec<f32>, KINDS>,
     blobs: Option<Buffers>,
     rider_blob: Option<Buffers>,
     /// Distant trees' cards (one per kind of tree) and their pictures
@@ -3746,7 +3838,7 @@ impl GlState {
             let made = unsafe {
                 match to {
                     World::Otherworld => self.make_otherworld(gl),
-                    _ => self.make_japan(gl),
+                    _ => self.make_japan(gl, to),
                 }
             };
             let own = std::mem::replace(&mut self.programs, usual);
@@ -3779,7 +3871,8 @@ impl GlState {
 
     /// Japan's shaders (into `programs`) and landmarks: the shared ones with
     /// their Japanese parts, and the petals.
-    unsafe fn make_japan(&mut self, gl: &glow::Context) -> Result<(), String> {
+    /// The Lakeside scenery's are the same with parts of their own.
+    unsafe fn make_japan(&mut self, gl: &glow::Context, world: World) -> Result<(), String> {
         use japan_shaders::*;
         use shaders::*;
         let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
@@ -3802,7 +3895,11 @@ impl GlState {
         let mut fade = object.to_vec();
         fade.push("i_lod");
         let card = ["a_corner", "i_pos_rot", "i_scale", "i_tint", "i_lod"];
-        let ja = JAPAN;
+        let ja = if world == World::Lakeside {
+            LAKESIDE
+        } else {
+            JAPAN
+        };
         let spray = format!("#define SPRAY_TILE {SPRAY_TILE:.1}\n");
         // The leaves are lit at their corners.
         let leaves = [
@@ -3933,14 +4030,14 @@ impl GlState {
             self.compile(
                 gl,
                 "petals",
-                &[NOISE, PETAL_VS],
-                &[NOISE, LIGHT, PETAL_FS],
+                &[ja, NOISE, PETAL_VS],
+                &[ja, NOISE, LIGHT, PETAL_FS],
                 &["a_corner", "i_seed"],
             )?;
             if self.spray_tex.is_none() {
                 self.spray_tex = Some(Self::spray_texture(gl)?);
             }
-            self.make_wonders(gl, wonders::OTHERS..wonders::MODELS)
+            self.make_wonders(gl, world.solid())
         }
     }
 
@@ -4303,7 +4400,7 @@ impl GlState {
         let reach_x = len([m[0], m[4], m[8]]);
         let reach_y = len([m[1], m[5], m[9]]);
         let mut lod = f.graphics.tree_lod();
-        if f.world == World::Japan {
+        if f.world.still_lake() {
             // Its avenues stand hundreds of trees in one line of sight, and
             // their ragged sprays look the same as cards from nearer than
             // the other sceneries' solid crowns do.
@@ -4319,7 +4416,7 @@ impl GlState {
         self.lod_frame += 1;
         let frame = self.lod_frame;
         let mut states = std::mem::take(&mut self.tree_states);
-        let mut near: [Vec<f32>; KINDS] = Default::default();
+        let mut near: [Vec<f32>; KINDS] = std::array::from_fn(|_| Vec::new());
         let mut near_fade: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut far: [Vec<f32>; 2] = Default::default();
         let mut far_wall: Vec<f32> = Vec::new();
@@ -5015,7 +5112,7 @@ impl GlState {
             gl.bind_vertex_array(None);
             b.count = t.indices.len() as i32;
             self.tiles = t.tiles.clone();
-            self.scattered = t.instances.clone();
+            self.scattered = Each(t.instances.clone());
             Self::set_instances(gl, self.blobs.as_mut().unwrap(), &t.shadows, 4);
 
             // The same heights as a texture, for planting grass on the GPU.
@@ -5561,7 +5658,7 @@ impl GlState {
             p.f1(gl, "u_haze_on", if haze { 1.0 } else { 0.0 });
             p.i1(gl, "u_ground", UNIT_GROUND as i32);
             p.i1(gl, "u_noise", UNIT_NOISE as i32);
-            if f.world == World::Japan {
+            if f.world.still_lake() {
                 p.i1(gl, "u_spray", UNIT_SPRAY as i32);
             }
             let ground = self.ground_map.is_some() && self.ground_min.is_some();
@@ -5639,11 +5736,13 @@ impl GlState {
                         self.draw_instanced(gl, &[OBJ_PINE_FAR, OBJ_BROAD_FAR]);
                         let p = self.programs.get_mut("object").unwrap();
                         p.f1(gl, "u_wind", 0.0);
-                        self.draw_instanced(gl, &STANDING);
-                        for b in self.wonders[wonders::OTHERS..wonders::MODELS]
-                            .iter()
-                            .flatten()
-                        {
+                        if f.world == World::Lakeside {
+                            // (Its walls and bales lie behind the road.)
+                            self.draw_instanced(gl, &BUILDINGS);
+                        } else {
+                            self.draw_instanced(gl, &STANDING);
+                        }
+                        for b in self.wonders[f.world.solid()].iter().flatten() {
                             Self::draw_object(gl, b, b.instances);
                         }
                     }
@@ -6226,6 +6325,12 @@ impl GlState {
                         wonders::LANE_GATE_FAR,
                         wonders::LANE_HEAD,
                         wonders::FESTOON,
+                    ],
+                    World::Lakeside => &[
+                        wonders::BOATHOUSE,
+                        wonders::JETTY,
+                        wonders::TIMBER_GATE,
+                        wonders::STREET_LAMPS,
                     ],
                 };
                 for b in casting.iter().filter_map(|&m| self.wonders[m].as_ref()) {
@@ -6982,12 +7087,7 @@ impl GlState {
                 gl,
                 &[OBJ_WALL_FAR, OBJ_POST, OBJ_REFLECTOR, OBJ_PLANK, OBJ_LOOSE],
             );
-            let solid = match f.world {
-                World::Usual => 0..0,
-                World::Otherworld => 0..wonders::SOLID,
-                World::Japan => wonders::OTHERS..wonders::MODELS,
-            };
-            for b in self.wonders[solid].iter().flatten() {
+            for b in self.wonders[f.world.solid()].iter().flatten() {
                 Self::draw_object(gl, b, b.instances);
             }
             self.common(gl, "figure", f);
@@ -7206,7 +7306,7 @@ impl GlState {
                 .filter(|w| w.count > 0)
                 .map(|w| (w.vao, w.count));
             if let Some((vao, count)) = water {
-                if f.world == World::Japan {
+                if f.world.still_lake() {
                     self.mirror_pass(gl, f);
                 }
                 if let Some(t) = &self.targets {
@@ -7234,7 +7334,7 @@ impl GlState {
                 p.f2(gl, "u_res", sw as f32, sh as f32);
                 p.f1(gl, "u_sea", if f.sea { 1.0 } else { 0.0 });
                 p.m4(gl, "u_mirror_vp", &f.vp);
-                if f.world == World::Japan {
+                if f.world.still_lake() {
                     let mirror = self.mirror.as_ref().filter(|_| seen.is_some());
                     p.f1(gl, "u_mirrored", if mirror.is_some() { 1.0 } else { 0.0 });
                     p.i1(gl, "u_mirror", UNIT_MIRROR as i32);
@@ -7289,7 +7389,7 @@ impl GlState {
             }
 
             // Petals on the air, or fireflies after dark.
-            if f.world == World::Japan && f.look.wet < 1.0 {
+            if f.world.still_lake() && f.look.wet < 1.0 {
                 if let Some(r) = self.rain.as_ref() {
                     let (vao, count) = (r.vao, r.count);
                     let dark = f.look.night > 0.5 && f.petals < 0.5;

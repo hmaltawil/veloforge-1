@@ -5,6 +5,9 @@
 
 /// Goes before a shared shader to turn on its Japanese parts.
 pub const JAPAN: &str = "#define JAPAN\n";
+/// The same for the Lakeside scenery, which has its own colours and no
+/// volcano.
+pub const LAKESIDE: &str = "#define JAPAN\n#define LAKESIDE\n";
 
 /// The flower beds beside the road, the same for the ground they colour
 /// (`TERRAIN_FS`) and the grass that grows there (`GRASS_TUFT_VS`), after
@@ -26,7 +29,11 @@ vec4 flower_bed(vec2 w, float dist, out float tall) {
     tall = 0.0;
     if (dist < 5.4 || dist > 31.0) return vec4(0.0);
     // (Each noise only where those before leave room for flowers.)
+#ifdef LAKESIDE
+    float strip = 0.0;
+#else
     float strip = dist < 12.0 ? smoothstep(0.6, 0.64, vnoise_hash(w * 0.0062 + 12.3)) : 0.0;
+#endif
     if (strip > 0.0) {
         strip *= smoothstep(5.5, 6.3, dist)
             * smoothstep(12.0, 10.6, dist + 1.6 * vnoise_hash(w * 0.3));
@@ -37,6 +44,9 @@ vec4 flower_bed(vec2 w, float dist, out float tall) {
     }
     if (dist < 7.0) return vec4(0.0);
     float beds = bed_noise(w);
+#ifdef LAKESIDE
+    beds -= 0.045;
+#endif
     if (beds < 0.575) return vec4(0.0);
     float here = smoothstep(0.575, 0.595, beds)
         * smoothstep(7.0, 8.4, dist)
@@ -45,10 +55,18 @@ vec4 flower_bed(vec2 w, float dist, out float tall) {
     // Bands that follow the bed's own shape, each a kind of its own.
     float band = beds * 30.0 + 0.5 * vnoise_hash(w * 0.21);
     float kind = hash12(vec2(floor(band), 7.0));
+#ifdef LAKESIDE
+    // Heather and autumn asters.
+    vec3 c = kind < 0.4 ? vec3(0.16, 0.07, 0.095)
+           : kind < 0.65 ? vec3(0.21, 0.12, 0.15)
+           : kind < 0.8 ? vec3(0.3, 0.24, 0.08)
+           : vec3(0.13, 0.09, 0.15);
+#else
     vec3 c = kind < 0.3 ? vec3(0.62, 0.1, 0.33)
            : kind < 0.55 ? vec3(0.74, 0.3, 0.5)
            : kind < 0.78 ? vec3(0.78, 0.66, 0.74)
            : vec3(0.42, 0.24, 0.62);
+#endif
     return vec4(c, here);
 }
 "#;
@@ -57,6 +75,10 @@ vec4 flower_bed(vec2 w, float dist, out float tall) {
 /// (after `NOISE`), and the light that falls through the cherries.
 pub const VOLCANO: &str = r#"
 uniform vec3 u_volcano;  // its summit's place (east, north), and its foot's height
+#ifdef LAKESIDE
+// None by the lake.
+vec4 volcano_cone(vec2 w, float y, inout vec3 n) { return vec4(0.0); }
+#else
 // Its colour at `w`, `y` high, and how much of it this is: forest at its
 // foot, then dark bare rock, then snow reaching down in long streaks between
 // the ribs, none of them ending at one height. Turns `n` with the ribs.
@@ -82,6 +104,7 @@ vec4 volcano_cone(vec2 w, float y, inout vec3 n) {
     n = normalize(n + vec3(-from.y, 0.0, -from.x) / max(r, 1.0) * (streak - 0.5) * 0.7 * f.x);
     return vec4(c, on);
 }
+#endif
 "#;
 
 /// Sun through the cherries' crowns in flecks, drifting as they stir.
@@ -89,7 +112,12 @@ pub const DAPPLE: &str = r#"
 float dapple(vec2 w) {
     vec2 q = w + 0.12 * vec2(sin(u_time * 0.9 + w.y * 0.4), cos(u_time * 0.7 + w.x * 0.4));
     float v = 0.55 * vnoise(q * 0.85 + 3.0) + 0.45 * vnoise(q * 2.4 + 11.0);
+#ifdef LAKESIDE
+    // (Thinning crowns, set further apart.)
+    return smoothstep(0.42, 0.64, v) * 0.9;
+#else
     return smoothstep(0.52, 0.7, v) * 0.85;
+#endif
 }
 "#;
 
@@ -266,6 +294,9 @@ void main() {
     } else {
         // A petal turning over and over as it falls.
         size = 0.017 + 0.011 * fract(r * 7.3);
+#ifdef LAKESIDE
+        size *= 1.5;
+#endif
         size *= 1.0 + dist * 0.03;
         float c = cos(spin), s = sin(spin);
         vec2 e = vec2(c * q.x - s * q.y, s * q.x + c * q.y) * vec2(1.0, 0.3 + 0.45 * abs(cos(spin * 0.7)));
@@ -296,7 +327,11 @@ void main() {
         a = smoothstep(1.0, 0.7, d) * v_fade;
         vec3 view = normalize(u_cam - v_at);
         float back = pow(max(dot(view, -u_sun), 0.0), 3.0);
+#ifdef LAKESIDE
+        vec3 col = mix(vec3(0.62, 0.36, 0.04), vec3(0.6, 0.2, 0.03), v_kind * v_kind);
+#else
         vec3 col = mix(vec3(0.88, 0.46, 0.6), vec3(0.92, 0.7, 0.78), v_kind);
+#endif
         c = col * (u_sun_col * (0.7 + 0.6 * back) + ambient(vec3(0.0, 1.0, 0.0)));
         c += col * vec3(1.0, 0.6, 0.38) * u_night * 0.1;
     }

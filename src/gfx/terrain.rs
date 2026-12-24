@@ -4,6 +4,7 @@
 
 use super::fields;
 use super::flora::{Cover, Palette, Spot};
+use super::lakeside;
 use super::landmarks::{self, Stretch};
 use super::mountains;
 use super::wonders::{self, Wonder};
@@ -33,7 +34,7 @@ pub struct Tile {
 pub const INSTANCE_STRIDE: usize = 9;
 
 /// Kinds of scattered object, indexing [`TerrainData::instances`].
-pub const KINDS: usize = 30;
+pub const KINDS: usize = 37;
 pub const PINE: usize = 0;
 pub const BROADLEAF: usize = 1;
 pub const ROCK: usize = 2;
@@ -64,6 +65,13 @@ pub const REEDS: usize = 26;
 pub const CRYSTAL: usize = 27;
 pub const MONOLITH: usize = 28;
 pub const BAMBOO: usize = 29;
+pub const LINDEN: usize = 30;
+pub const WILLOW: usize = 31;
+pub const RUSHES: usize = 32;
+pub const LAKE_BIRCH: usize = 33;
+pub const LAKE_MAPLE: usize = 34;
+pub const LAKE_OAK: usize = 35;
+pub const LAKE_BROADLEAF: usize = 36;
 
 /// How the renderer treats a kind of scattered object.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -168,6 +176,18 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
         kind(Group::Still, Reach::Height, otherworld::crystal),
         kind(Group::Building, Reach::Scaled(9.0), otherworld::monolith),
         kind(Group::Tree, Reach::Height, japanese::bamboo),
+        kind(Group::Tree, Reach::Height, lakeside::linden),
+        kind(Group::Tree, Reach::Height, lakeside::willow),
+        ObjectKind {
+            group: Group::Bush,
+            reach: Reach::Height,
+            model: lakeside::reeds,
+            draw_to: Some(240.0),
+        },
+        kind(Group::Tree, Reach::Height, lakeside::birch),
+        kind(Group::Tree, Reach::Height, lakeside::maple),
+        kind(Group::Tree, Reach::Height, lakeside::oak),
+        kind(Group::Tree, Reach::Height, lakeside::broadleaf),
     ]
 };
 
@@ -524,7 +544,8 @@ pub struct RouteGeo {
     /// Otherworld's great things (`wonders.rs`) or Japan's landmarks
     /// (`landmarks.rs`), for the whole route.
     pub wonders: Arc<Vec<Wonder>>,
-    /// Where a Japanese road runs under cherries, through gates or bamboo.
+    /// Where a Japanese road runs under cherries, through gates or bamboo,
+    /// or one by the lake between lindens.
     pub stretches: Vec<Stretch>,
 }
 
@@ -585,6 +606,10 @@ impl RouteGeo {
         if spec.planting == Planting::Japanese {
             geo.stretches = landmarks::stretches(route);
             geo.wonders = Arc::new(landmarks::place(&geo, water_side));
+        }
+        if spec.planting == Planting::Lakeside {
+            geo.stretches = lakeside::stretches(route);
+            geo.wonders = Arc::new(lakeside::place(&geo, water_side));
         }
         // The farms: first where the buildings go on the land as it is, and
         // a level pad for each at the average height of its ground; then
@@ -2224,7 +2249,7 @@ impl RouteGeo {
         let under = self
             .stretches
             .iter()
-            .filter(|t| t.kind == landmarks::Kind::Cherries)
+            .filter(|t| t.avenue())
             .map(|t| t.at(d, 25.0))
             .fold(0.0, f64::max);
         if under <= 0.0 {
@@ -2603,7 +2628,7 @@ impl RouteGeo {
             let (rows, step): (&[f64], f64) = match t.kind {
                 landmarks::Kind::Cherries => (&[7.6], 8.4),
                 landmarks::Kind::Bamboo => (&[6.9, 9.9, 13.2], 3.3),
-                landmarks::Kind::Gates => continue,
+                landmarks::Kind::Gates | landmarks::Kind::Lindens => continue,
             };
             let cherry = t.kind == landmarks::Kind::Cherries;
             let mut d = t.from;
@@ -2886,6 +2911,185 @@ impl RouteGeo {
         }
     }
 
+    /// Along the road by the lake: avenues of golden lindens; on the shore
+    /// weeping willows alone and birches a few together, open water between
+    /// them; and reeds standing in the shallows. Every choice is made the
+    /// same whatever the window (as in `japanese_roadside`).
+    #[allow(clippy::too_many_arguments)]
+    fn lake_roadside(
+        &self,
+        (x0, z0, size): (f64, f64, f64),
+        ground: &dyn Fn(f64, f64) -> f64,
+        rel: &dyn Fn(f64, f64) -> (f32, f32),
+        farms: &[&Building],
+        out: &mut [Vec<f32>; KINDS],
+        shadows: &mut Vec<f32>,
+    ) {
+        let route = &self.route;
+        let s = self.seed;
+        let inside = |x: f64, z: f64| x >= x0 && x <= x0 + size && z >= z0 && z <= z0 + size;
+        let beside = |d: f64, side: f64, lateral: f64| {
+            let p = route.at(d);
+            (
+                p.x + side * lateral * p.heading.cos(),
+                p.z - side * lateral * p.heading.sin(),
+            )
+        };
+        let near_window = |d: f64| {
+            let p = route.at(d);
+            p.x > x0 - 40.0 && p.x < x0 + size + 40.0 && p.z > z0 - 40.0 && p.z < z0 + size + 40.0
+        };
+        for (i, t) in self.stretches.iter().enumerate() {
+            let step = 10.5;
+            for k in 0..((t.to - t.from) / step) as i64 {
+                let d = t.from + k as f64 * step;
+                if !near_window(d) {
+                    continue;
+                }
+                for side in [-1.0, 1.0] {
+                    let mut rng = Rng(hash2(k * 2 + (side > 0.0) as i64, i as i64, s + 631) | 1);
+                    let along = d + 1.6 * rng.next();
+                    // Clear of a kilometre's gate.
+                    let km = (along / 1000.0).round() * 1000.0;
+                    if along > km - 16.0 && along < km + 9.0 {
+                        continue;
+                    }
+                    let (x, z) = beside(along, side, 7.7 + 0.6 * rng.next());
+                    if !inside(x, z) || !self.can_plant(x, z, 7.0, 1.5, ground, farms) {
+                        continue;
+                    }
+                    let h = 12.0 + 3.0 * rng.next();
+                    let (w, turn) = (h * (0.86 + 0.14 * rng.next()), rng.next());
+                    // From lemon to amber, one here and there still green.
+                    let (a, b) = (rng.next() as f32, rng.next() as f32);
+                    let k = 0.85 + 0.3 * b;
+                    let tint = if a < 0.12 {
+                        [0.5 * k, 0.95 * k, k]
+                    } else {
+                        [1.04 * k, (1.18 - 0.42 * a) * k, 0.9 * k]
+                    };
+                    let at = rel(x, z);
+                    plant_tinted(out, shadows, LINDEN, at, ground, (x, z), h, w, turn, tint);
+                }
+            }
+        }
+        let Some(level) = self.water_level else {
+            return;
+        };
+        let side = self.water_side;
+        let moored = |x: f64, z: f64, pad: f64| {
+            self.wonders.iter().any(|w| {
+                (w.model == wonders::BOATHOUSE || w.model == wonders::JETTY)
+                    && (x - w.at[0]).hypot(z - w.at[2]) < pad
+            })
+        };
+        // Trees on the shore.
+        let spacing = 46.0;
+        for k in 0..(route.length / spacing) as i64 {
+            let mut rng = Rng(hash2(k, 0, s + 641) | 1);
+            let d = (k as f64 + 0.8 * rng.next()) * spacing;
+            let pick = rng.next();
+            if pick > 0.55
+                || !near_window(d)
+                || self
+                    .stretches
+                    .iter()
+                    .any(|t| d > t.from - 12.0 && d < t.to + 12.0)
+            {
+                continue;
+            }
+            let willow = pick < 0.2;
+            let n = if willow {
+                1
+            } else {
+                2 + (rng.next() * 3.0) as i64
+            };
+            for _ in 0..n {
+                let along = d + if willow {
+                    0.0
+                } else {
+                    15.0 * (rng.next() - 0.5)
+                };
+                let (x, z) = beside(along, side, 9.0 + 2.8 * rng.next());
+                let (a, b, turn) = (rng.next(), rng.next(), rng.next());
+                if !inside(x, z)
+                    || moored(x, z, 13.0)
+                    || !self.can_plant(x, z, 8.6, 1.5, ground, farms)
+                {
+                    continue;
+                }
+                let (kind, h, w, tint) = if willow {
+                    let h = 8.5 + 3.0 * a;
+                    let k = (0.85 + 0.3 * b) as f32;
+                    (WILLOW, h, h * 1.05, [k * (1.0 + 0.5 * b as f32), k, k])
+                } else {
+                    let h = 8.0 + 6.0 * a;
+                    let tint = lakeside::autumn(BIRCH, 0.0, b as f32).unwrap_or([1.0; 3]);
+                    (LAKE_BIRCH, h, h * (0.62 + 0.2 * b), tint)
+                };
+                plant_tinted(
+                    out,
+                    shadows,
+                    kind,
+                    rel(x, z),
+                    ground,
+                    (x, z),
+                    h,
+                    w,
+                    turn,
+                    tint,
+                );
+            }
+        }
+        // Reeds, in beds along the shallows.
+        for k in 0..(route.length / 1.5) as i64 {
+            let d = k as f64 * 1.5;
+            let bed = fbm(d / 70.0, 3.0, 2, s + 651);
+            if bed < 0.08 || !near_window(d) {
+                continue;
+            }
+            // How far off the water starts here.
+            let Some(edge) = (16..60).map(|i| i as f64 * 0.5).find(|&o| {
+                let (x, z) = beside(d, side, o);
+                inside(x, z) && ground(x, z) < level
+            }) else {
+                continue;
+            };
+            let mut rng = Rng(hash2(k, 1, s + 653) | 1);
+            let rows = 1 + (((bed - 0.08) * 14.0) as i64).min(3);
+            for r in 0..rows {
+                let off = edge - 0.3 + 1.5 * r as f64 + 1.2 * rng.next();
+                let (x, z) = beside(d + 1.5 * rng.next(), side, off);
+                let (h, w, turn, tone) = (
+                    1.5 + 1.0 * rng.next(),
+                    1.5 + 0.7 * rng.next(),
+                    rng.next(),
+                    0.8 + 0.4 * rng.next() as f32,
+                );
+                if !inside(x, z) || moored(x, z, 9.0) || self.nearest(x, z).dist < 8.0 {
+                    continue;
+                }
+                let foot = lowest(ground, x, z, BUSH_FOOT * w);
+                // Standing in no more than half its height of water.
+                if foot < level - 0.5 * h {
+                    continue;
+                }
+                let (rx, rz) = rel(x, z);
+                out[RUSHES].extend_from_slice(&[
+                    rx,
+                    foot as f32 - 0.05,
+                    rz,
+                    (turn * std::f64::consts::TAU) as f32,
+                    w as f32,
+                    (h + level.max(foot) - foot) as f32,
+                    tone,
+                    tone,
+                    tone,
+                ]);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn scatter(
         &self,
@@ -2905,6 +3109,7 @@ impl RouteGeo {
         let palette = Palette::of(self.route.scenery);
         let japan = self.route.scenery.spec().planting == Planting::Japanese;
         let other = self.route.scenery.spec().planting == Planting::Otherworld;
+        let lake = self.route.scenery.spec().planting == Planting::Lakeside;
         let farms: Vec<&Building> = self
             .farms
             .iter()
@@ -2913,7 +3118,7 @@ impl RouteGeo {
         // Each cell has numbers of its own, so rows of cells can be worked
         // out apart and put back in order.
         let rows = |gjs: std::ops::Range<i64>| {
-            let mut out: [Vec<f32>; KINDS] = Default::default();
+            let mut out: [Vec<f32>; KINDS] = std::array::from_fn(|_| Vec::new());
             let mut shadows = Vec::new();
             for gj in gjs {
                 for gi in gi0..gi0 + cells {
@@ -3006,16 +3211,37 @@ impl RouteGeo {
                             let warm = (rng.next() as f32).powi(2) * t.warm;
                             let rot = rng.next() * std::f64::consts::TAU;
                             let foot = lowest(ground, x, z, TREE_FOOT * width) as f32;
-                            out[t.kind].extend_from_slice(&[
+                            let mut leaf = [
+                                tint * (0.95 + 0.4 * warm),
+                                tint * (1.0 + 0.08 * warm),
+                                tint * (0.9 - 0.3 * warm),
+                            ];
+                            if lake {
+                                // Turned by the season, neighbours alike.
+                                let stand = 0.5 + 0.5 * fbm(x / 90.0, z / 90.0, 2, s + 621);
+                                let own = unit(hash2(gi, gj, s + 623));
+                                let a = (0.55 * stand + 0.45 * own) as f32;
+                                if let Some(c) =
+                                    lakeside::autumn(t.kind, a, unit(hash2(gj, gi, s + 627)) as f32)
+                                {
+                                    leaf = c;
+                                }
+                            }
+                            let kind = if lake {
+                                lakeside::in_sprays(t.kind)
+                            } else {
+                                t.kind
+                            };
+                            out[kind].extend_from_slice(&[
                                 rx,
                                 foot - 0.2,
                                 rz,
                                 rot as f32,
                                 width as f32,
                                 height as f32,
-                                tint * (0.95 + 0.4 * warm),
-                                tint * (1.0 + 0.08 * warm),
-                                tint * (0.9 - 0.3 * warm),
+                                leaf[0],
+                                leaf[1],
+                                leaf[2],
                             ]);
                             shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.5]);
                         }
@@ -3074,7 +3300,7 @@ impl RouteGeo {
                 .map(|h| h.join().expect("scattering"))
                 .collect()
         });
-        let mut out: [Vec<f32>; KINDS] = Default::default();
+        let mut out: [Vec<f32>; KINDS] = std::array::from_fn(|_| Vec::new());
         let mut shadows = Vec::new();
         for (o, sh) in parts {
             for (all, part) in out.iter_mut().zip(o) {
@@ -3087,6 +3313,9 @@ impl RouteGeo {
             let window = (x0, z0, size);
             self.japanese_roadside(window, ground, &rel, &farms, &mut out, &mut shadows);
             self.tea_fields(window, ground, &rel, &farms, &mut out[TEA]);
+        }
+        if lake {
+            self.lake_roadside((x0, z0, size), ground, &rel, &farms, &mut out, &mut shadows);
         }
         if other {
             self.other_roadside((x0, z0, size), ground, &rel, &mut out, &mut shadows);
@@ -3628,6 +3857,13 @@ mod tests {
             (CRYSTAL, otherworld::crystal, Group::Still),
             (MONOLITH, otherworld::monolith, Group::Building),
             (BAMBOO, japanese::bamboo, Group::Tree),
+            (LINDEN, lakeside::linden, Group::Tree),
+            (WILLOW, lakeside::willow, Group::Tree),
+            (RUSHES, lakeside::reeds, Group::Bush),
+            (LAKE_BIRCH, lakeside::birch, Group::Tree),
+            (LAKE_MAPLE, lakeside::maple, Group::Tree),
+            (LAKE_OAK, lakeside::oak, Group::Tree),
+            (LAKE_BROADLEAF, lakeside::broadleaf, Group::Tree),
         ];
         for (k, model, group) in kinds {
             assert!(
@@ -3838,7 +4074,7 @@ mod tests {
                 BALE => (0.06, |_| BALE_FOOT),
                 WALL => (0.03, |_| 0.4),
                 TEA => (0.0, |_| 2.0),
-                CURL | REEDS | CRYSTAL => (0.05, |i| BUSH_FOOT * i[4] as f64),
+                CURL | REEDS | CRYSTAL | RUSHES => (0.05, |i| BUSH_FOOT * i[4] as f64),
                 _ => panic!("kind {k}: say here how it stands on the ground"),
             };
             (k, sunk, foot)
@@ -3938,10 +4174,14 @@ mod tests {
                             "{id}: kind {kind} on a {slope:.2} slope"
                         );
                         if let Some(level) = g.water_level {
-                            assert!(
-                                ground(x, z) >= level + 0.6 - 1e-6,
-                                "{id}: kind {kind} in water"
-                            );
+                            // Reeds stand in the shallows, half out of them
+                            // or more.
+                            let least = if kind == RUSHES {
+                                level - 0.5 * inst[5] as f64
+                            } else {
+                                level + 0.6
+                            };
+                            assert!(ground(x, z) >= least - 1e-3, "{id}: kind {kind} in water");
                         }
                         let smp = g.sample(x, z);
                         if kind == BALE {

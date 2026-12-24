@@ -748,7 +748,11 @@ void main() {
         col = mix(col, bed.rgb * (0.7 + 0.5 * n3), bloom * (1.0 - 0.3 * tall));
         float fallen = clamp(-v_forest * 1.6, 0.0, 1.0);
         fallen *= smoothstep(0.7 - 0.3 * fallen, 0.98 - 0.3 * fallen, 0.3 * n2 + 0.3 * n3 + 0.4 * n4 + 0.12);
+#ifdef LAKESIDE
+        col = mix(col, mix(vec3(0.48, 0.27, 0.03), vec3(0.34, 0.12, 0.02), n4 * n3) * (0.6 + 0.6 * n4), fallen * 0.85);
+#else
         col = mix(col, vec3(0.78, 0.4, 0.52) * (0.75 + 0.4 * n4), fallen * 0.8);
+#endif
     }
 #endif
     // Forest floor: needles, moss and leaf litter.
@@ -1040,7 +1044,13 @@ void main() {
             }
         }
         float petals = mix(drifts * 0.3, one, close) * under * (1.0 - 0.8 * smoothstep(3.7, 4.6, a));
+#ifdef LAKESIDE
+        // (Leaves, from lemon to rust.)
+        vec3 shed = mix(vec3(0.55, 0.31, 0.03), vec3(0.4, 0.13, 0.02), hash12(floor(vec2(u, v) * 17.0) + 5.7) * close);
+        col = mix(col, shed * (0.8 + 0.4 * fine), clamp(petals, 0.0, 0.92));
+#else
         col = mix(col, vec3(0.84, 0.42, 0.55) * (0.85 + 0.3 * fine), clamp(petals, 0.0, 0.92));
+#endif
     }
     // After dark the lanterns strung overhead light the road in pools.
     float pools = under * u_night;
@@ -2110,7 +2120,12 @@ void main() {
     float breeze = smoothstep(0.42, 0.7, vnoise(w * 0.006 + u_time * 0.01));
     float rough = mix(0.16, 0.42, breeze) * (0.35 + 0.65 / (1.0 + dist * 0.012));
     n = normalize(vec3(n.x * rough, n.y, n.z * rough));
+#ifdef LAKESIDE
+    // Meltwater: a clear, deep turquoise.
+    vec3 deep = vec3(0.004, 0.105, 0.115) * (1.0 - 0.6 * u_night);
+#else
     vec3 deep = vec3(0.006, 0.05, 0.062);
+#endif
 #else
     vec3 deep = mix(vec3(0.008, 0.045, 0.055), vec3(0.004, 0.035, 0.07), u_sea);
 #endif
@@ -2158,6 +2173,10 @@ void main() {
 #elif defined(JAPAN)
     sky = mix(sky, u_cloud_lit * 0.9, cov * 0.6);
     if (u_mirrored > 0.5) sky = lake_mirror(sky, r, dist);
+#ifdef LAKESIDE
+    // The water's own colour in what it mirrors.
+    sky *= vec3(0.66, 0.9, 0.95);
+#endif
 #else
     sky = mix(sky, u_cloud_lit * 0.9, cov * 0.8);
 #endif
@@ -2256,6 +2275,11 @@ void main() {
     vec3 col = mix(far_meadow(grass_albedo(patchy)), stone, rock);
     col = mix(col, vec3(0.025, 0.05, 0.022) * (0.8 + 0.4 * patchy), forest);
 #ifdef JAPAN
+#ifdef LAKESIDE
+    // Larches and beeches turning, in drifts among the firs.
+    float turned = smoothstep(0.5, 0.72, vnoise(w * 0.011 + 40.0) * 0.6 + 0.4 * vnoise(w * 0.03));
+    col = mix(col, mix(vec3(0.17, 0.1, 0.02), vec3(0.13, 0.05, 0.015), patchy), forest * turned * 0.75);
+#endif
     col = mix(col, cone.rgb, cone.a);
     snow *= 1.0 - cone.a;
 #endif
