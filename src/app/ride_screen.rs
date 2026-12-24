@@ -5,6 +5,15 @@ use super::*;
 
 /// The ride controls' area (its size is remembered from frame to frame).
 const CONTROLS: &str = "ride-controls";
+const STEP_ROW_H: f32 = 34.0;
+const STEPS_HEADER_H: f32 = 34.0;
+const STEPS_INSET: f32 = 10.0;
+/// The dashboard's margin, the gap between its tiles, and how much of its
+/// height its top two rows take.
+const DASH_INSET: f32 = 12.0;
+const DASH_GAP: f32 = 10.0;
+const DASH_ROW_1: f32 = 0.28;
+const DASH_ROW_2: f32 = 0.19;
 
 impl App {
     /// "You missed N workouts" with options to reschedule or skip them.
@@ -398,6 +407,7 @@ impl App {
         if self.store.settings.view_3d {
             self.sky_menu(ui);
         }
+        self.chart_menu(ui);
         let (icon, tip) = if self.store.settings.ride_sounds {
             (Icon::Sound, "Mute the sounds of the ride (M)")
         } else {
@@ -405,6 +415,18 @@ impl App {
         };
         if icon_button(ui, icon, "", None).on_hover_text(tip).clicked() {
             self.mute_ride();
+        }
+    }
+
+    /// Which lines the ride's charts show.
+    fn chart_menu(&mut self, ui: &mut egui::Ui) {
+        let workout = self.ride.mode == Mode::Workout && !self.ride.segs.is_empty();
+        // The 3D view has a chart of the ride only in a workout.
+        if self.store.settings.view_3d && !workout {
+            return;
+        }
+        if series_menu(ui, &mut self.store.settings.ride_series, workout) {
+            self.mark_dirty();
         }
     }
 
@@ -659,13 +681,15 @@ impl App {
         // waits for its frame-rate limit, which slowed the 3D world (wind,
         // posture, camera) to half speed at 30 fps.
         let dt = ui.ctx().input(|i| i.unstable_dt as f64).clamp(0.0, 0.1);
-        // Without a trainer, a notice on the view leads to Devices.
+        // Keep the finished ride on screen while it can still be resumed.
+        self.show_finished();
         let view_3d = self.store.settings.view_3d;
         let chart_h = 104.0;
         let board = Rect::from_min_max(
             Pos2::new(avail.min.x, avail.min.y + controls.y + 10.0),
             Pos2::new(avail.max.x, avail.max.y - chart_h - 8.0),
         );
+        // Without a trainer, a notice on the view leads to Devices.
         if self.trainer_link().is_none() {
             let banner = ui.interact(
                 Self::banner_rect(if view_3d { avail } else { board }, view_3d),
@@ -688,8 +712,12 @@ impl App {
                 controls,
             );
             painter.rect_filled(bar, CornerRadius::same(14), CARD);
-            self.show_finished();
-            self.dashboard(&painter, board);
+            let steps = self.dashboard_steps(board);
+            self.dashboard(&painter.with_clip_rect(board), board, steps);
+            if let Some(rect) = steps {
+                painter.rect_filled(rect, 14.0, CARD);
+                self.workout_steps(ui, rect, false);
+            }
             self.ride_profile(&painter, chart_rect, Some(CARD));
             self.hide_finished();
             self.controls_panel(ui.ctx(), bar.center_top(), avail.width());
@@ -703,9 +731,6 @@ impl App {
             self.log_line(format!("3D graphics: {e}"));
             self.notify("Using the simple 3D view (the detailed one is not supported here — see the log in Devices)");
         }
-        // The ride just finished stays on screen (where you stopped, and
-        // its numbers) while it can be resumed.
-        self.show_finished();
         let riders = self.scene_riders();
         let scene = Self::scene_of(
             &self.store.settings,
@@ -761,6 +786,9 @@ impl App {
             self.world.draw(&clip, view, &scene);
         }
         self.hud(&painter, view, &plan, gpu && self.gpu.frosts_glass());
+        if let Some(rect) = plan.steps {
+            self.workout_steps(ui, rect, true);
+        }
         self.hide_finished();
         self.controls_panel(
             ui.ctx(),
@@ -772,15 +800,157 @@ impl App {
         }
     }
 
+    pub(super) fn workout_steps_rect(&self, mut rect: Rect) -> Option<Rect> {
+        let count = self.ride.segs.len();
+        let chrome = STEPS_HEADER_H + STEPS_INSET;
+        if self.ride.mode != Mode::Workout || count == 0 || rect.height() < chrome + STEP_ROW_H {
+            return None;
+        }
+        rect.max.y = rect
+            .bottom()
+            .min(rect.top() + chrome + STEP_ROW_H * count.min(8) as f32);
+        Some(rect)
+    }
+
+    fn workout_steps(&self, ui: &mut egui::Ui, rect: Rect, view_3d: bool) {
+        let segs = &self.ride.segs;
+        let time = self.ride.workout_time() as f32;
+        let current = workout::segment_index(segs, time).unwrap_or(segs.len());
+        let painter = ui.painter_at(rect);
+        painter.text(
+            rect.left_top() + Vec2::new(STEPS_INSET, 10.0),
+            Align2::LEFT_TOP,
+            "Workout steps",
+            theme::semibold(14.0),
+            theme::TEXT,
+        );
+        painter.text(
+            rect.right_top() + Vec2::new(-STEPS_INSET, 11.0),
+            Align2::RIGHT_TOP,
+            format!("{} / {}", (current + 1).min(segs.len()), segs.len()),
+            theme::medium(12.0),
+            theme::TEXT_DIM,
+        );
+
+        let list = Rect::from_min_max(
+            rect.left_top() + Vec2::new(STEPS_INSET, STEPS_HEADER_H),
+            rect.right_bottom() - Vec2::splat(STEPS_INSET),
+        );
+        // The rows share out the height where that lets every step show.
+        let row_h = match list.height() / segs.len() as f32 {
+            h if h >= 28.0 => h.min(44.0),
+            _ => STEP_ROW_H,
+        };
+        let id = ui.scope_id().with(("workout-steps", view_3d));
+        let workout_id = self.ride.workout.as_ref().map(|w| w.id.as_str());
+        let focus = (
+            current,
+            egui::Id::unique(workout_id),
+            (list.height() / row_h) as usize,
+        );
+        let moved = ui.ctx().data_mut(|data| {
+            let moved = data.get_temp(id) != Some(focus);
+            if moved {
+                data.insert_temp(id, focus);
+            }
+            moved
+        });
+        let mut rows = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(list));
+        rows.set_clip_rect(list.intersect(ui.clip_rect()));
+        rows.spacing_mut().item_spacing.y = 0.0;
+        rows.spacing_mut().scroll.floating = false;
+        let mut scroll = egui::ScrollArea::vertical()
+            .max_height(list.height())
+            .min_scrolled_height(0.0)
+            .content_margin(0.0)
+            .auto_shrink([false, false]);
+        if moved {
+            let center = (current.min(segs.len() - 1) as f32 + 0.5) * row_h;
+            let max_offset = segs.len() as f32 * row_h - list.height();
+            scroll = scroll.vertical_scroll_offset(
+                (center - list.height() / 2.0).clamp(0.0, max_offset.max(0.0)),
+            );
+        }
+        let intensity = self.ride.intensity;
+        let watts = intensity * self.store.settings.ftp;
+        scroll.show_rows(&mut rows, row_h, segs.len(), |ui, visible| {
+            for i in visible {
+                let seg = segs[i];
+                let active = i == current;
+                let (row, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::hover());
+                let painter = ui.painter();
+                let card = row.shrink2(Vec2::new(0.0, 2.0));
+                if active {
+                    painter.rect_filled(card, 6.0, theme::CARD_HI);
+                    painter.rect_stroke(
+                        card,
+                        6.0,
+                        Stroke::new(1.0, theme::ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let zone = if seg.free {
+                    theme::TEXT_FAINT
+                } else {
+                    charts::zone_color((seg.from + seg.to) * 0.5 * intensity)
+                };
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        card.left_top() + Vec2::new(6.0, 6.0),
+                        Vec2::new(4.0, card.height() - 12.0),
+                    ),
+                    2.0,
+                    if i < current {
+                        zone.gamma_multiply(0.45)
+                    } else {
+                        zone
+                    },
+                );
+                let target = if seg.free {
+                    "Free ride".into()
+                } else if seg.from == seg.to {
+                    format!("{:.0} W", seg.from * watts)
+                } else {
+                    format!("{:.0} → {:.0} W", seg.from * watts, seg.to * watts)
+                };
+                let text_color = if i < current {
+                    theme::TEXT_FAINT
+                } else {
+                    theme::TEXT
+                };
+                let left = row.left_center() + Vec2::new(16.0, 0.0);
+                let target_y = if seg.cadence.is_some() { -6.0 } else { 0.0 };
+                painter.text(
+                    left + Vec2::new(0.0, target_y),
+                    Align2::LEFT_CENTER,
+                    target,
+                    theme::semibold(13.0),
+                    text_color,
+                );
+                if let Some(cadence) = seg.cadence {
+                    painter.text(
+                        left + Vec2::new(0.0, 8.0),
+                        Align2::LEFT_CENTER,
+                        format!("{cadence:.0} rpm"),
+                        theme::regular(10.5),
+                        theme::TEXT_DIM,
+                    );
+                }
+                painter.text(
+                    row.right_center() - Vec2::new(8.0, 0.0),
+                    Align2::RIGHT_CENTER,
+                    fmt_clock(seg.secs as f64),
+                    theme::medium(12.0),
+                    text_color,
+                );
+            }
+        });
+    }
+
     /// The workout's steps, or the road's elevation where there is no workout.
     pub(super) fn ride_profile(&self, painter: &egui::Painter, rect: Rect, bg: Option<Color32>) {
         if self.ride.mode == Mode::Workout && !self.ride.segs.is_empty() {
-            let p: Vec<(f32, f32)> = self
-                .ride
-                .samples
-                .iter()
-                .map(|s| (s.elapsed, s.power))
-                .collect();
             let progress =
                 (self.ride.state != ride::State::Ready).then_some(self.ride.workout_time() as f32);
             charts::workout_profile(
@@ -790,7 +960,7 @@ impl App {
                 self.store.settings.ftp,
                 self.ride.intensity,
                 progress,
-                &p,
+                Some((&self.ride.samples, self.store.settings.ride_series)),
                 bg,
             );
         } else {
@@ -1060,17 +1230,30 @@ impl App {
     }
 
     /// Numbers-first ride screen, an alternative to the 3D view.
-    fn dashboard(&self, painter: &egui::Painter, rect: Rect) {
+    /// The workout's steps on the dashboard: beside its top two rows and as
+    /// tall as them, so the rows below keep the whole width.
+    fn dashboard_steps(&self, board: Rect) -> Option<Rect> {
+        let r = board.shrink(DASH_INSET);
+        // Narrower on a small window, to leave the numbers their room.
+        let w = (r.width() * 0.2).clamp(190.0, 226.0);
+        let h = r.height() * (DASH_ROW_1 + DASH_ROW_2) + DASH_GAP;
+        let rect = Rect::from_min_size(Pos2::new(r.right() - w, r.top()), Vec2::new(w, h));
+        self.workout_steps_rect(rect).map(|_| rect)
+    }
+
+    /// `steps`: the room the workout's steps take beside the top two rows.
+    fn dashboard(&self, painter: &egui::Painter, rect: Rect, steps: Option<Rect>) {
         let s = &self.store.settings;
         let ftp = s.ftp;
         painter.rect_filled(rect, 0.0, theme::BG);
-        let r = rect.shrink(12.0);
-        let gap = 10.0;
-        let h1 = r.height() * 0.28;
-        let h2 = r.height() * 0.19;
+        let r = rect.shrink(DASH_INSET);
+        let gap = DASH_GAP;
+        let h1 = r.height() * DASH_ROW_1;
+        let h2 = r.height() * DASH_ROW_2;
         let h3 = r.height() * 0.13;
-        let row = |y: f32, h: f32, n: usize| -> Vec<Rect> {
-            let w = (r.width() - gap * (n - 1) as f32) / n as f32;
+        let top_w = steps.map_or(r.width(), |s| s.left() - gap - r.left());
+        let row = |y: f32, h: f32, n: usize, width: f32| -> Vec<Rect> {
+            let w = (width - gap * (n - 1) as f32) / n as f32;
             (0..n)
                 .map(|i| {
                     Rect::from_min_size(
@@ -1080,15 +1263,25 @@ impl App {
                 })
                 .collect()
         };
-        let sub = |rect: Rect, text: String, c: Color32| {
-            painter.text(
-                rect.right_top() + Vec2::new(-12.0, 8.0),
-                Align2::RIGHT_TOP,
-                text,
-                FontId::proportional(13.0),
-                c,
-            );
+        // A note at the top right of a tile, beside its caption: the first
+        // of the wordings, fullest first, that there is room for.
+        let sub = |rect: Rect, caption: &str, wordings: &[String], c: Color32| {
+            let caption = painter
+                .layout_no_wrap(caption.to_owned(), theme::medium(10.5), c)
+                .size()
+                .x;
+            let room = rect.width() - 16.0 - caption - 8.0 - 12.0;
+            let note = wordings
+                .iter()
+                .map(|t| painter.layout_no_wrap(t.clone(), FontId::proportional(13.0), c))
+                .find(|g| g.size().x <= room);
+            if let Some(note) = note {
+                let at = rect.right_top() + Vec2::new(-12.0 - note.size().x, 8.0);
+                painter.galley(at, note, c);
+            }
         };
+        // "Z3" of "Z3 Tempo".
+        let short = |zone: &str| zone.split(' ').next().unwrap_or(zone).to_string();
         let dash = || theme::NO_VALUE.to_string();
         let grey = Color32::from_gray(150);
 
@@ -1096,7 +1289,7 @@ impl App {
         let power = self.metrics.power3s();
         let target = self.ride.target_watts(ftp);
         let grade = self.routes[self.route_idx].grade(self.ride.route_pos());
-        let tiles = row(r.top(), h1, 4);
+        let tiles = row(r.top(), h1, 4, top_w);
         let pcol = power
             .map(|p| charts::zone_color(p / ftp))
             .unwrap_or(Color32::GRAY);
@@ -1109,13 +1302,12 @@ impl App {
             theme::measure::POWER,
         );
         if let Some(p) = power {
+            let zone = charts::zone_name(p / ftp);
+            let per_kg = format!("{:.1} W/kg", p / s.rider_kg.max(1.0));
             sub(
                 tiles[0],
-                format!(
-                    "{} · {:.1} W/kg",
-                    charts::zone_name(p / ftp),
-                    p / s.rider_kg.max(1.0)
-                ),
+                "POWER · 3 s",
+                &[format!("{zone} · {per_kg}"), zone.to_string(), short(zone)],
                 pcol,
             );
         }
@@ -1131,11 +1323,24 @@ impl App {
             // Its zone in the note, as the power tile's; or, while a low
             // cadence eases it, what the trainer asks for instead.
             if let Some(e) = self.ride.eased_watts(ftp) {
-                sub(tiles[1], format!("eased to {e:.0} · spin up"), theme::WARN);
+                sub(
+                    tiles[1],
+                    "TARGET",
+                    &[
+                        format!("eased to {e:.0} · spin up"),
+                        format!("eased to {e:.0}"),
+                        format!("→ {e:.0}"),
+                    ],
+                    theme::WARN,
+                );
             } else {
                 sub(
                     tiles[1],
-                    format!("{:.0}% FTP", t / ftp * 100.0),
+                    "TARGET",
+                    &[
+                        format!("{:.0}% FTP", t / ftp * 100.0),
+                        format!("{:.0}%", t / ftp * 100.0),
+                    ],
                     charts::zone_color(t / ftp),
                 );
             }
@@ -1170,11 +1375,16 @@ impl App {
                 let live = fresh(&self.metrics.cadence);
                 sub(
                     tiles[2],
-                    format!("target {t:.0} rpm"),
+                    "CADENCE",
+                    &[
+                        format!("target {t:.0} rpm"),
+                        format!("target {t:.0}"),
+                        format!("→ {t:.0}"),
+                    ],
                     charts::cadence_colour(live, t),
                 );
             } else if let Some(src) = self.source_name(&self.metrics.cadence) {
-                sub(tiles[2], src, grey);
+                sub(tiles[2], "CADENCE", &[src], grey);
             }
         } else {
             tile(
@@ -1211,14 +1421,19 @@ impl App {
             };
             sub(
                 tiles[3],
-                format!("{} · {share}", charts::HR_ZONE_NAMES[z]),
+                "HEART RATE",
+                &[
+                    format!("{} · {share}", charts::HR_ZONE_NAMES[z]),
+                    charts::HR_ZONE_NAMES[z].to_string(),
+                    short(charts::HR_ZONE_NAMES[z]),
+                ],
                 hr_col,
             );
         }
 
         // Row 2: interval / ride status.
         let y2 = r.top() + h1 + gap;
-        let panel = Rect::from_min_size(Pos2::new(r.left(), y2), Vec2::new(r.width(), h2));
+        let panel = Rect::from_min_size(Pos2::new(r.left(), y2), Vec2::new(top_w, h2));
         painter.rect_filled(panel, CornerRadius::same(8), theme::CARD);
         let big = FontId::proportional((h2 * 0.36).min(56.0));
         let small = FontId::proportional(14.0);
@@ -1273,18 +1488,27 @@ impl App {
                         },
                         "  ·  ",
                     );
-                    painter.text(
-                        left - Vec2::new(0.0, h2 * 0.22),
-                        Align2::LEFT_CENTER,
+                    let column_width = panel.width() / 3.0 - 20.0;
+                    let mut heading = egui::text::LayoutJob::simple_singleline(
                         format!("{}  ·  interval {}/{}", w.name, i + 1, self.ride.segs.len()),
                         small.clone(),
                         Color32::from_gray(190),
                     );
+                    heading.wrap = egui::text::TextWrapping::truncate_at_width(column_width);
+                    let heading = painter.layout_job(heading);
+                    let heading_y = left.y - h2 * 0.22 - heading.size().y / 2.0;
+                    painter.galley(Pos2::new(left.x, heading_y), heading, theme::TEXT_DIM);
+                    let mut target_font = big.clone();
+                    let target_width = painter
+                        .layout_no_wrap(now.clone(), target_font.clone(), Color32::WHITE)
+                        .size()
+                        .x;
+                    target_font.size *= (column_width / target_width).clamp(0.0, 1.0);
                     painter.text(
                         left + Vec2::new(0.0, h2 * 0.08),
                         Align2::LEFT_CENTER,
                         now,
-                        big.clone(),
+                        target_font,
                         Color32::WHITE,
                     );
                     painter.text(
@@ -1511,7 +1735,7 @@ impl App {
         let avg_hr = (!hrs.is_empty()).then(|| hrs.iter().sum::<f32>() / hrs.len() as f32);
         // `+ 0.0` turns the empty sum's -0.0 into 0.0 so it never shows as "-0".
         let kj = p.iter().sum::<f32>() / 1000.0 + 0.0;
-        let tiles = row(y3, h3, 6);
+        let tiles = row(y3, h3, 6, r.width());
         tile(
             painter,
             tiles[0],
@@ -1522,7 +1746,12 @@ impl App {
         );
         // Before the start the hint above says so.
         if self.practice() && self.ride.state != ride::State::Ready {
-            sub(tiles[0], "Practice, not saved".into(), theme::WARN);
+            sub(
+                tiles[0],
+                "TIME",
+                &["Practice, not saved".into(), "Not saved".into()],
+                theme::WARN,
+            );
         }
         tile(
             painter,
@@ -1539,7 +1768,8 @@ impl App {
         );
         if let Some((title, value, unit, col)) = self.companion_status() {
             let who = title.split(' ').next().unwrap_or("").to_lowercase();
-            sub(tiles[1], format!("{who} {value} {unit}"), col);
+            let gap = format!("{value} {unit}");
+            sub(tiles[1], "DIST", &[format!("{who} {gap}"), gap], col);
         }
         if cadence_tile {
             tile(
@@ -1595,43 +1825,59 @@ impl App {
             "W",
             theme::measure::POWER,
         );
+        // On a narrow tile the caption gives the units, to leave the numbers
+        // the room.
+        let narrow = tiles[5].width() < 150.0;
         tile(
             painter,
             tiles[5],
-            "AVG HR / ENERGY",
+            match avg_hr {
+                Some(_) if narrow => "AVG BPM · KJ",
+                _ => "AVG HR / ENERGY",
+            },
             // Without heart rate, the energy alone; dashes before any.
             &match avg_hr {
                 Some(h) => format!("{h:.0} · {kj:.0}"),
                 None if p.is_empty() => dash(),
                 None => format!("{kj:.0}"),
             },
-            if avg_hr.is_some() { "bpm · kJ" } else { "kJ" },
+            match avg_hr {
+                Some(_) if narrow => "",
+                Some(_) => "bpm · kJ",
+                None => "kJ",
+            },
             theme::measure::HEART,
         );
 
         // Row 4: live chart.
         let y4 = y3 + h3 + gap;
         let chart = Rect::from_min_max(Pos2::new(r.left(), y4), r.max);
-        let target: Vec<Option<f32>> = self
-            .ride
-            .samples
-            .iter()
-            .map(|s| {
-                if self.ride.mode != Mode::Workout {
-                    return None;
-                }
-                workout::target_at(&self.ride.segs, s.elapsed)
-                    .filter(|t| !t.1)
-                    .map(|t| (t.0 * self.ride.intensity * ftp).round())
-            })
-            .collect();
-        let hr: Vec<Option<f32>> = self
-            .ride
-            .samples
-            .iter()
-            .map(|s| s.hr.filter(|h| *h > 0.0))
-            .collect();
-        charts::live_chart(painter, chart, &p, &target, &hr, ftp, 600, theme::CARD);
+        const CHART_WINDOW: usize = 600;
+        let samples = &self.ride.samples[self.ride.samples.len().saturating_sub(CHART_WINDOW)..];
+        let mut series = s.ride_series;
+        series.target &= self.ride.mode == Mode::Workout && !self.ride.segs.is_empty();
+        let target = if series.target {
+            samples
+                .iter()
+                .map(|s| {
+                    workout::target_at(&self.ride.segs, s.elapsed)
+                        .filter(|t| !t.1)
+                        .map(|t| (t.0 * self.ride.intensity * ftp).round())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        charts::live_chart(
+            painter,
+            chart,
+            samples,
+            &target,
+            series,
+            ftp,
+            CHART_WINDOW,
+            theme::CARD,
+        );
 
         // What the workout says at this moment, across the top of the chart.
         let note = match (&self.ride.workout, self.ride.mode) {

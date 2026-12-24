@@ -605,22 +605,57 @@ pub(super) fn tile(
         CornerRadius::same(2),
         accent,
     );
-    theme::caption(
-        painter,
-        rect.left_top() + Vec2::new(16.0, 10.0),
-        Align2::LEFT_TOP,
-        label,
+    let mut caption = egui::text::LayoutJob::simple_singleline(
+        label.to_owned(),
+        theme::medium(10.5),
         theme::TEXT_DIM,
     );
+    caption.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 22.0);
+    let caption = painter.layout_job(caption);
+    painter.galley(
+        rect.left_top() + Vec2::new(16.0, 10.0),
+        caption,
+        theme::TEXT_DIM,
+    );
+    // The number as big as the tile takes, clear of the caption above it,
+    // with its unit inside the tile too.
+    let most = (rect.height() * 0.52)
+        .min(rect.width() * 0.34)
+        .min(rect.height() - 26.0);
+    let size = value_size(painter, value, unit, most, rect.width() - 22.0);
     // theme::NO_VALUE while nothing is coming in: grey, unit dimmed.
     theme::value_or_none(
         painter,
         rect.left_bottom() + Vec2::new(14.0, -4.0),
         (value != theme::NO_VALUE).then_some(value),
         unit,
-        (rect.height() * 0.52).min(rect.width() * 0.34),
+        size,
         accent,
     );
+}
+
+/// The size, `most` at the most, at which a number and its unit fit in
+/// `width` as `theme::value` draws them.
+fn value_size(painter: &egui::Painter, value: &str, unit: &str, most: f32, width: f32) -> f32 {
+    let wide = |text: &str, font| {
+        painter
+            .layout_no_wrap(text.to_owned(), font, theme::TEXT)
+            .size()
+            .x
+    };
+    let mut size = most;
+    // The unit shrinks less than the number, so once is not quite enough.
+    for _ in 0..3 {
+        let mut w = wide(value, theme::semibold(size));
+        if !unit.is_empty() {
+            w += size * 0.1 + 2.0 + wide(unit, theme::medium((size * 0.3).clamp(11.0, 16.0)));
+        }
+        if w <= width {
+            break;
+        }
+        size *= width / w;
+    }
+    size.max(10.0)
 }
 
 pub(super) use charts::POWER_ZONE_NAMES;
@@ -632,6 +667,18 @@ pub(super) fn power_zone_color(z: usize) -> Color32 {
 /// Time in power and heart rate zones as labelled bars, filling the width
 /// they are given.
 pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
+    // The bars of both lists start past the longest name of either.
+    let name_w = POWER_ZONE_NAMES
+        .iter()
+        .chain(&charts::HR_ZONE_NAMES)
+        .map(|name| {
+            ui.painter()
+                .layout_no_wrap(name.to_string(), theme::regular(13.0), theme::TEXT)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max)
+        + 12.0;
     let rows = |ui: &mut egui::Ui,
                 title: &str,
                 secs: &[f32],
@@ -651,7 +698,7 @@ pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
             let (row, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
             let p = ui.painter();
-            let (name_w, value_w) = (104.0, 104.0);
+            let value_w = 104.0;
             p.text(
                 Pos2::new(row.left(), row.center().y),
                 Align2::LEFT_CENTER,
@@ -812,6 +859,61 @@ pub(super) fn fixed_menu<R>(
     label: impl Into<egui::WidgetText>,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<Option<R>> {
+    menu_with(ui, w, label, Default::default(), add)
+}
+
+/// A [`fixed_menu`] that stays open while boxes in it are ticked, until a
+/// click outside it.
+pub(super) fn fixed_check_menu<R>(
+    ui: &mut egui::Ui,
+    w: f32,
+    label: impl Into<egui::WidgetText>,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let config = egui::containers::menu::MenuConfig::new()
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    menu_with(ui, w, label, config, add)
+}
+
+/// The menu of the lines a ride's chart shows, with the workout's target if
+/// there is one; says whether the choice changed.
+pub(super) fn series_menu(
+    ui: &mut egui::Ui,
+    series: &mut charts::RideSeries,
+    target: bool,
+) -> bool {
+    let before = *series;
+    let w = 58.0 + 2.0 * ui.spacing().button_padding.x;
+    fixed_check_menu(ui, w, "Chart", |ui| {
+        for (on, name, colour) in [
+            (&mut series.power, "Power (W)", theme::measure::POWER),
+            (
+                &mut series.heart_rate,
+                "Heart rate (bpm)",
+                theme::measure::HEART,
+            ),
+            (
+                &mut series.cadence,
+                "Cadence (rpm)",
+                theme::measure::CADENCE,
+            ),
+        ] {
+            ui.checkbox(on, RichText::new(name).color(colour));
+        }
+        if target {
+            ui.checkbox(&mut series.target, "Power target (W)");
+        }
+    });
+    *series != before
+}
+
+fn menu_with<R>(
+    ui: &mut egui::Ui,
+    w: f32,
+    label: impl Into<egui::WidgetText>,
+    config: egui::containers::menu::MenuConfig,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
     let h = ui.spacing().interact_size.y;
     use egui::AtomExt as _;
     let arrow = egui::Atom::paint(Vec2::splat(ui.spacing().icon_width), |ui, args| {
@@ -832,7 +934,9 @@ pub(super) fn fixed_menu<R>(
         .min_size(Vec2::new(w, h))
         .truncate();
     let (resp, inner) = fixed_width(ui, w, |ui| {
-        egui::containers::menu::MenuButton::from_button(button).ui(ui, add)
+        egui::containers::menu::MenuButton::from_button(button)
+            .config(config)
+            .ui(ui, add)
     });
     egui::InnerResponse::new(inner.map(|i| i.inner), resp)
 }

@@ -163,7 +163,7 @@ impl App {
                             ftp,
                             1.0,
                             None,
-                            &[],
+                            None,
                             Some(theme::WELL),
                         );
                         ui.add_space(14.0);

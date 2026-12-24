@@ -13,8 +13,8 @@ const RADIUS: f32 = 14.0;
 /// Height of the strip with the map and the profile.
 const STRIP_H: f32 = 98.0;
 
-/// The size of the frame rate counter.
-const FPS_SIZE: Vec2 = Vec2::new(186.0, 46.0);
+/// The height of the frame rate counter.
+const FPS_H: f32 = 46.0;
 
 /// What the workout itself says, in the banner in the middle.
 pub(super) const NOTE: Color32 = Color32::from_rgb(255, 214, 130);
@@ -31,6 +31,7 @@ pub(super) struct HudPlan {
     right: Rect,
     map: Rect,
     profile: Rect,
+    pub(super) steps: Option<Rect>,
     banner: Option<Rect>,
     warning: Option<Rect>,
     /// The frame rate counter, when it is switched on.
@@ -46,6 +47,7 @@ impl HudPlan {
             (self.map, RADIUS),
             (self.profile, RADIUS),
         ];
+        g.extend(self.steps.map(|r| (r, RADIUS)));
         g.extend(self.banner.map(|b| (b, RADIUS)));
         g.extend(self.warning.map(|w| (w, 10.0)));
         g.extend(self.fps.map(|f| (f, 10.0)));
@@ -308,12 +310,26 @@ impl App {
                 Vec2::new(w, h),
             )
         });
-        // The frame rate counter, under the panel on the left (over its
-        // foot on a window too short for both).
+        // The frame rate counter, under the panel on the right and as wide
+        // (over its foot on a window too short for both).
         let fps = self.store.settings.show_fps.then(|| {
-            let y = (left.bottom() + 8.0).min(strip_top - 8.0 - FPS_SIZE.y);
-            Rect::from_min_size(Pos2::new(left.left(), y), FPS_SIZE)
+            let y = (right.bottom() + 8.0).min(strip_top - 8.0 - FPS_H);
+            Rect::from_min_size(Pos2::new(right.left(), y), Vec2::new(PANEL_W, FPS_H))
         });
+        let warning = self
+            .trainer_message()
+            .map(|_| Self::banner_rect(view, true));
+        let steps_top = left.bottom() + 8.0;
+        let mut steps_bottom = strip_top - 8.0;
+        for r in [banner, warning].into_iter().flatten() {
+            if r.right() > left.left() && r.left() < left.right() && r.bottom() > steps_top {
+                steps_bottom = steps_bottom.min(r.top() - 8.0);
+            }
+        }
+        let steps = self.workout_steps_rect(Rect::from_min_max(
+            Pos2::new(left.left(), steps_top),
+            Pos2::new(left.right(), steps_bottom),
+        ));
         HudPlan {
             fps,
             controls,
@@ -321,10 +337,9 @@ impl App {
             right,
             map,
             profile,
+            steps,
             banner,
-            warning: self
-                .trainer_message()
-                .map(|_| Self::banner_rect(view, true)),
+            warning,
         }
     }
 
@@ -385,7 +400,7 @@ impl App {
         let Some(m) = self.frame_rate.shown else {
             return;
         };
-        let x = r.left() + 12.0;
+        let x = r.left() + PAD;
         painter.text(
             Pos2::new(x, r.center().y),
             Align2::LEFT_CENTER,
