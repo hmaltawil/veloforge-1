@@ -43,7 +43,7 @@ impl From<(u32, u32, [f32; 3], [f32; 3])> for Tile {
 pub const INSTANCE_STRIDE: usize = 9;
 
 /// Kinds of scattered object, indexing [`TerrainData::instances`].
-pub const KINDS: usize = 35;
+pub const KINDS: usize = 37;
 pub const PINE: usize = 0;
 pub const BROADLEAF: usize = 1;
 pub const ROCK: usize = 2;
@@ -76,9 +76,14 @@ pub const MONOLITH: usize = 28;
 pub const LARCH: usize = 29;
 pub const CHALET: usize = 30;
 pub const HAY_HUT: usize = 31;
-pub const CHAPEL: usize = 32;
+pub const LOG_HOUSE: usize = 32;
 pub const COW_GRAZING: usize = 33;
 pub const COW_WATCHING: usize = 34;
+pub const STONE_HOUSE: usize = 35;
+pub const PAINTED_HOUSE: usize = 36;
+
+/// The houses of the high valleys.
+const ALPINE_HOUSES: [usize; 4] = [CHALET, LOG_HOUSE, STONE_HOUSE, PAINTED_HOUSE];
 
 /// How the renderer treats a kind of scattered object.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -185,7 +190,7 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
         kind(Group::Tree, Reach::Height, alpine::larch),
         kind(Group::Building, BUILT, alpine::chalet),
         kind(Group::Building, Reach::Scaled(5.0), alpine::hay_hut),
-        kind(Group::Building, Reach::Scaled(14.0), alpine::chapel),
+        kind(Group::Building, BUILT, alpine::log_house),
         ObjectKind {
             group: Group::Still,
             reach: Reach::Scaled(2.0),
@@ -198,6 +203,8 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
             model: alpine::cow_watching,
             draw_to: Some(380.0),
         },
+        kind(Group::Building, BUILT, alpine::stone_house),
+        kind(Group::Building, BUILT, alpine::painted_house),
     ]
 };
 
@@ -642,7 +649,9 @@ impl RouteGeo {
                 .map(|b| {
                     let (sum, n) = yard[&yard_of(b)];
                     // Houses' yards reach past their front gardens.
-                    let level = if [HOUSE, TOWNHOUSE, MINKA, CHALET].contains(&b.kind) {
+                    let level = if [HOUSE, TOWNHOUSE, MINKA].contains(&b.kind)
+                        || ALPINE_HOUSES.contains(&b.kind)
+                    {
                         b.reach + 6.0
                     } else if b.kind == PAGODA {
                         b.reach + 3.0
@@ -1765,28 +1774,36 @@ impl RouteGeo {
     }
 
     /// The high valleys along the road, inside the square from (x0, z0),
-    /// `size` across: every 300 m or so a chalet or two, their gables to the
-    /// road; hay huts scattered over the meadows behind; and now and then a
-    /// chapel standing alone.
+    /// `size` across: every 300 m or so a house or two, never two alike
+    /// together (chalets, log farmhouses, stone and painted houses), and hay
+    /// huts scattered over the meadows behind.
     fn hamlets(&self, x0: f64, z0: f64, size: f64) -> Vec<Building> {
         let mut out: Vec<Building> = Vec::new();
         let route = &self.route;
         let spacing = 300.0;
-        let shingles = [[0.2, 0.17, 0.145], [0.26, 0.21, 0.17], [0.17, 0.165, 0.165]];
+        // Their roofs: larch shingles, slates and clay tiles.
+        let shingles = [[0.25, 0.2, 0.16], [0.3, 0.22, 0.155], [0.215, 0.195, 0.18]];
+        let slates = [[0.15, 0.16, 0.18], [0.19, 0.185, 0.18], [0.16, 0.175, 0.17]];
+        let tiles = [[0.44, 0.17, 0.085], [0.38, 0.14, 0.075], [0.48, 0.22, 0.12]];
         for k in 0..(route.span() / spacing) as i64 {
             let mut rng = Rng(hash2(k, 0, self.seed + 2203));
             let d = k as f64 * spacing + rng.next() * 120.0;
             let side = if rng.next() < 0.5 { -1.0 } else { 1.0 };
             // (kind, along the road, out from it, scale, how far off square)
             let mut plan: Vec<(usize, f64, f64, f64, f64)> = Vec::new();
-            if k % 8 == 3 {
-                plan.push((CHAPEL, 0.0, 24.0 + 8.0 * rng.next(), 1.0, 0.1));
-            } else if rng.next() < 0.5 {
-                let out = 23.0 + 16.0 * rng.next();
-                plan.push((CHALET, 0.0, out, 0.92 + 0.16 * rng.next(), 0.35));
-                if rng.next() < 0.45 {
-                    let (a, b) = (21.0 + 7.0 * rng.next(), out + 14.0 * rng.next());
-                    plan.push((CHALET, a, b, 0.85 + 0.12 * rng.next(), 0.5));
+            if rng.next() < 0.6 {
+                // Each kind in turn, so a ride passes them all.
+                let first = out
+                    .iter()
+                    .filter(|b| ALPINE_HOUSES.contains(&b.kind))
+                    .count();
+                let back = 23.0 + 16.0 * rng.next();
+                let size = 0.92 + 0.16 * rng.next();
+                plan.push((ALPINE_HOUSES[first % 4], 0.0, back, size, 0.35));
+                if rng.next() < 0.5 {
+                    let (a, b) = (23.0 + 7.0 * rng.next(), back + 14.0 * rng.next());
+                    let size = 0.88 + 0.12 * rng.next();
+                    plan.push((ALPINE_HOUSES[(first + 1) % 4], a, b, size, 0.5));
                 }
             }
             for i in 0..3 {
@@ -1797,7 +1814,12 @@ impl RouteGeo {
                 }
             }
             for (i, (kind, along, back, scale, skew)) in plan.into_iter().enumerate() {
-                let tint = shingles[(rng.next() * 3.0) as usize % 3];
+                let roofs = match kind {
+                    PAINTED_HOUSE => tiles,
+                    STONE_HOUSE => slates,
+                    _ => shingles,
+                };
+                let tint = roofs[(rng.next() * 3.0) as usize % 3];
                 let skew = skew * (rng.next() - 0.5);
                 let at = d + along;
                 if at < 0.0 || at > route.span() {
@@ -1820,9 +1842,9 @@ impl RouteGeo {
                     + skew;
                 let reach = scale
                     * match kind {
-                        CHALET => 7.6,
-                        CHAPEL => 7.0,
-                        _ => 3.7,
+                        HAY_HUT => 3.7,
+                        CHALET | PAINTED_HOUSE => 7.6,
+                        _ => 8.2,
                     };
                 // Clear of every road (one may bend back towards it) and of
                 // the buildings already there; judged on the land before any
@@ -3730,9 +3752,11 @@ mod tests {
             (LARCH, alpine::larch, Group::Tree),
             (CHALET, alpine::chalet, Group::Building),
             (HAY_HUT, alpine::hay_hut, Group::Building),
-            (CHAPEL, alpine::chapel, Group::Building),
+            (LOG_HOUSE, alpine::log_house, Group::Building),
             (COW_GRAZING, alpine::cow_grazing, Group::Still),
             (COW_WATCHING, alpine::cow_watching, Group::Still),
+            (STONE_HOUSE, alpine::stone_house, Group::Building),
+            (PAINTED_HOUSE, alpine::painted_house, Group::Building),
         ];
         for (k, model, group) in kinds {
             assert!(
@@ -3866,7 +3890,7 @@ mod tests {
             // Each kind of countryside has its own buildings.
             let theirs: &[usize] = match r.scenery.spec().buildings {
                 Buildings::Japanese => &[MINKA, TORII, PAGODA],
-                Buildings::Alpine => &[CHALET, HAY_HUT],
+                Buildings::Alpine => &[CHALET, LOG_HOUSE, STONE_HOUSE, PAINTED_HOUSE, HAY_HUT],
                 _ => &[BARN],
             };
             for &kind in theirs {

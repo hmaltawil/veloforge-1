@@ -177,8 +177,8 @@ pub enum Buildings {
     /// Farmsteads: a house facing the road, often a barn behind it and
     /// sometimes a shed, fruit trees in the garden.
     Farms,
-    /// The high valleys: chalets with their hay huts out on the meadows, now
-    /// and then a chapel, and herds of cows grazing by the road.
+    /// The high valleys: chalets, log farmhouses, stone and painted houses,
+    /// hay huts out on the meadows, and herds of cows grazing by the road.
     Alpine,
     /// The Japanese countryside: thatched farmhouses with a tree and a
     /// stone lantern in the garden, small shrines with their gates, and
