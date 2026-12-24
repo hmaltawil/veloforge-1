@@ -404,6 +404,42 @@ fn mix3(a: V3, b: V3, t: f32) -> V3 {
     ]
 }
 
+/// How many metres of blossom the picture of sprays covers, and its size.
+const SPRAY_TILE: f32 = 8.0;
+const SPRAY_SIZE: usize = 512;
+
+/// Sprays of blossom, a picture that repeats: how light each point is, and
+/// three noises, coarse to fine, that say which way it faces.
+fn spray_values() -> Vec<u8> {
+    let cell = |x: i32, y: i32, n: i32, seed: u32| {
+        mesh::rnd(seed, x.rem_euclid(n) as u32, y.rem_euclid(n) as u32)
+    };
+    // Smooth noise of `n` cells across the picture.
+    let noise = |u: f32, v: f32, n: i32, seed: u32| {
+        let (x, y) = (u * n as f32, v * n as f32);
+        let (i, j) = (x.floor(), y.floor());
+        let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+        let (fx, fy) = (ease(x - i), ease(y - j));
+        let at = |a: i32, b: i32| cell(i as i32 + a, j as i32 + b, n, seed);
+        let low = at(0, 0) + (at(1, 0) - at(0, 0)) * fx;
+        let high = at(0, 1) + (at(1, 1) - at(0, 1)) * fx;
+        low + (high - low) * fy
+    };
+    let mut out = Vec::with_capacity(SPRAY_SIZE * SPRAY_SIZE * 4);
+    for y in 0..SPRAY_SIZE {
+        for x in 0..SPRAY_SIZE {
+            let (u, v) = (x as f32 / SPRAY_SIZE as f32, y as f32 / SPRAY_SIZE as f32);
+            let big = noise(u, v, 25, 71);
+            // The middling drawn out along the coarse, as petals crowd.
+            let mid = noise(u + big * 0.024, v + big * 0.024, 70, 72);
+            let fine = noise(u, v, 168, 73);
+            let light = 0.38 * big + 0.36 * mid + 0.26 * fine;
+            out.extend([light, mid, big, fine].map(|c| (c * 255.0).round() as u8));
+        }
+    }
+    out
+}
+
 /// Which shaders and great things a scenery is drawn with: most share the
 /// usual ones and have none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2529,6 +2565,8 @@ struct GlState {
     cards: Vec<Buffers>,
     /// Random values for the ground's and road's noise (see `NOISE_TEX`).
     noise_tex: Option<glow::Texture>,
+    /// Japan's sprays of blossom and leaf (`spray_values`).
+    spray_tex: Option<glow::Texture>,
     /// Card shadows of trees out of view that would be cards in it.
     shadow_cards: Vec<Buffers>,
     card_tex: Option<Vec<[glow::Texture; 3]>>,
@@ -3245,6 +3283,8 @@ const ROAD_MAP_PER_M: f64 = 8.0;
 /// pass binds its own textures there later).
 /// (Only while the water is drawn: the road's is bound afresh every frame.)
 const UNIT_MIRROR: u32 = 2;
+/// (Past the 16 one stage may read: any unit will do.)
+const UNIT_SPRAY: u32 = 16;
 const UNIT_ROAD_A: u32 = 2;
 const UNIT_ROAD_B: u32 = 3;
 const HAZE_MAP_W: i32 = 512;
@@ -3763,6 +3803,17 @@ impl GlState {
         fade.push("i_lod");
         let card = ["a_corner", "i_pos_rot", "i_scale", "i_tint", "i_lod"];
         let ja = JAPAN;
+        let spray = format!("#define SPRAY_TILE {SPRAY_TILE:.1}\n");
+        // The leaves are lit at their corners.
+        let leaves = [
+            ja,
+            NOISE,
+            LIGHT,
+            hv,
+            FOLIAGE,
+            "#define LEAF_OUT\n",
+            JAPAN_LEAVES,
+        ];
         unsafe {
             for (name, vs, far) in [
                 ("terrain", [hn, hl, hv, TERRAIN_VS], hf),
@@ -3800,16 +3851,27 @@ impl GlState {
             self.compile(
                 gl,
                 "object",
-                &[NOISE, hl, hv, WIND, OBJECT_VS],
-                &[ja, hf, nt, NOISE, LIGHT, FOLIAGE, JAPAN_LEAVES, OBJECT_FS],
+                &[&leaves[..], &[WIND, OBJECT_VS]].concat(),
+                &[
+                    ja,
+                    hf,
+                    nt,
+                    &spray,
+                    NOISE,
+                    LIGHT,
+                    FOLIAGE,
+                    JAPAN_LEAVES,
+                    OBJECT_FS,
+                ],
                 &object,
             )?;
             self.compile(
                 gl,
                 "object_fade",
-                &[LOD_FADE, NOISE, hl, hv, WIND, OBJECT_VS],
+                &[&[LOD_FADE], &leaves[..], &[WIND, OBJECT_VS]].concat(),
                 &[
                     ja,
+                    &spray,
                     hf,
                     LOD_FADE,
                     nt,
@@ -3874,6 +3936,9 @@ impl GlState {
                 &[NOISE, LIGHT, PETAL_FS],
                 &["a_corner", "i_seed"],
             )?;
+            if self.spray_tex.is_none() {
+                self.spray_tex = Some(Self::spray_texture(gl)?);
+            }
             self.make_wonders(gl, wonders::OTHERS..wonders::MODELS)
         }
     }
@@ -4764,6 +4829,37 @@ impl GlState {
         }
     }
 
+    /// The picture of sprays, with smaller copies for further off.
+    unsafe fn spray_texture(gl: &glow::Context) -> Result<glow::Texture, String> {
+        unsafe {
+            let tex = gl.create_texture()?;
+            gl.active_texture(glow::TEXTURE0 + UNIT_SPRAY);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                SPRAY_SIZE as i32,
+                SPRAY_SIZE as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(&spray_values())),
+            );
+            gl.generate_mipmap(glow::TEXTURE_2D);
+            for (k, v) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::REPEAT),
+                (glow::TEXTURE_WRAP_T, glow::REPEAT),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+            }
+            gl.active_texture(glow::TEXTURE0);
+            Ok(tex)
+        }
+    }
+
     /// The noise texture: a random value per texel, repeating at its edges.
     unsafe fn noise_texture(gl: &glow::Context) -> Result<glow::Texture, String> {
         unsafe {
@@ -5464,6 +5560,9 @@ impl GlState {
             p.f1(gl, "u_haze_on", if haze { 1.0 } else { 0.0 });
             p.i1(gl, "u_ground", UNIT_GROUND as i32);
             p.i1(gl, "u_noise", UNIT_NOISE as i32);
+            if f.world == World::Japan {
+                p.i1(gl, "u_spray", UNIT_SPRAY as i32);
+            }
             let ground = self.ground_map.is_some() && self.ground_min.is_some();
             p.f1(
                 gl,
@@ -6810,6 +6909,8 @@ impl GlState {
             gl.bind_texture(glow::TEXTURE_2D, self.ground_map.as_ref().map(|m| m.tex));
             gl.active_texture(glow::TEXTURE0 + UNIT_NOISE);
             gl.bind_texture(glow::TEXTURE_2D, self.noise_tex);
+            gl.active_texture(glow::TEXTURE0 + UNIT_SPRAY);
+            gl.bind_texture(glow::TEXTURE_2D, self.spray_tex);
             gl.active_texture(glow::TEXTURE0);
 
             // --- the scene ---------------------------------------------------

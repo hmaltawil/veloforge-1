@@ -1362,6 +1362,10 @@ void main() {
 #ifdef HAZE_OUT
     haze_out(v_pos);
 #endif
+#ifdef LEAF_OUT
+    v_leaf = vec4(0.0);
+    if (a_mat > 5.3 && a_mat < 6.5) leaf_out(v_pos, n, v_col);
+#endif
     gl_Position = u_vp * vec4(v_pos, 1.0);
 }
 "#;
@@ -1376,6 +1380,9 @@ in vec3 v_nrm;
 in vec3 v_col;
 in float v_mat;
 in float v_h;
+#ifdef JAPAN
+in vec4 v_leaf;
+#endif
 #ifdef LOD_FADE
 in vec2 v_lod;
 #endif
@@ -1388,27 +1395,31 @@ void main() {
     vec3 view = normalize(u_cam - v_pos);
     vec3 col = v_col;
 #ifdef JAPAN
-    // Sprays of leaf or blossom, before anything else: what is cut away is
-    // then never lit, and the ragged rest needs no fine edge to its shadows.
     float bloom = 0.0;
     float vis;
     if (v_mat > 4.5 && v_mat < 6.5) {
-        float away = length(v_pos - u_cam);
-        float near = 1.0 - smoothstep(45.0, 130.0, away);
-        // On a spray's card, how far out from its middle (see `SPRAY`).
-        float out_ = v_mat > 5.3 ? clamp((v_mat - 5.4) * 5.0, 0.0, 1.0) : -1.0;
+        // Sprays of leaf or blossom, before anything else: what is cut away
+        // is then never lit.
+        float near = 1.0 - smoothstep(45.0, 130.0, length(v_pos - u_cam));
         bloom = blossom(v_col);
-        float s = 0.5;
-        if (near > 0.0) {
-            vec3 gn = normalize(cross(dFdx(v_pos), dFdy(v_pos)) + vec3(0.0, 1.0e-9, 0.0));
-            s = mix(0.5, sprays(v_pos, gn, near, bloom, n), near);
-            // Ragged where a clump turns away from you: sprays against the
-            // sky, not the straight edge of a triangle.
-            if (out_ < 0.0 && abs(dot(gn, view)) < (0.72 - s) * 0.95 * near) discard;
-            col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
+        vec3 gn = normalize(cross(dFdx(v_pos), dFdy(v_pos)) + vec3(0.0, 1.0e-9, 0.0));
+        vec4 spray = sprays(v_pos, gn);
+        float s = mix(0.5, spray.x, near);
+        col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
+        if (v_mat > 5.3) {
+            // A spray's card, cut to the shape of what grows on it, by how
+            // far out from its middle it is (see `SPRAY`); its light worked
+            // out at its corners (`leaf_out`), all but the finest turns.
+            if (clamp((v_mat - 5.4) * 5.0, 0.0, 1.0) > 0.12 + 1.25 * s) discard;
+            float turned = dot(spray.yzw, u_sun) * near * v_leaf.a;
+            vec3 light = max(v_leaf.rgb + u_sun_col * turned, v_leaf.rgb * 0.4);
+            frag = out_col(apply_fog(col * light, v_pos));
+            return;
         }
-        // A card is cut to the shape of what grows on it.
-        if (out_ > 0.12 + 1.25 * s) discard;
+        n = normalize(n + spray.yzw * near);
+        // Ragged where a clump turns away from you: sprays against the sky,
+        // not the straight edge of a triangle.
+        if (abs(dot(gn, view)) < (0.72 - s) * 0.95 * near) discard;
         vis = leaf_shadow(v_pos, n) * cloud_shadow(v_pos);
     } else {
         vis = sun_vis(v_pos, n);

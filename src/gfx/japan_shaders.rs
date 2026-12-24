@@ -124,19 +124,19 @@ float leaf_shadow(vec3 p, vec3 n) {
 float blossom(vec3 c) {
     return smoothstep(0.08, 0.16, (min(c.r, c.b) - c.g) / max(c.r, 1.0e-4)) * step(0.05, c.g);
 }
-// Sprays of leaf or blossom, finer than the mesh: how light each is, and
-// (in `n`) which way it faces. `gn` is the way the triangle itself faces.
-float sprays(vec3 p, vec3 gn, float near, float bloom, inout vec3 n) {
+// Sprays of leaf or blossom, finer than the mesh, read from a picture of
+// them made once (`spray_values`, `SPRAY_TILE` metres across): how light each
+// is, and which way it faces. `gn` is the way the triangle itself faces.
+#ifdef SPRAY_TILE
+uniform sampler2D u_spray;
+vec4 sprays(vec3 p, vec3 gn) {
     vec2 w = world_xz(p);
     vec3 a = abs(gn);
     vec2 uv = a.y > a.x && a.y > a.z ? w : (a.x > a.z ? vec2(w.y, p.y) : vec2(w.x, p.y));
-    float big = vnoise(uv * 3.1);
-    float mid = vnoise(uv * 8.7 + big * 1.7);
-    float fine = vnoise(uv * 21.0 + 4.1);
-    float s = 0.38 * big + 0.36 * mid + 0.26 * fine;
-    n = normalize(n + (vec3(mid, big, fine) - 0.5) * vec3(1.1, 0.8, 1.1) * near);
-    return s;
+    vec4 t = texture(u_spray, uv / SPRAY_TILE);
+    return vec4(t.r, (t.gba - 0.5) * vec3(1.1, 0.8, 1.1));
 }
+#endif
 // Blossom lets the light through: bright on the sunny side, glowing pink
 // against the sun, never dark in the shade; and after dark the lanterns
 // under the trees light it from below, up to a few metres.
@@ -152,6 +152,21 @@ vec3 blossom_light(vec3 col, vec3 n, vec3 view, float vis, vec3 lamp) {
     lit += col * vec3(1.0, 0.56, 0.34) * u_night * 0.13 * (1.15 - 0.85 * n.y);
     return lit + col * lamp;
 }
+#ifdef LEAF_OUT
+// A spray's light, worked out at its corners: what its colour is multiplied
+// by, and how much more sun it gets for each step it turns towards the sun.
+out vec4 v_leaf;
+void leaf_out(vec3 p, vec3 n, vec3 col) {
+    vec3 view = normalize(u_cam - p);
+    vec3 lamp = lamp_light(p, n);
+    float vis = leaf_shadow(p, n) * cloud_shadow(p);
+    float bloom = blossom(col);
+    vec3 one = vec3(1.0);
+    v_leaf.rgb = mix(foliage(one, n, view, vis, ambient(n), lamp),
+                     blossom_light(one, n, view, vis, lamp), bloom);
+    v_leaf.a = mix(vis, mix(vis, 1.0, 0.62) * 0.79, bloom);
+}
+#endif
 "#;
 
 /// What drifts in the air: petals by day (thick under the cherries, a few
