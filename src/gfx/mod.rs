@@ -21,6 +21,7 @@ mod lettering;
 mod math;
 mod mesh;
 mod other_shaders;
+mod otherlife;
 mod otherworld;
 mod preview;
 pub use preview::Preview;
@@ -288,18 +289,19 @@ fn planet_sun(l: &Look) -> V3 {
 fn other_look(l: &mut Look, time: TimeOfDay) {
     match time {
         TimeOfDay::Day => {
-            l.sky_anti = srgb(172, 136, 222);
+            l.sky_anti = srgb(112, 146, 236);
             l.sun_dir = dir(2.3, 0.6);
             l.cloud_lit = [1.2, 1.0, 0.94];
             l.cloud_dark = [0.5, 0.4, 0.62];
             l.life = 0.1;
             l.planet = 1.0;
-            l.grade = [0.32, 1.14, 0.24];
+            l.rays = 0.32;
+            l.grade = [0.34, 1.16, 0.26];
         }
         TimeOfDay::Evening => {
             l.sky_top = srgb(38, 30, 122);
             l.sky_hor = srgb(255, 146, 104);
-            l.sky_anti = srgb(126, 82, 190);
+            l.sky_anti = srgb(92, 84, 204);
             l.grade = [0.3, 1.0, 0.24];
             l.tint_shadow = [0.8, 0.95, 1.16];
             l.sun_col = [1.5, 0.8, 0.44];
@@ -1906,7 +1908,7 @@ impl GpuWorld {
         let rider = own_centre.map_or(eye, |c| add(c, [0.0, -0.9, 0.0]));
         let world = World::of(route.scenery);
         let mut wonders = if world == World::Usual {
-            Default::default()
+            std::array::from_fn(|_| Vec::new())
         } else {
             let dark = scene.sky.time != TimeOfDay::Day;
             self.wonders_seen(&vp, eye, fwd, dark, &rp)
@@ -2120,13 +2122,32 @@ impl GpuWorld {
     ) -> [Vec<f32>; wonders::MODELS] {
         let reach_x = len([vp[0], vp[4], vp[8]]);
         let reach_y = len([vp[1], vp[5], vp[9]]);
-        let mut seen: [Vec<(f32, [f32; INSTANCE_STRIDE])>; wonders::MODELS] = Default::default();
+        let mut seen: [Vec<(f32, [f32; INSTANCE_STRIDE])>; wonders::MODELS] =
+            std::array::from_fn(|_| Vec::new());
         for w in self.wonders.iter() {
             if w.model == wonders::LANTERNS && !dark {
                 continue;
             }
+            let mut p = rp(w.at[0], w.at[1], w.at[2]);
             let seen_to = w.seen_to();
-            let p = rp(w.at[0], w.at[1], w.at[2]);
+            if (p[0] - eye[0]).abs() > seen_to || (p[2] - eye[2]).abs() > seen_to {
+                continue;
+            }
+            let mut rot = w.rot;
+            if w.model == wonders::JELLY {
+                // Adrift: a slow round of its own, rising and sinking.
+                let t = self.time as f32;
+                let a = t * 0.045 + w.rot;
+                p = add(
+                    p,
+                    [
+                        a.cos() * 5.0,
+                        (t * 0.16 + w.rot * 5.0).sin() * 1.8,
+                        a.sin() * 5.0,
+                    ],
+                );
+                rot += t * 0.05;
+            }
             let rel = sub(p, eye);
             let dist = len(rel);
             let r = w.reach;
@@ -2142,7 +2163,7 @@ impl GpuWorld {
                 p[0],
                 p[1],
                 p[2],
-                w.rot,
+                rot,
                 w.scale[0] * grown,
                 w.scale[1] * grown,
                 1.0,
@@ -2566,7 +2587,7 @@ struct GlState {
     world: World,
     resting: [HashMap<&'static str, Program>; 3],
     /// The models of its great things (`wonders.rs`), once it is ridden.
-    wonders: [Option<Buffers>; wonders::MODELS],
+    wonders: Vec<Option<Buffers>>,
     /// The names of each world's own shaders, once made.
     own: [Vec<&'static str>; 3],
     sky_vao: Option<glow::VertexArray>,
@@ -3812,6 +3833,7 @@ impl GlState {
         gl: &glow::Context,
         which: std::ops::Range<usize>,
     ) -> Result<(), String> {
+        self.wonders.resize_with(wonders::MODELS, || None);
         for k in which {
             let m = wonders::model(k);
             let b = unsafe { Self::model_buffers(gl, &m, &[(4, 0), (2, 4), (3, 6)])? };
@@ -4047,6 +4069,7 @@ impl GlState {
                     LIGHT,
                     OTHER,
                     GROUND_MAP,
+                    OTHER_BLOOM,
                     OTHER_TERRAIN_FS,
                 ],
                 &terrain,
@@ -4063,6 +4086,7 @@ impl GlState {
                     LIGHT,
                     OTHER,
                     GROUND_MAP,
+                    OTHER_BLOOM,
                     OTHER_TERRAIN_FS,
                 ],
                 &terrain,
@@ -4071,7 +4095,17 @@ impl GlState {
                 gl,
                 "road",
                 &[hn, hl, hv, ROAD_VS],
-                &[ow, hf, nt, NOISE, LIGHT, OTHER, GROUND_MAP, OTHER_ROAD_FS],
+                &[
+                    ow,
+                    hf,
+                    nt,
+                    NOISE,
+                    LIGHT,
+                    OTHER,
+                    GROUND_MAP,
+                    OTHER_BLOOM,
+                    OTHER_ROAD_FS,
+                ],
                 &["a_pos", "a_uv"],
             )?;
             self.compile(
@@ -4113,6 +4147,14 @@ impl GlState {
                 &[ow, NOISE, LIGHT, OTHER, GRASS_FS],
                 &["a_pos", "a_col", "i_base", "i_turn", "i_blade"],
             )?;
+            self.compile_feedback(
+                gl,
+                "grass_tufts",
+                &[ow, NOISE, WIND, GROUND_MAP, OTHER_BLOOM, GRASS_TUFT_VS],
+                &[GRASS_TUFT_FS],
+                &["i_seed"],
+                &["t_base", "t_turn", "t_blade"],
+            )?;
             self.compile(
                 gl,
                 "water",
@@ -4137,7 +4179,7 @@ impl GlState {
             self.compile(
                 gl,
                 "veil",
-                &[NOISE, WIND, OBJECT_VS],
+                &[ow, NOISE, WIND, OBJECT_VS],
                 &[nt, NOISE, LIGHT, OTHER, VEIL_FS],
                 &object,
             )?;
@@ -6274,6 +6316,13 @@ impl GlState {
                         wonders::SPIRE + 1,
                         wonders::SPIRE + 2,
                         wonders::GATE,
+                        wonders::ARCH,
+                        wonders::ARCH + 1,
+                        wonders::ARCH + 2,
+                        wonders::SHARDS,
+                        wonders::WILLOW,
+                        wonders::LAND_WILLOW,
+                        wonders::LAND_SHARDS,
                     ],
                     World::Japan => &[
                         wonders::GREAT_TORII,
@@ -7033,6 +7082,7 @@ impl GlState {
             let p = self.programs.get_mut("object").unwrap();
             gl.use_program(Some(p.id));
             p.f1(gl, "u_wind", 0.0);
+            let lake = self.water.as_ref().is_some_and(|w| w.count > 0);
             self.draw_instanced(gl, &STANDING);
             self.draw_instanced(
                 gl,
@@ -7043,7 +7093,18 @@ impl GlState {
                 World::Otherworld => 0..wonders::SOLID,
                 World::Japan => wonders::OTHERS..wonders::MODELS,
             };
-            for b in self.wonders[solid].iter().flatten() {
+            for k in solid {
+                // (Without a lake, everything.)
+                if lake && f.world == World::Otherworld && wonders::over_the_road(k) {
+                    continue;
+                }
+                let Some(b) = &self.wonders[k] else { continue };
+                let p = self.programs.get_mut("object").unwrap();
+                p.f1(
+                    gl,
+                    "u_wind",
+                    if wonders::sways(k) { f.look.wind } else { 0.0 },
+                );
                 Self::draw_object(gl, b, b.instances);
             }
             self.common(gl, "figure", f);
@@ -7301,6 +7362,25 @@ impl GlState {
                 }
                 gl.bind_vertex_array(Some(vao));
                 gl.draw_arrays(glow::TRIANGLES, 0, count);
+            }
+
+            if f.world == World::Otherworld {
+                // What stands between you and the lake, after it: the lake
+                // finds what it mirrors in the picture drawn before it, and
+                // would show holes in the shape of these.
+                self.common(gl, "object", f);
+                for (k, b) in self.wonders[..wonders::SOLID].iter().enumerate() {
+                    let Some(b) = b else { continue };
+                    if lake && wonders::over_the_road(k) {
+                        let p = self.programs.get_mut("object").unwrap();
+                        p.f1(
+                            gl,
+                            "u_wind",
+                            if wonders::sways(k) { f.look.wind } else { 0.0 },
+                        );
+                        Self::draw_object(gl, b, b.instances);
+                    }
+                }
             }
 
             // Rain.

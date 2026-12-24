@@ -219,6 +219,11 @@ the Release workflow run and look again a few minutes later.
   the others get `#ifdef OTHERWORLD` parts. Its rings of light follow the
   pedals (`u_pulse`), so `VELOFORGE_STILL` pictures don't show them: use
   `--demo --km` (`--route halo` is its built-in route)
+- `src/gfx/otherlife.rs`: more of Otherworld, placed along the road by
+  `wonders.rs`: stone arches, willows of light, crystals, lake lilies and
+  the drifting jellies. The arches, rings and willows are drawn after the
+  water (`over_the_road`), so the lake never mirrors holes in their shape;
+  `--bench` counts them under "water". Its flower drifts are `OTHER_BLOOM`
 - `src/gfx/landmarks.rs`, `japan_shaders.rs`: the Japan scenery's great
   things, placed along the whole route (the gate in the lake, lanes of
   gates, cherry avenues, bamboo, castle, islands, boats, lanterns;

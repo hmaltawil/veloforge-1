@@ -2332,13 +2332,14 @@ impl RouteGeo {
         super::otherworld::grove_tint(((v + 0.07 * (own - 0.5)).clamp(0.0, 0.999)) as f32)
     }
 
-    /// Whether something `r` across at (`x`, `z`) would touch a ring over
-    /// the road, or stand in the way of seeing through it.
+    /// Whether something `r` across at (`x`, `z`) would touch a ring or an
+    /// arch over the road or what stands beside it, or stand in the way of
+    /// seeing through a ring.
     fn by_a_gate(&self, x: f64, z: f64, r: f64) -> bool {
-        self.wonders.iter().any(|w| {
-            w.model == wonders::GATE
-                && (x - w.at[0]).hypot(z - w.at[2]) < super::otherworld::GATE_REACH as f64 + 4.0 + r
-        })
+        self.wonders
+            .iter()
+            .take_while(|w| w.keep > 0.0)
+            .any(|w| (x - w.at[0]).hypot(z - w.at[2]) < w.keep as f64 + r)
     }
 
     /// What grows in one cell of Otherworld's land, at (`x`, `z`).
