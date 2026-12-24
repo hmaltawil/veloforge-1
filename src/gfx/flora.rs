@@ -8,8 +8,8 @@
 //! its share in each palette and what land it likes; nothing else changes.
 
 use super::terrain::{
-    BELL, BIRCH, BROADLEAF, CLOCK, CYPRESS, KUROMATSU, MAPLE, MOMIJI, OAK, OLIVE, PINE, PLATE,
-    SAKURA, SUGI, UMBRELLA,
+    BELL, BIRCH, BROADLEAF, CLOCK, CYPRESS, KUROMATSU, LARCH, MAPLE, MOMIJI, OAK, OLIVE, PINE,
+    PLATE, SAKURA, SUGI, UMBRELLA,
 };
 use crate::route::Scenery;
 use crate::scenery::{Buildings, Tree};
@@ -120,6 +120,19 @@ const fn birch(share: f64) -> TreeKind {
         height: 11.0,
         width: 0.7,
         warm: 0.7,
+    }
+}
+
+/// Larches want light: they stand in front of the spruces and alone on the
+/// high pastures. (Their warmth is their autumn: from green gold to gold.)
+const fn larch(share: f64) -> TreeKind {
+    TreeKind {
+        kind: LARCH,
+        share,
+        likes: forest_edge,
+        height: 14.5,
+        width: 0.74,
+        warm: 1.0,
     }
 }
 
@@ -252,6 +265,7 @@ const fn tree(t: Tree, share: f64) -> TreeKind {
     match t {
         Tree::Pine => pine(share),
         Tree::Birch => birch(share),
+        Tree::Larch => larch(share),
         Tree::Oak => oak(share),
         Tree::Maple => maple(share),
         Tree::Cherry => cherry(share),
@@ -343,7 +357,7 @@ mod tests {
             forest: 0.6,
             dist: 50.0,
         };
-        for (scenery, pines) in [(Scenery::Alpine, 0.95), (Scenery::Hills, 0.35)] {
+        for (scenery, pines) in [(Scenery::Alpine, 0.779), (Scenery::Hills, 0.35)] {
             let p = Palette::of(scenery);
             let mut next = rng(7);
             let n = 20_000;
@@ -353,7 +367,8 @@ mod tests {
                 / n as f64;
             assert!((got - pines).abs() < 0.015, "{scenery:?}: {got}");
         }
-        assert!(!Palette::of(Scenery::Alpine).farmhouses);
+        assert!(Palette::of(Scenery::Alpine).farmhouses);
+        assert!(!Palette::of(Scenery::Otherworld).farmhouses);
         assert!(Palette::of(Scenery::Hills).farmhouses);
     }
 

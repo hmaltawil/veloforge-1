@@ -302,6 +302,7 @@ impl Coast {
                 rot: rot as f32,
                 scale: [size as f32; 2],
                 reach: reach * size as f32,
+                keep: 0.0,
             });
         };
         let depth = |p: [f64; 2]| level - geo.sample(p[0], p[1]).h;
@@ -355,7 +356,14 @@ impl Coast {
                 if near.side == side && near.dist > 95.0 && depth(p) > 1.0 {
                     // Seen through as you come up to it.
                     let rot = u[1].atan2(u[0]) + 0.5 * (rng.next() - 0.5);
-                    put(wonders::ARCH, p, level, rot, 0.8 + 0.35 * rng.next(), 42.0);
+                    put(
+                        wonders::SEA_ARCH,
+                        p,
+                        level,
+                        rot,
+                        0.8 + 0.35 * rng.next(),
+                        42.0,
+                    );
                 }
             } else if pick < 0.5 && !village {
                 let n = 1 + (3.0 * rng.next()) as usize;
@@ -428,7 +436,7 @@ impl Coast {
         // No boat sails through the rocks.
         let rocks: Vec<[f64; 2]> = out
             .iter()
-            .filter(|w| (wonders::STACK..=wonders::ARCH).contains(&w.model))
+            .filter(|w| (wonders::STACK..=wonders::SEA_ARCH).contains(&w.model))
             .map(|w| [w.at[0], w.at[2]])
             .collect();
         out.retain(|w| {

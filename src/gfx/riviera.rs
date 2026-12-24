@@ -10,9 +10,9 @@
 use super::buildings::{self, Side};
 use super::math::*;
 use super::mesh::{
-    hued, rnd, rough, tinted, Crown, Mesh, MAT_FABRIC, MAT_FLAGS, MAT_GLOSS, MAT_LAMP, MAT_LEAF,
-    MAT_LOUVRE, MAT_MATT, MAT_PAINTED, MAT_PLASTER, MAT_STONE, MAT_TILES, MAT_WINDOW,
-    VERTEX_STRIDE,
+    hued, rnd, rough, tinted, Crown, Mesh, MAT_COAST_PLASTER, MAT_COAST_TILES, MAT_FABRIC,
+    MAT_FLAGS, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_LIMESTONE, MAT_LOUVRE, MAT_MATT, MAT_PAINTED,
+    MAT_WINDOW, VERTEX_STRIDE,
 };
 use super::otherworld::{noise3, sheet};
 use std::f32::consts::TAU;
@@ -587,7 +587,7 @@ fn tiled_roof(m: &mut Mesh, (hx, hz): (f32, f32), y: f32, rise: f32) {
         {
             let (p, q) = (corner(k, a.0, a.1), corner(k, b.0, b.1));
             let (r, t) = (corner(k + 1, b.0, b.1), corner(k + 1, a.0, a.1));
-            m.mat = MAT_TILES;
+            m.mat = MAT_COAST_TILES;
             m.quad(lift(p), lift(q), r, t, shade(s as u32));
             m.mat = MAT_MATT;
             m.quad(p, q, lift(q), lift(p), scale(TERRACOTTA, 0.45));
@@ -626,13 +626,13 @@ fn house(shape: u32, far: bool) -> Mesh {
     let wall = storey * storeys as f32 + 0.35;
     let paint = tinted([1.0; 3]);
     let trim = [0.68, 0.65, 0.58];
-    m.mat = MAT_STONE;
+    m.mat = MAT_LIMESTONE;
     m.cuboid(
         [-hx - 0.05, -FOOTING, -hz - 0.05],
         [hx + 0.05, 0.35, hz + 0.05],
         [0.4, 0.35, 0.27],
     );
-    m.mat = MAT_PLASTER;
+    m.mat = MAT_COAST_PLASTER;
     m.cuboid([-hx, 0.35, -hz], [hx, wall, hz], paint);
     m.mat = MAT_MATT;
     tiled_roof(&mut m, (hx, hz), wall, if shape == 1 { 1.9 } else { 1.6 });
@@ -782,7 +782,7 @@ fn house(shape: u32, far: bool) -> Mesh {
                     m.block(Side::Front, x - w, x + w, rail, rail + 0.62, z0, z1, trim);
                 }
             }
-            m.mat = MAT_STONE;
+            m.mat = MAT_LIMESTONE;
             m.block(
                 Side::Front,
                 -hx,
@@ -806,7 +806,7 @@ fn house(shape: u32, far: bool) -> Mesh {
             );
             flowerpot(&mut m, -hx + 1.0, hz + 0.2, 1, far);
             flowerpot(&mut m, hx - 1.0, hz + 0.2, 2, far);
-            m.mat = MAT_PLASTER;
+            m.mat = MAT_COAST_PLASTER;
             for x in [-hx + 0.2, -hx / 3.0, hx / 3.0, hx - 0.2] {
                 m.block(Side::Front, x - 0.2, x + 0.2, y0, y1, out - 0.4, out, paint);
             }
@@ -858,7 +858,7 @@ fn house(shape: u32, far: bool) -> Mesh {
     }
     // A chimney with a tiled cap.
     let (cx, cy) = (hx * 0.45, wall + if shape == 1 { 2.2 } else { 1.9 });
-    m.mat = MAT_PLASTER;
+    m.mat = MAT_COAST_PLASTER;
     m.cuboid([cx - 0.3, wall, -1.1], [cx + 0.3, cy, -0.6], paint);
     m.mat = MAT_MATT;
     m.cuboid(
@@ -1191,7 +1191,7 @@ pub fn church() -> Mesh {
         [hx + 0.1, 0.5, hz + 0.1],
         [0.38, 0.34, 0.28],
     );
-    m.mat = MAT_PLASTER;
+    m.mat = MAT_COAST_PLASTER;
     m.cuboid([-hx, 0.5, -hz], [hx, wall, hz], wash);
     m.mat = MAT_MATT;
     // The gabled front, taller than the roof behind it.
@@ -1220,7 +1220,7 @@ pub fn church() -> Mesh {
             };
             let (a, b) = (at(k), at(k + 1));
             let c = scale(TERRACOTTA, 0.85 + 0.3 * rnd(361, k as u32, s as i32 as u32));
-            m.mat = MAT_TILES;
+            m.mat = MAT_COAST_TILES;
             m.quad(
                 [a[0], a[1], -hz - 0.3],
                 [a[0], a[1], hz + 0.1],
@@ -1268,7 +1268,7 @@ pub fn church() -> Mesh {
     let body = |m: &mut Mesh, y0: f32, y1: f32, r: f32, c: V3| {
         m.cuboid([tx - r, y0, tz - r], [tx + r, y1, tz + r], c);
     };
-    m.mat = MAT_PLASTER;
+    m.mat = MAT_COAST_PLASTER;
     body(&mut m, -FOOTING, 13.0, t, wash);
     m.mat = MAT_MATT;
     for y in [4.4f32, 8.8, 13.0] {
@@ -1299,7 +1299,7 @@ pub fn church() -> Mesh {
         [tx + r, 16.55, tz - r],
         [tx - r, 16.55, tz - r],
     ];
-    m.mat = MAT_TILES;
+    m.mat = MAT_COAST_TILES;
     for k in 0..4 {
         m.tri(
             c[k],
@@ -1715,7 +1715,7 @@ pub fn lighthouse() -> Mesh {
     // A point at angle `a`, `r` out from the tower's middle and `y` up.
     let round = |a: f32, r: f32, y: f32| [a.cos() * r, y, a.sin() * r];
     // The rock it stands on, faced with stone, and its paved top.
-    m.mat = MAT_STONE;
+    m.mat = MAT_LIMESTONE;
     m.tube([0.0, -7.0, 0.0], [0.0, 0.3, 0.0], 6.6, 5.8, 24, stone);
     m.disc([0.0, 0.3, 0.0], 5.8, [0.0, 1.0, 0.0], 24, stone);
     m.mat = MAT_MATT;
@@ -2095,11 +2095,11 @@ pub fn lighthouse() -> Mesh {
     );
     // The keepers' house, across the yard.
     let mut house = Mesh {
-        mat: MAT_STONE,
+        mat: MAT_LIMESTONE,
         ..Default::default()
     };
     house.cuboid([-5.5, -6.0, -2.9], [5.5, 0.3, 2.9], stone);
-    house.mat = MAT_PLASTER;
+    house.mat = MAT_COAST_PLASTER;
     house.cuboid([-5.2, 0.3, -2.6], [5.2, 3.4, 2.6], WHITEWASH);
     house.cuboid([2.6, 3.4, -0.5], [3.4, 5.3, 0.4], WHITEWASH);
     house.mat = MAT_MATT;
@@ -2148,7 +2148,7 @@ fn rock_colour(p: V3, n: V3, seed: u32, top: f32) -> V3 {
 /// or with fewer triangles from far off. y = 0 is the sea's level.
 pub fn stack(shape: u32, detail: bool) -> Mesh {
     let mut m = Mesh {
-        mat: MAT_STONE,
+        mat: MAT_LIMESTONE,
         ..Default::default()
     };
     let (top, wide) = match shape {
@@ -2194,7 +2194,7 @@ pub fn stack(shape: u32, detail: bool) -> Mesh {
 /// A great arch of limestone, its feet in the sea 38 m apart.
 pub fn arch(detail: bool) -> Mesh {
     let mut m = Mesh {
-        mat: MAT_STONE,
+        mat: MAT_LIMESTONE,
         ..Default::default()
     };
     let seed = 431;

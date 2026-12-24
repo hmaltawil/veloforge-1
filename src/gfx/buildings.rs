@@ -12,6 +12,14 @@ pub(super) const GLASS: V3 = [0.03, 0.04, 0.055];
 /// of its ground, and the footing shows below it on the downhill side.
 pub const FOUNDATION: f32 = 3.5;
 
+/// What a building is made of: materials for its walls and its roof, and the
+/// colour and material of its footing.
+pub(super) struct Stuff {
+    pub walls: f32,
+    pub roof: f32,
+    pub footing: (V3, f32),
+}
+
 /// A side of a building, seen from outside.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Side {
@@ -523,7 +531,7 @@ impl Mesh {
     /// up to the ridge at `ridge`, the roof overhanging by `over`, with
     /// thickness, fascia boards and a ridge cap. The roof takes the tint.
     #[allow(clippy::too_many_arguments)]
-    fn gabled(
+    pub(super) fn gabled(
         &mut self,
         len: f32,
         dep: f32,
@@ -533,19 +541,45 @@ impl Mesh {
         walls: V3,
         plinth: f32,
     ) {
+        let plain = Stuff {
+            walls: MAT_MATT,
+            roof: MAT_MATT,
+            footing: (STONE, MAT_MATT),
+        };
+        self.gabled_in(len, dep, wall, ridge, over, walls, plinth, &plain);
+        self.tile_rows(len, dep, wall, ridge, over);
+    }
+
+    /// The same, built of `stuff`, and without the rows of tiles, which its
+    /// roof has in its pattern.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn gabled_in(
+        &mut self,
+        len: f32,
+        dep: f32,
+        wall: f32,
+        ridge: f32,
+        over: f32,
+        walls: V3,
+        plinth: f32,
+        stuff: &Stuff,
+    ) {
         let (hx, hz) = (len / 2.0, dep / 2.0);
         // A stone footing, then the walls.
+        self.mat = stuff.footing.1;
         self.cuboid(
             [-hx - 0.06, -FOUNDATION, -hz - 0.06],
             [hx + 0.06, plinth, hz + 0.06],
-            STONE,
+            stuff.footing.0,
         );
+        self.mat = stuff.walls;
         self.cuboid([-hx, plinth, -hz], [hx, wall, hz], walls);
         // The gables.
         for (x, s) in [(hx, 1.0f32), (-hx, -1.0)] {
             let (a, b) = ([x, wall, -hz * s], [x, wall, hz * s]);
             self.tri(a, [x, ridge, 0.0], b, walls);
         }
+        self.mat = MAT_MATT;
         // Each side of the roof: the top, the underside, the fascia board
         // along the eaves and the boards along the gable edges.
         let roof = tinted([1.0, 1.0, 1.0]);
@@ -558,7 +592,9 @@ impl Mesh {
             let eave = |x: f32, dy: f32| [x, ey + dy, ez * s];
             let top = |x: f32, dy: f32| [x, ridge + dy, 0.0];
             if s > 0.0 {
+                self.mat = stuff.roof;
                 self.quad(eave(-ex, t), eave(ex, t), top(ex, t), top(-ex, t), roof);
+                self.mat = MAT_MATT;
                 self.quad(
                     eave(-ex, 0.0),
                     top(-ex, 0.0),
@@ -574,7 +610,9 @@ impl Mesh {
                     TIMBER,
                 );
             } else {
+                self.mat = stuff.roof;
                 self.quad(eave(ex, t), eave(-ex, t), top(-ex, t), top(ex, t), roof);
+                self.mat = MAT_MATT;
                 self.quad(
                     eave(ex, 0.0),
                     top(ex, 0.0),
@@ -602,8 +640,20 @@ impl Mesh {
                 }
             }
         }
-        // Rows of tiles across each slope, a little darker at each row's
-        // lower edge.
+        // The ridge cap.
+        self.cuboid(
+            [-ex, ridge + t - 0.05, -0.16],
+            [ex, ridge + t + 0.12, 0.16],
+            scale(roof, 0.8),
+        );
+    }
+
+    /// Rows of tiles on both slopes of the roof `gabled_in` makes of the
+    /// same sizes, a little darker at each row's lower edge.
+    fn tile_rows(&mut self, len: f32, dep: f32, wall: f32, ridge: f32, over: f32) {
+        let t = 0.18;
+        let (ex, ez) = (len / 2.0 + over, dep / 2.0 + over);
+        let ey = wall - over * (ridge - wall) / (dep / 2.0);
         let rows = ((ridge - ey) / 0.42).round().max(3.0) as usize;
         let edge = tinted([0.78, 0.78, 0.78]);
         for s in [1.0f32, -1.0] {
@@ -635,16 +685,10 @@ impl Mesh {
                 }
             }
         }
-        // The ridge cap.
-        self.cuboid(
-            [-ex, ridge + t - 0.05, -0.16],
-            [ex, ridge + t + 0.12, 0.16],
-            scale(roof, 0.8),
-        );
     }
 
     /// A chimney through the roof at (x, z), up to `top`.
-    fn chimney(&mut self, x: f32, z: f32, from: f32, top: f32) {
+    pub(super) fn chimney(&mut self, x: f32, z: f32, from: f32, top: f32) {
         self.smoke([x, top + 0.3, z]);
         self.mat = MAT_MATT;
         let w = 0.32;

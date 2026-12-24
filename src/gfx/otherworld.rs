@@ -23,8 +23,8 @@ const BELL_RIM: V3 = [0.8, 0.46, 0.32];
 const PLATE: V3 = [0.03, 0.17, 0.2];
 const PLATE_RIM: V3 = [0.2, 0.15, 0.4];
 /// Living light: bluish green and amber.
-const GLOW: V3 = [0.12, 0.75, 0.7];
-const EMBER: V3 = [0.95, 0.42, 0.1];
+pub(super) const GLOW: V3 = [0.12, 0.75, 0.7];
+pub(super) const EMBER: V3 = [0.95, 0.42, 0.1];
 /// Stone: its colours come from the shader (`MAT_STONE`), this is only a shade.
 const STONE: V3 = [1.0, 1.0, 1.0];
 
@@ -108,7 +108,7 @@ pub(super) fn sheet(
 }
 
 /// A small bead of light: eight triangles.
-fn bead(m: &mut Mesh, c: V3, r: f32, col: V3) {
+pub(super) fn bead(m: &mut Mesh, c: V3, r: f32, col: V3) {
     m.mat = MAT_LAMP;
     let p = |x: f32, y: f32, z: f32| add(c, [x * r, y * r, z * r]);
     let ring = [
@@ -130,7 +130,7 @@ fn bead(m: &mut Mesh, c: V3, r: f32, col: V3) {
 }
 
 /// A flat ribbon hanging or reaching along `path`, two triangles a piece.
-fn ribbon(m: &mut Mesh, path: &[(V3, f32)], side: V3, col: impl Fn(usize) -> V3) {
+pub(super) fn ribbon(m: &mut Mesh, path: &[(V3, f32)], side: V3, col: impl Fn(usize) -> V3) {
     for k in 0..path.len() - 1 {
         let ((a, ra), (b, rb)) = (path[k], path[k + 1]);
         let q = [

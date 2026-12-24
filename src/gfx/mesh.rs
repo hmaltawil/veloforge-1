@@ -8,17 +8,27 @@ use super::math::*;
 pub const VERTEX_STRIDE: usize = 10;
 
 pub const MAT_MATT: f32 = 0.0;
-/// Rock: the coast's limestone, or Otherworld's banded stone, coloured where
-/// it stands by its shader.
+/// Otherworld's banded stone, coloured where it stands by its shader.
 pub const MAT_STONE: f32 = 0.25;
-/// The coast's painted walls, roof tiles and louvred shutters: like its rock,
-/// given their texture by the object shader.
-pub const MAT_TILES: f32 = 0.15;
-pub const MAT_FLAGS: f32 = 0.22;
-pub const MAT_PLASTER: f32 = 0.35;
+/// What the mountain houses are built of, its pattern worked out where it
+/// is seen (`house_stuff` in `shaders.rs`): rough plaster, upright boards,
+/// logs laid one on another, wooden shingles, clay tiles, rubble stone.
+/// (Otherworld's shader takes these numbers for its stone.)
+pub const MAT_PLASTER: f32 = 0.11;
+pub const MAT_BOARDS: f32 = 0.17;
+pub const MAT_LOGS: f32 = 0.23;
+pub const MAT_SHINGLES: f32 = 0.29;
+pub const MAT_TILES: f32 = 0.35;
+pub const MAT_RUBBLE: f32 = 0.41;
+/// The coast's rock, painted walls, pavements, roof tiles and louvred
+/// shutters, given their texture by the object shader.
+pub const MAT_COAST_TILES: f32 = 0.55;
+pub const MAT_FLAGS: f32 = 0.62;
+pub const MAT_LIMESTONE: f32 = 0.65;
 /// A round tower's paint: weathered as the plaster is, but sound.
-pub const MAT_PAINTED: f32 = 0.32;
-pub const MAT_LOUVRE: f32 = 0.45;
+pub const MAT_PAINTED: f32 = 0.72;
+pub const MAT_COAST_PLASTER: f32 = 0.75;
+pub const MAT_LOUVRE: f32 = 0.85;
 pub const MAT_WINDOW: f32 = 1.0;
 /// Paper screens (shoji): matt by day, lit from inside after dark.
 pub const MAT_PAPER: f32 = 1.25;
@@ -28,6 +38,8 @@ pub const MAT_CRYSTAL: f32 = 2.25;
 pub const MAT_GLOSS: f32 = 3.0;
 pub const MAT_REFLECTOR: f32 = 4.0;
 pub const MAT_LEAF: f32 = 5.0;
+/// Otherworld's hanging leaf, thin enough that light comes through all of it.
+pub const MAT_VEIL_LEAF: f32 = 5.5;
 /// Cloth: matt, with a soft sheen.
 pub const MAT_FABRIC: f32 = 7.0;
 /// Chimney smoke, which the object shader moves (see `OBJECT_VS`).
@@ -36,6 +48,8 @@ pub const MAT_SMOKE: f32 = 8.0;
 /// ring, and falling water.
 pub const MAT_FILM: f32 = 10.0;
 pub const MAT_FALL: f32 = 11.0;
+/// The jellies of its air, which swim (see `OBJECT_VS`).
+pub const MAT_JELLY: f32 = 12.0;
 
 /// A place and three unit directions: forward, up and right.
 #[derive(Debug, Clone, Copy)]
@@ -545,7 +559,7 @@ impl Mesh {
 
     /// One whorl of conifer branches: a cone with a ragged, drooping rim.
     #[allow(clippy::too_many_arguments)]
-    fn whorl(
+    pub(super) fn whorl(
         &mut self,
         y0: f32,
         y1: f32,

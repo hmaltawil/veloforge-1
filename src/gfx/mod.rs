@@ -7,6 +7,7 @@
 //! Falls back to the software view in `world.rs` if anything goes wrong
 //! (see [`GpuWorld::error`]).
 
+mod alpine;
 mod body;
 mod buildings;
 mod coast;
@@ -20,6 +21,7 @@ mod lettering;
 mod math;
 mod mesh;
 mod other_shaders;
+mod otherlife;
 mod otherworld;
 mod preview;
 pub use preview::Preview;
@@ -295,18 +297,19 @@ fn planet_sun(l: &Look) -> V3 {
 fn other_look(l: &mut Look, time: TimeOfDay) {
     match time {
         TimeOfDay::Day => {
-            l.sky_anti = srgb(172, 136, 222);
+            l.sky_anti = srgb(112, 146, 236);
             l.sun_dir = dir(2.3, 0.6);
             l.cloud_lit = [1.2, 1.0, 0.94];
             l.cloud_dark = [0.5, 0.4, 0.62];
             l.life = 0.1;
             l.planet = 1.0;
-            l.grade = [0.32, 1.14, 0.24];
+            l.rays = 0.32;
+            l.grade = [0.34, 1.16, 0.26];
         }
         TimeOfDay::Evening => {
             l.sky_top = srgb(38, 30, 122);
             l.sky_hor = srgb(255, 146, 104);
-            l.sky_anti = srgb(126, 82, 190);
+            l.sky_anti = srgb(92, 84, 204);
             l.grade = [0.3, 1.0, 0.24];
             l.tint_shadow = [0.8, 0.95, 1.16];
             l.sun_col = [1.5, 0.8, 0.44];
@@ -332,6 +335,23 @@ fn other_look(l: &mut Look, time: TimeOfDay) {
             l.grade = [0.25, 1.1, 0.34];
             l.tint_shadow = [0.94, 0.97, 1.08];
         }
+    }
+}
+
+/// The Alps' own light at sunset, over what `look` set: the valleys in blue
+/// shade under a clear violet sky, and the rock walls glowing rose and
+/// orange where the last sun reaches them.
+fn alpine_look(l: &mut Look, time: TimeOfDay) {
+    if time == TimeOfDay::Evening {
+        l.sky_top = srgb(38, 78, 160);
+        l.sky_hor = srgb(238, 178, 146);
+        l.sky_anti = srgb(160, 138, 196);
+        l.sun_col = [1.8, 0.86, 0.47];
+        l.sun_dir = dir(2.3, 0.15);
+        l.glow = 2.0;
+        l.grade = [0.32, 1.06, 0.26];
+        l.tint_shadow = [0.92, 0.97, 1.12];
+        l.tint_light = [1.04, 1.0, 0.95];
     }
 }
 
@@ -496,6 +516,9 @@ fn look(s: Scenery, sky: Sky) -> Look {
     }
     if by_the_sea(s) {
         coast_look(&mut l, sky.time);
+    }
+    if s.spec().mountains == mountains::Kind::Alpine {
+        alpine_look(&mut l, sky.time);
     }
     match sky.weather {
         Weather::Clear => {}
@@ -1781,7 +1804,7 @@ impl GpuWorld {
         let wonders = if spec.otherworld || !self.wonders.is_empty() {
             self.wonders_seen(&vp, eye, fwd, look.night > 0.5, &rp)
         } else {
-            Default::default()
+            std::array::from_fn(|_| Vec::new())
         };
         let cam_vel = {
             let h = route.at(d);
@@ -1957,10 +1980,29 @@ impl GpuWorld {
     ) -> [Vec<f32>; wonders::MODELS] {
         let reach_x = len([vp[0], vp[4], vp[8]]);
         let reach_y = len([vp[1], vp[5], vp[9]]);
-        let mut seen: [Vec<(f32, [f32; INSTANCE_STRIDE])>; wonders::MODELS] = Default::default();
+        let mut seen: [Vec<(f32, [f32; INSTANCE_STRIDE])>; wonders::MODELS] =
+            std::array::from_fn(|_| Vec::new());
         for w in self.wonders.iter() {
-            let (at, rot) = coast::afloat(w, self.time);
-            let p = rp(at[0], at[1], at[2]);
+            let (at, mut rot) = coast::afloat(w, self.time);
+            let mut p = rp(at[0], at[1], at[2]);
+            let seen_to = w.seen_to();
+            if (p[0] - eye[0]).abs() > seen_to || (p[2] - eye[2]).abs() > seen_to {
+                continue;
+            }
+            if w.model == wonders::JELLY {
+                // Adrift: a slow round of its own, rising and sinking.
+                let t = self.time as f32;
+                let a = t * 0.045 + w.rot;
+                p = add(
+                    p,
+                    [
+                        a.cos() * 5.0,
+                        (t * 0.16 + w.rot * 5.0).sin() * 1.8,
+                        a.sin() * 5.0,
+                    ],
+                );
+                rot += t * 0.05;
+            }
             let rel = sub(p, eye);
             let dist = len(rel);
             if night && w.model == wonders::LIGHTHOUSE && dist < 6000.0 {
@@ -1975,7 +2017,6 @@ impl GpuWorld {
             let behind = dot(rel, fwd) < -r;
             let q = transform(vp, [p[0], p[1], p[2], 1.0]);
             let out = behind || q[0].abs() > q[3] + r * reach_x || q[1].abs() > q[3] + r * reach_y;
-            let seen_to = w.seen_to();
             if dist > seen_to || (out && dist > 260.0 + r.min(150.0)) {
                 continue;
             }
@@ -2379,6 +2420,29 @@ fn needs_new_window(ahead: (f64, f64), origin: (f64, f64)) -> bool {
     ((ahead.0 - origin.0).powi(2) + (ahead.1 - origin.1).powi(2)).sqrt() > 320.0
 }
 
+/// The wonders' models on the graphics card, once they are made (arrays
+/// longer than 32 have no `Default`).
+struct WonderModels([Option<Buffers>; wonders::MODELS]);
+
+impl Default for WonderModels {
+    fn default() -> Self {
+        WonderModels(std::array::from_fn(|_| None))
+    }
+}
+
+impl std::ops::Deref for WonderModels {
+    type Target = [Option<Buffers>; wonders::MODELS];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for WonderModels {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 #[derive(Default)]
 struct GlState {
     ready: bool,
@@ -2397,7 +2461,7 @@ struct GlState {
     in_otherworld: bool,
     resting: HashMap<&'static str, Program>,
     /// The models of its great things (`wonders.rs`), once it is ridden.
-    wonders: [Option<Buffers>; wonders::MODELS],
+    wonders: WonderModels,
     sky_vao: Option<glow::VertexArray>,
     /// A 1 x 1 picture for [`Self::touch`].
     touch_target: Option<Target>,
@@ -2416,6 +2480,8 @@ struct GlState {
     /// (`mountains::sectors`).
     mountains: Option<Buffers>,
     mountain_sectors: Vec<terrain::Tile>,
+    /// Whether their triangles are those of `mountains::lattice`.
+    mountains_on_lattice: bool,
     /// Object meshes, indexed by the `OBJ_` constants.
     objects: Vec<Buffers>,
     /// All instances of the current terrain window, per kind; split into
@@ -3653,6 +3719,7 @@ impl GlState {
                     LIGHT,
                     OTHER,
                     GROUND_MAP,
+                    OTHER_BLOOM,
                     OTHER_TERRAIN_FS,
                 ],
                 &terrain,
@@ -3669,6 +3736,7 @@ impl GlState {
                     LIGHT,
                     OTHER,
                     GROUND_MAP,
+                    OTHER_BLOOM,
                     OTHER_TERRAIN_FS,
                 ],
                 &terrain,
@@ -3677,7 +3745,17 @@ impl GlState {
                 gl,
                 "road",
                 &[hn, hl, hv, ROAD_VS],
-                &[ow, hf, nt, NOISE, LIGHT, OTHER, GROUND_MAP, OTHER_ROAD_FS],
+                &[
+                    ow,
+                    hf,
+                    nt,
+                    NOISE,
+                    LIGHT,
+                    OTHER,
+                    GROUND_MAP,
+                    OTHER_BLOOM,
+                    OTHER_ROAD_FS,
+                ],
                 &["a_pos", "a_uv"],
             )?;
             self.compile(
@@ -3719,6 +3797,14 @@ impl GlState {
                 &[ow, NOISE, LIGHT, OTHER, GRASS_FS],
                 &["a_pos", "a_col", "i_base", "i_turn", "i_blade"],
             )?;
+            self.compile_feedback(
+                gl,
+                "grass_tufts",
+                &[ow, NOISE, WIND, GROUND_MAP, OTHER_BLOOM, GRASS_TUFT_VS],
+                &[GRASS_TUFT_FS],
+                &["i_seed"],
+                &["t_base", "t_turn", "t_blade"],
+            )?;
             self.compile(
                 gl,
                 "water",
@@ -3743,7 +3829,7 @@ impl GlState {
             self.compile(
                 gl,
                 "veil",
-                &[NOISE, WIND, OBJECT_VS],
+                &[ow, NOISE, WIND, OBJECT_VS],
                 &[nt, NOISE, LIGHT, OTHER, VEIL_FS],
                 &object,
             )?;
@@ -3984,7 +4070,7 @@ impl GlState {
         self.lod_frame += 1;
         let frame = self.lod_frame;
         let mut states = std::mem::take(&mut self.tree_states);
-        let mut near: [Vec<f32>; KINDS] = std::array::from_fn(|_| Vec::new());
+        let mut near: [Vec<f32>; KINDS] = terrain::no_objects();
         let mut near_fade: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut far: [Vec<f32>; 2] = Default::default();
         let mut far_model: [Vec<f32>; OBJ_FARS.len()] = Default::default();
@@ -4176,7 +4262,8 @@ impl GlState {
                         CARD => {
                             // Conifers far off as the far pine, the rest as the far
                             // broadleaf.
-                            let conifer = kind == terrain::PINE || kind == terrain::SUGI;
+                            let conifer =
+                                [terrain::PINE, terrain::SUGI, terrain::LARCH].contains(&kind);
                             far[if conifer { 0 } else { 1 }].extend_from_slice(&grown)
                         }
                         // Thinned out: not drawn.
@@ -4529,7 +4616,13 @@ impl GlState {
     /// (the detailed window's centre) and a little lower, so where the two
     /// overlap the detailed land is the one seen.
     /// The mountains' new mesh, from the distant land's centre.
-    unsafe fn upload_mountains(&mut self, gl: &glow::Context, v: &[f32]) -> Result<(), String> {
+    unsafe fn upload_mountains(
+        &mut self,
+        gl: &glow::Context,
+        far: &terrain::FarData,
+    ) -> Result<(), String> {
+        let v = &far.mountains;
+        let rays = 4 * (terrain::FAR_VERTS - 1) * mountains::RAYS_PER_CELL;
         unsafe {
             if self.mountains.is_none() {
                 let mut b = Self::buffers(
@@ -4539,36 +4632,43 @@ impl GlState {
                     &[],
                     None,
                 )?;
-                let rays = 4 * (terrain::FAR_VERTS - 1) * mountains::RAYS_PER_CELL;
-                let indices = mountains::indices(rays);
-                let ebo = gl.create_buffer()?;
+                b.ebo = Some(gl.create_buffer()?);
+                self.mountains = Some(b);
+            }
+            let b = self.mountains.as_mut().unwrap();
+            // The triangles are the same for every mesh of a kind (on rays
+            // or on the land's grid).
+            if b.count == 0 || self.mountains_on_lattice != far.lattice.is_some() {
+                let on_rays;
+                let indices = match &far.lattice {
+                    Some((indices, _)) => indices,
+                    None => {
+                        on_rays = mountains::indices(rays);
+                        &on_rays
+                    }
+                };
                 gl.bind_vertex_array(Some(b.vao));
-                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
+                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, b.ebo);
                 gl.buffer_data_u8_slice(
                     glow::ELEMENT_ARRAY_BUFFER,
-                    bytes_u32(&indices),
+                    bytes_u32(indices),
                     glow::STATIC_DRAW,
                 );
                 gl.bind_vertex_array(None);
-                b.ebo = Some(ebo);
                 b.count = indices.len() as i32;
-                self.mountains = Some(b);
+                self.mountains_on_lattice = far.lattice.is_some();
             }
-            let b = self.mountains.as_ref().unwrap();
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(b.vbo));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(v), glow::STATIC_DRAW);
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
         }
-        let rays = 4 * (terrain::FAR_VERTS - 1) * mountains::RAYS_PER_CELL;
-        self.mountain_sectors = mountains::sectors(v, rays)
-            .into_iter()
-            .map(|(first, count, lo, hi)| terrain::Tile {
-                first,
-                count,
-                lo,
-                hi,
-            })
-            .collect();
+        self.mountain_sectors = match &far.lattice {
+            Some((_, blocks)) => blocks.clone(),
+            None => mountains::sectors(v, rays)
+                .into_iter()
+                .map(terrain::Tile::from)
+                .collect(),
+        };
         Ok(())
     }
 
@@ -5652,6 +5752,13 @@ impl GlState {
                         wonders::SPIRE + 1,
                         wonders::SPIRE + 2,
                         wonders::GATE,
+                        wonders::ARCH,
+                        wonders::ARCH + 1,
+                        wonders::ARCH + 2,
+                        wonders::SHARDS,
+                        wonders::WILLOW,
+                        wonders::LAND_WILLOW,
+                        wonders::LAND_SHARDS,
                     ] {
                         if let Some(b) = &self.wonders[m] {
                             Self::draw_object(gl, b, b.instances);
@@ -6236,7 +6343,7 @@ impl GlState {
                 self.far_data = Some(far.clone());
                 self.far_origin = (f64::NAN, f64::NAN);
                 self.events.push("the distant land and mountains".into());
-                if let Err(e) = self.upload_mountains(gl, &far.mountains) {
+                if let Err(e) = self.upload_mountains(gl, far) {
                     self.error = Some(e);
                     return;
                 }
@@ -6413,11 +6520,28 @@ impl GlState {
             let p = self.programs.get_mut("object").unwrap();
             gl.use_program(Some(p.id));
             p.f1(gl, "u_wind", 0.0);
-            let solid = self.wonders[..wonders::SOLID]
+            let lake = self.water.as_ref().is_some_and(|w| w.count > 0);
+            for b in self.wonders[wonders::OTHERS..wonders::BEAMS]
                 .iter()
-                .chain(&self.wonders[wonders::OTHERS..wonders::BEAMS]);
-            for b in solid.flatten().filter(|b| b.instances > 0) {
+                .flatten()
+                .filter(|b| b.instances > 0)
+            {
                 Self::draw_object(gl, b, b.instances);
+            }
+            if f.otherworld {
+                for (k, b) in self.wonders[..wonders::SOLID].iter().enumerate() {
+                    let Some(b) = b else { continue };
+                    // (Without a lake, everything.)
+                    if !lake || !wonders::over_the_road(k) {
+                        let p = self.programs.get_mut("object").unwrap();
+                        p.f1(
+                            gl,
+                            "u_wind",
+                            if wonders::sways(k) { f.look.wind } else { 0.0 },
+                        );
+                        Self::draw_object(gl, b, b.instances);
+                    }
+                }
             }
             self.common(gl, "figure", f);
             self.draw_figures(gl, "figure", |s| s.bike.as_ref(), &f.bikes, 0);
@@ -6460,6 +6584,7 @@ impl GlState {
                     let (shift, lap) = grass_anchor(f.origin, patch as f64);
                     p.f1(gl, "u_patch", patch);
                     p.f1(gl, "u_outer", outer);
+                    p.f1(gl, "u_drifts", f.snowy as i32 as f32);
                     p.f2(gl, "u_shift", shift.0, shift.1);
                     p.f2(gl, "u_lap", lap.0, lap.1);
                     let pinned = (centre.0 + shift.0, centre.1 + shift.1);
@@ -6605,6 +6730,7 @@ impl GlState {
                 let runs = visible_runs(&f.vp, &moved, Some(f.cam));
                 self.common(gl, "mountain", f);
                 let p = self.programs.get_mut("mountain").unwrap();
+                p.i1(gl, "u_snowy", f.snowy as i32);
                 p.v3(gl, "u_anchor", anchor);
                 gl.bind_vertex_array(Some(vao));
                 for (offset, n) in runs {
@@ -6707,6 +6833,24 @@ impl GlState {
                 }
                 gl.disable(glow::BLEND);
                 gl.depth_mask(true);
+            }
+            if f.otherworld {
+                // What stands between you and the lake, after it: the lake
+                // finds what it mirrors in the picture drawn before it, and
+                // would show holes in the shape of these.
+                self.common(gl, "object", f);
+                for (k, b) in self.wonders[..wonders::SOLID].iter().enumerate() {
+                    let Some(b) = b else { continue };
+                    if lake && wonders::over_the_road(k) {
+                        let p = self.programs.get_mut("object").unwrap();
+                        p.f1(
+                            gl,
+                            "u_wind",
+                            if wonders::sways(k) { f.look.wind } else { 0.0 },
+                        );
+                        Self::draw_object(gl, b, b.instances);
+                    }
+                }
             }
 
             // Rain.
