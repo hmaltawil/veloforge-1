@@ -22,33 +22,43 @@ float bed_noise(vec2 w) {
     }
     return 0.75 * vnoise_hash(w * 0.0125 + 31.7) + 0.25 * vnoise_hash(w * 0.06 + 3.1);
 }
-vec4 flower_bed(vec2 w, float dist, out float tall) {
+// How fit for flowers the land is: dry, well above the lake (`above`, in
+// metres) and not steep (`up`, the upward part of its slope).
+float flower_land(float above, float up) {
+    return smoothstep(2.2, 3.4, above) * smoothstep(0.93, 0.97, up);
+}
+// The flowers growing at `w`, `dist` from the road, on land so `fit`: their
+// colour and how many. `tall` is 1 for rape, 0 for moss phlox.
+vec4 flower_bed(vec2 w, float dist, float fit, out float tall) {
     tall = 0.0;
-    if (dist < 5.4 || dist > 31.0) return vec4(0.0);
+    if (dist < 5.4 || dist > 31.0 || fit < 0.05) return vec4(0.0);
     // (Each noise only where those before leave room for flowers.)
-    float strip = dist < 12.0 ? smoothstep(0.6, 0.64, vnoise_hash(w * 0.0062 + 12.3)) : 0.0;
+    float strip = dist < 12.0 ? smoothstep(0.6, 0.66, vnoise_hash(w * 0.0062 + 12.3)) : 0.0;
     if (strip > 0.0) {
-        strip *= smoothstep(5.5, 6.3, dist)
-            * smoothstep(12.0, 10.6, dist + 1.6 * vnoise_hash(w * 0.3));
+        strip *= fit * smoothstep(6.0, 7.6, dist + 1.4 * vnoise_hash(w * 0.4 + 5.0))
+            * smoothstep(12.0, 10.0, dist + 2.2 * vnoise_hash(w * 0.3));
     }
     if (strip > 0.5) {
         tall = 1.0;
-        return vec4(0.68, 0.5, 0.02, strip);
+        return vec4(0.64, 0.45, 0.025, strip);
     }
     if (dist < 7.0) return vec4(0.0);
     float beds = bed_noise(w);
-    if (beds < 0.575) return vec4(0.0);
-    float here = smoothstep(0.575, 0.595, beds)
-        * smoothstep(7.0, 8.4, dist)
-        * smoothstep(30.5, 26.0, dist + 3.0 * vnoise_hash(w * 0.11));
+    if (beds < 0.565) return vec4(0.0);
+    float edge = vnoise_hash(w * 0.7 + 21.0);
+    float here = fit * smoothstep(0.565, 0.6, beds - 0.02 * edge)
+        * smoothstep(7.4, 9.6, dist + edge)
+        * smoothstep(30.5, 25.0, dist + 3.0 * edge);
     if (here <= 0.0) return vec4(0.0);
-    // Bands that follow the bed's own shape, each a kind of its own.
-    float band = beds * 30.0 + 0.5 * vnoise_hash(w * 0.21);
-    float kind = hash12(vec2(floor(band), 7.0));
-    vec3 c = kind < 0.3 ? vec3(0.62, 0.1, 0.33)
-           : kind < 0.55 ? vec3(0.74, 0.3, 0.5)
-           : kind < 0.78 ? vec3(0.78, 0.66, 0.74)
-           : vec3(0.42, 0.24, 0.62);
+    // Planted in wide patches of one kind, which grow into each other at
+    // their edges.
+    vec2 q = w + 3.0 * edge;
+    float a = vnoise_hash(q * 0.055 + 17.0);
+    float b = vnoise_hash(q * 0.055 + 53.0);
+    float mixed = 0.09 * (vnoise_hash(w * 2.9) - 0.5);
+    vec3 c = a + mixed > 0.5
+        ? (b - mixed > 0.47 ? vec3(0.52, 0.13, 0.27) : vec3(0.62, 0.32, 0.42))
+        : (b + mixed > 0.55 ? vec3(0.66, 0.6, 0.6) : vec3(0.42, 0.3, 0.5));
     return vec4(c, here);
 }
 "#;

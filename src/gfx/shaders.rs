@@ -743,9 +743,22 @@ void main() {
     // cherries (how many: the forest's share, negative; see `terrain.rs`).
     if (v_dist < 31.0) {
         float tall;
-        vec4 bed = flower_bed(w, v_dist, tall);
-        float bloom = bed.a * (0.62 + 0.38 * smoothstep(0.25, 0.6, 0.5 * n3 + 0.5 * n4));
-        col = mix(col, bed.rgb * (0.7 + 0.5 * n3), bloom * (1.0 - 0.3 * tall));
+        vec4 bed = flower_bed(w, v_dist, flower_land(v_pos.y - u_water, n.y), tall);
+        if (bed.a > 0.0) {
+            // Cushions half a metre across with leaves between them, and the
+            // flowers on them; from further off, what they come to together.
+            float cushion = near > 0.0 ? mix(0.5, vnoise(w * 2.7 + 9.0), near) : 0.5;
+            // (Finer than a pixel sooner: it would glitter as you ride.)
+            float close = near * smoothstep(24.0, 9.0, dcam);
+            float speck = close > 0.0 ? mix(0.5, vnoise(w * 17.0), close) : 0.5;
+            vec3 leaf = grass * vec3(0.62, 0.66, 0.6) * (0.55 + 0.9 * cushion);
+            float full = mix(0.72, smoothstep(0.27, 0.5, cushion + 0.3 * (n4 - 0.5)), near);
+            full *= mix(0.9, 0.4 + 0.6 * smoothstep(0.28, 0.5, speck), close);
+            vec3 petals = bed.rgb * (0.22 + 0.85 * cushion + 0.6 * speck) * (0.85 + 0.3 * n3);
+            // Under rape it is mostly leaves; its flowers stand above.
+            full *= 1.0 - tall * mix(0.35, 0.75, near);
+            col = mix(col, mix(leaf, petals, full), smoothstep(0.15, 0.75, bed.a + 0.4 * (n4 - 0.5)));
+        }
         float fallen = clamp(-v_forest * 1.6, 0.0, 1.0);
         fallen *= smoothstep(0.7 - 0.3 * fallen, 0.98 - 0.3 * fallen, 0.3 * n2 + 0.3 * n3 + 0.4 * n4 + 0.12);
         col = mix(col, vec3(0.78, 0.4, 0.52) * (0.75 + 0.4 * n4), fallen * 0.8);
@@ -1856,10 +1869,13 @@ void main() {
 #ifdef JAPAN
     // In a flower bed: low cushions of phlox, or rape standing tall.
     float tall;
-    vec4 bed = flower_bed(w, g.y, tall);
-    if (bed.a > 0.5) {
-        t_base.w *= tall > 0.5 ? 1.5 : 0.62;
-        t_blade = vec4(tall > 0.5 ? t_blade.rgb : bed.rgb * (0.85 + 0.4 * rnd), 1.0 + tall);
+    vec4 bed = flower_bed(w, g.y, flower_land(g.x - u_water, 1.0 / sqrt(1.0 + steep * steep)), tall);
+    if (bed.a > 0.3 + 0.4 * fract(rnd * 5.3)) {
+        t_base.w *= tall > 0.5 ? 1.4 : 0.3;
+        // Rape's blades are its stems; one phlox in four shows its leaves.
+        bool leaves = tall < 0.5 && fract(rnd * 9.7) < 0.25;
+        t_blade = vec4(tall > 0.5 || leaves ? t_blade.rgb * 0.8 : bed.rgb * (0.75 + 0.45 * rnd),
+                       leaves ? 0.0 : 1.0 + tall);
     }
 #endif
 }
@@ -1920,6 +1936,10 @@ void main() {
 #ifdef OTHERWORLD
         v_col = rnd < 0.4 ? vec3(0.7, 0.55, 0.42) : (rnd < 0.7 ? vec3(0.62, 0.16, 0.34) : vec3(0.3, 0.6, 0.62));
 #else
+#ifdef JAPAN
+        if (i_blade.w > 0.5) v_col = i_blade.w > 1.5 ? vec3(0.7, 0.5, 0.03) : blade * 1.1;
+        else
+#endif
         v_col = rnd < 0.3 ? vec3(0.6, 0.59, 0.55) : (rnd < 0.58 ? vec3(0.62, 0.43, 0.03) : (rnd < 0.82 ? vec3(0.33, 0.16, 0.5) : vec3(0.55, 0.05, 0.035)));
 #endif
     } else if (a_col.r < 0.0) {
@@ -1927,7 +1947,7 @@ void main() {
         v_col = blade * (-a_col) * mix(0.55, 1.12, a_pos.y);
 #ifdef JAPAN
         if (i_blade.w > 1.5) {
-            v_col = mix(v_col, vec3(0.72, 0.53, 0.02), smoothstep(0.38, 0.6, a_pos.y));
+            v_col = mix(v_col, vec3(0.7, 0.5, 0.03), smoothstep(0.42, 0.72, a_pos.y));
         } else if (i_blade.w > 0.5) {
             v_col = blade * mix(0.75, 1.1, a_pos.y);
         }
