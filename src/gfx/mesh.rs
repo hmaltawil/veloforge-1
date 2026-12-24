@@ -8,7 +8,8 @@ use super::math::*;
 pub const VERTEX_STRIDE: usize = 10;
 
 pub const MAT_MATT: f32 = 0.0;
-/// Otherworld's banded stone, coloured where it stands by its shader.
+/// Rock: the coast's limestone, or Otherworld's banded stone, coloured where
+/// it stands by its shader.
 pub const MAT_STONE: f32 = 0.25;
 pub const MAT_WINDOW: f32 = 1.0;
 /// Paper screens (shoji): matt by day, lit from inside after dark.

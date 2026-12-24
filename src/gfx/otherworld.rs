@@ -31,7 +31,7 @@ const STONE: V3 = [1.0, 1.0, 1.0];
 // ---- building blocks ---------------------------------------------------------
 
 /// Smooth noise in space, about -1..1.
-fn noise3(p: V3, seed: u32) -> f32 {
+pub(super) fn noise3(p: V3, seed: u32) -> f32 {
     let i = [p[0].floor(), p[1].floor(), p[2].floor()];
     let f = [p[0] - i[0], p[1] - i[1], p[2] - i[2]];
     let u = f.map(|t| t * t * (3.0 - 2.0 * t));
@@ -56,7 +56,7 @@ fn noise3(p: V3, seed: u32) -> f32 {
 /// A surface from `at(i, j)`, `nu` cells round and `nv` along, smoothly lit;
 /// `round` when the last column meets the first. Its colours come from
 /// `col(i, j, point, normal)`; `flip` turns it inside out.
-fn sheet(
+pub(super) fn sheet(
     m: &mut Mesh,
     (nu, nv): (usize, usize),
     round: bool,

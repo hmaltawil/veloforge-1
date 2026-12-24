@@ -212,6 +212,15 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/shaders.rs`, `mesh.rs`, `flora.rs`, `fields.rs`, `buildings.rs`,
   `lettering.rs`, `japanese.rs`: shaders and models (`japanese.rs`: the
   Japan scenery's trees, farmhouse, shrine gate, lantern and pagoda)
+- `src/gfx/coast.rs`, `riviera.rs`: the Coast scenery. `coast.rs` lays out
+  its shore for the whole route (capes, islets, villages) and moves its
+  boats; `riviera.rs` is its models (villas, church, palms, umbrella pines,
+  lighthouse, sea stacks, arch, boats). Its great things are placed by
+  `wonders.rs`, its roadside and villages by `coast_roadside` and
+  `painted_villages` in `terrain.rs`; its rock, sand and surf are shader
+  parts behind `u_beach` and `u_sea`, and its evening is `coast_look` in
+  `mod.rs`. `cargo test --release print_coast -- --ignored --nocapture`
+  lists where the villages, lighthouses and arches are
 - `src/gfx/otherworld.rs`, `other_shaders.rs`, `wonders.rs`: the Otherworld
   scenery's models, shaders and the placing of its great things (rings over
   the road, islands, spires). Its shaders replace the shared ones of the

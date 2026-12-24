@@ -5,6 +5,7 @@
 //! they stay where they are however it is ridden.
 
 use super::otherworld as ow;
+use super::riviera;
 use super::terrain::{Near, RouteGeo};
 use std::f64::consts::TAU;
 
@@ -19,9 +20,24 @@ pub const GATE: usize = SPIRE_FAR + SHAPES;
 pub const GREAT: usize = GATE + 1;
 pub const FILM: usize = GREAT + 1;
 pub const FALL: usize = FILM + 1;
-pub const MODELS: usize = FALL + 1;
-/// How many of them are solid (the rest are drawn see-through, last).
+/// How many of the models are Otherworld's; the rest are the Coast's
+/// (`coast.rs`), solid but for the last.
+pub const OTHERS: usize = FALL + 1;
+/// How many of Otherworld's are solid (the rest are drawn see-through,
+/// last).
 pub const SOLID: usize = FILM;
+pub const LIGHTHOUSE: usize = OTHERS;
+pub const STACK: usize = LIGHTHOUSE + 1;
+pub const ARCH: usize = STACK + SHAPES;
+pub const STACK_FAR: usize = ARCH + 1;
+pub const ARCH_FAR: usize = STACK_FAR + SHAPES;
+pub const JETTY: usize = ARCH_FAR + 1;
+/// Fishing boats and sailing boats, two of each.
+pub const FISHER: usize = JETTY + 1;
+pub const SAIL: usize = FISHER + 2;
+/// The lighthouses' beams, drawn on their own as light (`BEAM_FS`).
+pub const BEAMS: usize = SAIL + 2;
+pub const MODELS: usize = BEAMS + 1;
 
 /// The model of number `k`.
 pub fn model(k: usize) -> super::mesh::Mesh {
@@ -34,7 +50,16 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         GATE => ow::gate(),
         GREAT => ow::great_ring(),
         FILM => ow::gate_film(),
-        _ => ow::fall(),
+        FALL => ow::fall(),
+        LIGHTHOUSE => riviera::lighthouse(),
+        _ if k < ARCH => riviera::stack((k - STACK) as u32, true),
+        ARCH => riviera::arch(true),
+        _ if k < ARCH_FAR => riviera::stack((k - STACK_FAR) as u32, false),
+        ARCH_FAR => riviera::arch(false),
+        JETTY => riviera::jetty(),
+        _ if k < SAIL => riviera::fishing_boat(k > FISHER),
+        _ if k < BEAMS => riviera::sailing_boat(k > SAIL),
+        _ => riviera::beams(),
     }
 }
 
@@ -58,16 +83,28 @@ impl Wonder {
             Some((self.model + SHAPES, 5.0 * self.reach + 250.0))
         } else if (SPIRE..SPIRE_FAR).contains(&self.model) {
             Some((self.model + SHAPES, 2.0 * self.reach + 200.0))
+        } else if (STACK..=ARCH).contains(&self.model) {
+            Some((self.model + STACK_FAR - STACK, 330.0 + 4.0 * self.reach))
         } else {
             None
         }
     }
+
+    /// How far off it is still drawn (m).
+    pub fn seen_to(&self) -> f32 {
+        match self.model {
+            JETTY => 1800.0,
+            _ if (FISHER..SAIL).contains(&self.model) => 700.0,
+            _ if self.model >= SAIL => 2600.0,
+            _ => 7000.0,
+        }
+    }
 }
 
-struct Rng(u64);
+pub(super) struct Rng(u64);
 
 impl Rng {
-    fn new(a: i64, b: i64, seed: u64) -> Rng {
+    pub(super) fn new(a: i64, b: i64, seed: u64) -> Rng {
         let mut h = seed ^ 0x9E37_79B9_7F4A_7C15;
         for v in [a as u64, b as u64] {
             h = (h ^ v).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -77,7 +114,7 @@ impl Rng {
         }
         Rng(h | 1)
     }
-    fn next(&mut self) -> f64 {
+    pub(super) fn next(&mut self) -> f64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -331,13 +368,13 @@ mod tests {
             count(ISLE, ISLE_FAR),
             count(SPIRE, SPIRE_FAR),
             count(GATE, GREAT),
-            count(FALL, MODELS)
+            count(FALL, OTHERS)
         );
         assert_eq!(count(GREAT, FILM), 1);
         assert!((5..=16).contains(&count(GATE, GREAT)));
         assert!((20..200).contains(&count(ISLE, ISLE_FAR)));
         assert!((40..500).contains(&count(SPIRE, SPIRE_FAR)));
-        assert!(count(FALL, MODELS) > 8);
+        assert!(count(FALL, OTHERS) > 8);
     }
 
     /// Nothing solid stands on any stretch of road or hangs low over one, but

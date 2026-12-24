@@ -751,6 +751,18 @@ void main() {
             grain = mix(grain, 0.42 + 0.3 * ribs, far_off);
         }
         vec3 rockc = mix(vec3(0.2, 0.185, 0.165), vec3(0.1, 0.098, 0.097), strata) * (0.75 + 0.5 * grain);
+        if (u_beach != 0) {
+            // Limestone: pale, its beds streaked with ochre, dark with weed
+            // where the sea wets it, dry scrub holding on where it leans.
+            float up = v_pos.y - u_water;
+            float bed = vnoise(vec2(dot(w, vec2(0.021, 0.017)), up * 0.62 + n2 * 1.6));
+            float joint = smoothstep(0.1, 0.0, abs(bed - 0.5)) * (1.0 - smoothstep(200.0, 700.0, dcam));
+            rockc = mix(vec3(0.62, 0.56, 0.46), vec3(0.38, 0.32, 0.25), strata) * (0.66 + 0.56 * grain);
+            rockc *= (0.72 + 0.56 * bed) * (1.0 - 0.4 * joint);
+            rockc = mix(rockc, vec3(0.42, 0.25, 0.13), smoothstep(0.55, 0.8, n1 + 0.35 * (n2 - 0.5)) * 0.55);
+            rockc = mix(rockc, vec3(0.085, 0.1, 0.035), smoothstep(0.5, 0.62, n2 + 0.55 * (n.y - 0.62)) * 0.75);
+            rockc = mix(vec3(0.08, 0.075, 0.055), rockc, smoothstep(0.4, 2.2, v_pos.y - u_water + 1.2 * (n2 - 0.5)));
+        }
         col = mix(col, rockc, rock);
     }
     float gloss = 0.0;
@@ -763,16 +775,22 @@ void main() {
     if (u_beach != 0) {
         float beach = (1.0 - smoothstep(1.5, 3.5, v_pos.y - u_water + n1 * 1.5)) * smoothstep(0.75, 0.9, n.y);
         float ripples = 0.9 + 0.1 * sin(dot(w, vec2(0.9, 0.5)) * 3.0 + n2 * 6.0) * near;
-        col = mix(col, vec3(0.52, 0.44, 0.3) * (0.85 + 0.25 * n3) * ripples, beach);
+        col = mix(col, vec3(0.66, 0.55, 0.38) * (0.88 + 0.22 * n3) * ripples, beach);
         // Wet sand where the waves reach.
-        col *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.7, v_pos.y - u_water));
+        col *= 1.0 - 0.42 * smoothstep(-0.6, 0.0, v_pos.y - u_water) * (1.0 - smoothstep(0.0, 0.7, v_pos.y - u_water));
     } else {
         float shore = 1.0 - smoothstep(0.0, 1.2, v_pos.y - u_water);
         col = mix(col, vec3(0.2, 0.16, 0.1) * (0.8 + 0.3 * n3), shore);
     }
     // Under water the bed is darker and bluer.
     float below = smoothstep(0.0, -3.0, v_pos.y - u_water);
-    col = mix(col, col * vec3(0.5, 0.75, 0.8), below);
+    if (u_beach != 0) {
+        // Pale sand between dark beds of sea grass, seen through the sea.
+        float weed = smoothstep(0.5, 0.64, n1 * 0.6 + coarse * 0.45) * below;
+        col = mix(col, vec3(0.05, 0.09, 0.05), weed * 0.8);
+    } else {
+        col = mix(col, col * vec3(0.5, 0.75, 0.8), below);
+    }
     col *= 1.0 - 0.22 * u_wet;
 
     vec3 nb = normalize(n + vec3(n2 - 0.5, 0.0, n3 - 0.5) * 0.45 * detail + rib_dir * (ribs - 0.5) * 1.2 * rock);
@@ -1252,7 +1270,7 @@ void main() {
 }
 "#;
 
-/// Materials (`a_mat`): 0 matt, 1 window (lit at night), 1.25 paper screen
+/// Materials (`a_mat`): 0 matt, 0.25 rock, 1 window (lit at night), 1.25 paper screen
 /// (lit at night, matt by day), 2 lamp, 2.9 a bike's lacquered paint,
 /// 3 glossy, 3.25 polished metal,
 /// 4 reflector, 5 leaves, 7 fabric, 8 smoke.
@@ -1310,6 +1328,24 @@ void main() {
         lit += sky_color(reflect(-view, n)) * (0.05 + 0.8 * rim * rim * rim);
         float breath = 0.75 + 0.25 * sin(u_time * 0.55 + w.x * 0.2);
         lit += v_col * u_life * breath * (0.7 + 1.6 * rim) + v_col * pulse_wave(v_pos) * 6.0;
+    } else
+#else
+    if (v_mat > 0.1 && v_mat < 0.5) {
+        // The coast's limestone: beds a metre or two thick with dark joints
+        // between them, broken by cracks, rough close to.
+        float dcam = length(v_pos - u_cam);
+        float detail = 1.0 - smoothstep(90.0, 480.0, dcam);
+        if (detail > 0.0) {
+            vec2 fc = abs(n.x) > abs(n.z) ? vec2(v_pos.z, v_pos.y) : vec2(v_pos.x, v_pos.y);
+            float warp = vnoise(fc * vec2(0.09, 0.2));
+            float bed = vnoise(vec2(fc.x * 0.05, fc.y * 0.85 + warp * 2.0));
+            float grain = vnoise(fc * vec2(0.8, 1.5)) * 0.6 + vnoise(fc * 3.7) * 0.4;
+            float crack = smoothstep(0.07, 0.0, abs(vnoise(fc * vec2(0.42, 0.13) + 7.0) - 0.5));
+            float wall = 1.0 - smoothstep(0.55, 0.8, n.y);
+            col *= 1.0 + detail * ((0.75 * (bed - 0.5) - 0.35 * crack) * wall + 0.55 * (grain - 0.5));
+            n = normalize(n + (vec3(grain, bed, vnoise(fc.yx * 1.1)) - 0.5) * vec3(0.5, 0.7, 0.5) * detail);
+        }
+        lit = shade(col, n, 1.0, vis) + col * lamp;
     } else
 #endif
     if (v_mat > 7.5) {
@@ -1919,9 +1955,19 @@ void main() {
         // less than a ten-thousandth of what lies beneath gets through
         // (most of the water seen), it is not read.
         float murk = 1.0 - exp(-thick * mix(0.35, 0.22, u_sea));
+        vec3 through = mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
+        if (u_sea > 0.5) {
+            // Clear, sunlit sea over pale sand. The sight line bends down
+            // as it goes in, so even far off it soon meets the bottom: red
+            // goes first, then green, and the shallows shine turquoise.
+            thick = max(v_pos.y - rbed.y, 0.0) / sqrt(1.0 - (1.0 - vdir.y * vdir.y) * 0.565);
+            murk = 1.0 - exp(-thick * 0.17);
+            through = exp(-thick * vec3(0.42, 0.075, 0.055));
+            body *= mix(vec3(3.0, 7.5, 3.6), vec3(1.0), 1.0 - exp(-thick * 0.085));
+        }
         if (murk < 0.9999) {
             vec3 seen = texture(u_scene, ruv).rgb;
-            vec3 shallow = seen * mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
+            vec3 shallow = seen * through;
             body = mix(shallow, body, murk);
         }
         // Foam where waves meet the shore: none further out than it reaches
@@ -1930,6 +1976,18 @@ void main() {
             float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3_hash(w * 0.2) * 6.0) * 0.5 + 0.5;
             foam = (1.0 - smoothstep(0.0, 0.5 + 0.9 * u_sea, depth)) * (0.35 + 0.65 * lap);
             foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise_hash(w * 0.9 + u_time * 0.3)) * 0.6;
+            if (u_sea > 0.5) {
+                // Breakers: lines of surf that come in over the shallows,
+                // sharp in front and trailing lace behind, here and there
+                // along the shore.
+                float broken = vnoise_hash(w * 0.06 + vec2(u_time * 0.02, 0.0));
+                float at = fract(depth * 0.62 + u_time * 0.12 + broken * 0.45);
+                float lace = vnoise_hash(w * 1.3 + u_time * 0.2);
+                float surf = smoothstep(0.0, 0.05, at) * (1.0 - smoothstep(0.05, 0.2 + 0.4 * lace, at));
+                surf *= (1.0 - smoothstep(1.3, 2.5, depth)) * smoothstep(0.3, 0.55, broken + 0.25 * lace);
+                float wash = (1.0 - smoothstep(0.0, 0.45, depth)) * (0.4 + 0.6 * lap);
+                foam = max(surf * (0.55 + 0.45 * lace), wash);
+            }
             foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
         }
     }
@@ -1962,6 +2020,25 @@ void main() {
 #endif
     col = mix(col, foam_col, foam * 0.85);
     frag = out_col(apply_fog(col, v_pos));
+}
+"#;
+
+/// A lighthouse's beam (`riviera::beams`): light on the haze, fading along
+/// the beam and towards its edges.
+pub const BEAM_FS: &str = r#"
+in vec3 v_pos;
+in vec3 v_nrm;
+in vec3 v_col;
+in float v_mat;
+in float v_h;
+out vec4 frag;
+void main() {
+    vec3 view = normalize(u_cam - v_pos);
+    float mid = abs(dot(normalize(v_nrm), view));
+    float along = 1.0 - v_col.r;
+    float light = mid * mid * along * along * (0.35 + 0.65 * along);
+    light *= 1.0 - fog_amount(v_pos);
+    frag = vec4(vec3(1.0, 0.86, 0.6) * light * 0.16, 1.0);
 }
 "#;
 

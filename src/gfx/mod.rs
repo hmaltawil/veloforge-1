@@ -9,6 +9,7 @@
 
 mod body;
 mod buildings;
+mod coast;
 mod fields;
 mod figure;
 mod flora;
@@ -23,6 +24,7 @@ mod otherworld;
 mod preview;
 pub use preview::Preview;
 pub(crate) mod mountains;
+mod riviera;
 mod shaders;
 mod terrain;
 mod wonders;
@@ -365,6 +367,50 @@ fn mix3(a: V3, b: V3, t: f32) -> V3 {
     ]
 }
 
+/// Whether a scenery lies by the sea.
+fn by_the_sea(s: Scenery) -> bool {
+    s.spec().water == crate::scenery::Water::Sea
+}
+
+/// The coast's own light at each time of day: hard, clear summer sun; a
+/// sunset of gold and rose rather than one orange; a night bright with the
+/// moon on the sea.
+fn coast_look(l: &mut Look, time: TimeOfDay) {
+    match time {
+        TimeOfDay::Day => {
+            l.sky_anti = srgb(168, 206, 238);
+            l.sun_dir = dir(2.3, 0.78);
+            l.cloud_lit = [1.18, 1.14, 1.08];
+            l.cloud_dark = [0.62, 0.68, 0.8];
+            l.grade = [0.32, 1.14, 0.2];
+            l.tint_light = [1.03, 1.0, 0.965];
+        }
+        TimeOfDay::Evening => {
+            l.sky_top = srgb(40, 78, 164);
+            l.sky_hor = srgb(255, 164, 98);
+            l.sky_anti = srgb(206, 138, 164);
+            l.sun_col = [1.6, 0.86, 0.42];
+            l.sun_dir = dir(2.3, 0.13);
+            l.cloud_lit = [1.55, 0.72, 0.52];
+            l.cloud_dark = [0.38, 0.24, 0.4];
+            l.glow = 1.15;
+            l.fog *= 0.75;
+            l.exposure = 1.0;
+            l.grade = [0.36, 1.12, 0.26];
+            l.tint_light = [1.04, 0.99, 0.95];
+        }
+        TimeOfDay::Night => {
+            l.sky_top = srgb(4, 10, 30);
+            l.sky_hor = srgb(22, 40, 72);
+            l.sky_anti = srgb(20, 32, 62);
+            l.sun_col = [0.16, 0.21, 0.32];
+            l.sun_dir = dir(2.3, 0.42);
+            l.desat = 0.22;
+            l.bloom = 0.16;
+        }
+    }
+}
+
 fn look(s: Scenery, sky: Sky) -> Look {
     let spec = &s.spec().look;
     let [r, g, b] = spec.sky_top;
@@ -447,6 +493,9 @@ fn look(s: Scenery, sky: Sky) -> Look {
     }
     if s.spec().otherworld {
         other_look(&mut l, sky.time);
+    }
+    if by_the_sea(s) {
+        coast_look(&mut l, sky.time);
     }
     match sky.weather {
         Weather::Clear => {}
@@ -1508,6 +1557,17 @@ impl GpuWorld {
             }
             k += 1;
         }
+        // On the coast, whitewashed posts and a board of blue enamel.
+        let sea = spec.water == crate::scenery::Water::Sea;
+        let (post, board, stripe) = if sea {
+            ([0.7, 0.68, 0.62], [0.012, 0.085, 0.24], [0.74, 0.72, 0.67])
+        } else {
+            (
+                [0.03, 0.03, 0.035],
+                [0.02, 0.022, 0.028],
+                [0.72, 0.16, 0.03],
+            )
+        };
         for (ks, text) in route.banners(d - 10.0, d + 500.0) {
             let p = route.at(ks);
             let frame: &[f64] = if spec.otherworld { &[] } else { &[-1.0, 1.0] };
@@ -1518,8 +1578,9 @@ impl GpuWorld {
                     p.ele - 3.0,
                     p.z - side * 5.4 * p.heading.sin(),
                 );
-                posts
-                    .extend_from_slice(&[pos[0], pos[1], pos[2], 0.0, 0.3, 8.3, 0.03, 0.03, 0.035]);
+                posts.extend_from_slice(&[
+                    pos[0], pos[1], pos[2], 0.0, 0.3, 8.3, post[0], post[1], post[2],
+                ]);
             }
             let centre = rp(p.x, p.ele + 3.9, p.z);
             if !spec.otherworld {
@@ -1530,9 +1591,9 @@ impl GpuWorld {
                     -p.heading as f32,
                     11.1,
                     1.2,
-                    0.02,
-                    0.022,
-                    0.028,
+                    board[0],
+                    board[1],
+                    board[2],
                 ]);
                 // An accent stripe along the banner's lower edge.
                 planks.extend_from_slice(&[
@@ -1542,9 +1603,9 @@ impl GpuWorld {
                     -p.heading as f32,
                     11.3,
                     0.1,
-                    0.72,
-                    0.16,
-                    0.03,
+                    stripe[0],
+                    stripe[1],
+                    stripe[2],
                 ]);
             }
             // The lettering on the banner's face, towards the riders coming.
@@ -1717,8 +1778,8 @@ impl GpuWorld {
                 * (0.22 + 0.78 * look.life),
         ];
         let rider = own_centre.map_or(eye, |c| add(c, [0.0, -0.9, 0.0]));
-        let wonders = if spec.otherworld {
-            self.wonders_seen(&vp, eye, fwd, &rp)
+        let wonders = if spec.otherworld || !self.wonders.is_empty() {
+            self.wonders_seen(&vp, eye, fwd, look.night > 0.5, &rp)
         } else {
             Default::default()
         };
@@ -1884,36 +1945,47 @@ impl GpuWorld {
         m.v
     }
 
-    /// Otherworld's great things in view, and those close enough for their
+    /// The great things in view (Otherworld's, or the Coast's), and those close enough for their
     /// shadows to fall into it, as instances of each model, nearest first.
     fn wonders_seen(
         &self,
         vp: &M4,
         eye: V3,
         fwd: V3,
+        night: bool,
         rp: &dyn Fn(f64, f64, f64) -> V3,
     ) -> [Vec<f32>; wonders::MODELS] {
         let reach_x = len([vp[0], vp[4], vp[8]]);
         let reach_y = len([vp[1], vp[5], vp[9]]);
         let mut seen: [Vec<(f32, [f32; INSTANCE_STRIDE])>; wonders::MODELS] = Default::default();
         for w in self.wonders.iter() {
-            let p = rp(w.at[0], w.at[1], w.at[2]);
+            let (at, rot) = coast::afloat(w, self.time);
+            let p = rp(at[0], at[1], at[2]);
             let rel = sub(p, eye);
             let dist = len(rel);
+            if night && w.model == wonders::LIGHTHOUSE && dist < 6000.0 {
+                // Its light goes round once in ten seconds.
+                let turn = (self.time * std::f64::consts::TAU / 10.0) % std::f64::consts::TAU;
+                let y = p[1] + riviera::LIGHT_AT;
+                let long = 520.0;
+                let beam = [p[0], y, p[2], turn as f32, long, long, 1.0, 1.0, 1.0];
+                seen[wonders::BEAMS].push((dist, beam));
+            }
             let r = w.reach;
             let behind = dot(rel, fwd) < -r;
             let q = transform(vp, [p[0], p[1], p[2], 1.0]);
             let out = behind || q[0].abs() > q[3] + r * reach_x || q[1].abs() > q[3] + r * reach_y;
-            if dist > 7000.0 || (out && dist > 260.0 + r.min(150.0)) {
+            let seen_to = w.seen_to();
+            if dist > seen_to || (out && dist > 260.0 + r.min(150.0)) {
                 continue;
             }
             // Coming out of the haze, not all at once.
-            let grown = smoothstep(7000.0, 5600.0, dist);
+            let grown = smoothstep(seen_to, 0.8 * seen_to, dist);
             let inst = [
                 p[0],
                 p[1],
                 p[2],
-                w.rot,
+                rot,
                 w.scale[0] * grown,
                 w.scale[1] * grown,
                 1.0,
@@ -1933,7 +2005,7 @@ impl GpuWorld {
         seen.map(|mut list| {
             list.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
             // What is seen through, furthest first.
-            if n >= wonders::SOLID {
+            if (wonders::SOLID..wonders::OTHERS).contains(&n) {
                 list.reverse();
             }
             n += 1;
@@ -2325,7 +2397,7 @@ struct GlState {
     in_otherworld: bool,
     resting: HashMap<&'static str, Program>,
     /// The models of its great things (`wonders.rs`), once it is ridden.
-    wonders: Vec<Buffers>,
+    wonders: [Option<Buffers>; wonders::MODELS],
     sky_vao: Option<glow::VertexArray>,
     /// A 1 x 1 picture for [`Self::touch`].
     touch_target: Option<Target>,
@@ -2348,7 +2420,7 @@ struct GlState {
     objects: Vec<Buffers>,
     /// All instances of the current terrain window, per kind; split into
     /// near and far each frame.
-    scattered: [Vec<f32>; KINDS],
+    scattered: Vec<Vec<f32>>,
     blobs: Option<Buffers>,
     rider_blob: Option<Buffers>,
     /// Distant trees' cards (one per kind of tree) and their pictures
@@ -3305,6 +3377,21 @@ impl GlState {
                 &[&noise_tex, NOISE, LIGHT, MOUNTAIN_RIBS, MOUNTAIN_FS],
                 &["a_pos", "a_nrm", "a_mat", "a_beyond"],
             )?;
+            self.compile(
+                gl,
+                "beam",
+                &[NOISE, WIND, OBJECT_VS],
+                &[NOISE, LIGHT, BEAM_FS],
+                &[
+                    "a_pos",
+                    "a_nrm",
+                    "a_col",
+                    "a_mat",
+                    "i_pos_rot",
+                    "i_scale",
+                    "i_tint",
+                ],
+            )?;
             // Depth-only versions for the shadow maps.
             self.compile(
                 gl,
@@ -3483,7 +3570,7 @@ impl GlState {
             return Ok(());
         }
         std::mem::swap(&mut self.programs, &mut self.resting);
-        if other && self.wonders.is_empty() {
+        if other && self.wonders[0].is_none() {
             unsafe { self.make_otherworld(gl)? };
         }
         // Those both use, kept in one place.
@@ -3643,10 +3730,20 @@ impl GlState {
                 &[nt, NOISE, LIGHT, OTHER, VEIL_FS],
                 &object,
             )?;
-            for k in 0..wonders::MODELS {
-                let b = Self::model_buffers(gl, &wonders::model(k), &[(4, 0), (2, 4), (3, 6)])?;
-                self.wonders.push(b);
-            }
+            self.make_wonders(gl, 0..wonders::OTHERS)
+        }
+    }
+
+    /// The models `which` of the great things (`wonders.rs`).
+    unsafe fn make_wonders(
+        &mut self,
+        gl: &glow::Context,
+        which: std::ops::Range<usize>,
+    ) -> Result<(), String> {
+        for k in which {
+            let m = wonders::model(k);
+            let b = unsafe { Self::model_buffers(gl, &m, &[(4, 0), (2, 4), (3, 6)])? };
+            self.wonders[k] = Some(b);
         }
         Ok(())
     }
@@ -3870,7 +3967,7 @@ impl GlState {
         self.lod_frame += 1;
         let frame = self.lod_frame;
         let mut states = std::mem::take(&mut self.tree_states);
-        let mut near: [Vec<f32>; KINDS] = Default::default();
+        let mut near: [Vec<f32>; KINDS] = std::array::from_fn(|_| Vec::new());
         let mut near_fade: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut far: [Vec<f32>; 2] = Default::default();
         let mut far_wall: Vec<f32> = Vec::new();
@@ -4535,7 +4632,7 @@ impl GlState {
             gl.bind_vertex_array(None);
             b.count = t.indices.len() as i32;
             self.tiles = t.tiles.clone();
-            self.scattered = t.instances.clone();
+            self.scattered = t.instances.to_vec();
             Self::set_instances(gl, self.blobs.as_mut().unwrap(), &t.shadows, 4);
 
             // The same heights as a texture, for planting grass on the GPU.
@@ -5545,8 +5642,9 @@ impl GlState {
                         wonders::SPIRE + 2,
                         wonders::GATE,
                     ] {
-                        let b = &self.wonders[m];
-                        Self::draw_object(gl, b, b.instances);
+                        if let Some(b) = &self.wonders[m] {
+                            Self::draw_object(gl, b, b.instances);
+                        }
                     }
                 }
                 // Other riders; yours casts into the close-up map instead.
@@ -6103,6 +6201,12 @@ impl GlState {
                 self.error = Some(e);
                 return;
             }
+            if f.sea && self.wonders[wonders::LIGHTHOUSE].is_none() {
+                if let Err(e) = self.make_wonders(gl, wonders::OTHERS..wonders::MODELS) {
+                    self.error = Some(e);
+                    return;
+                }
+            }
             self.take_figures(gl);
             if let Some(t) = &f.terrain {
                 self.land_uploads += 1;
@@ -6162,8 +6266,8 @@ impl GlState {
             loose.count = (f.loose.len() / mesh::VERTEX_STRIDE) as i32;
             self.ensure_card_textures(gl);
             self.split_scattered(gl, f);
-            if f.otherworld {
-                for (b, list) in self.wonders.iter_mut().zip(&f.wonders) {
+            for (b, list) in self.wonders.iter_mut().zip(&f.wonders) {
+                if let Some(b) = b {
                     Self::set_instances(gl, b, list, INSTANCE_STRIDE);
                 }
             }
@@ -6296,10 +6400,11 @@ impl GlState {
                 gl,
                 &[OBJ_WALL_FAR, OBJ_POST, OBJ_REFLECTOR, OBJ_PLANK, OBJ_LOOSE],
             );
-            if f.otherworld {
-                for b in &self.wonders[..wonders::SOLID] {
-                    Self::draw_object(gl, b, b.instances);
-                }
+            let solid = self.wonders[..wonders::SOLID]
+                .iter()
+                .chain(&self.wonders[wonders::OTHERS..wonders::BEAMS]);
+            for b in solid.flatten().filter(|b| b.instances > 0) {
+                Self::draw_object(gl, b, b.instances);
             }
             self.common(gl, "figure", f);
             self.draw_figures(gl, "figure", |s| s.bike.as_ref(), &f.bikes, 0);
@@ -6573,6 +6678,23 @@ impl GlState {
                 gl.draw_arrays(glow::TRIANGLES, 0, count);
             }
 
+            // The lighthouses' beams, which only add light.
+            if let Some(b) = self.wonders[wonders::BEAMS]
+                .as_ref()
+                .filter(|b| b.instances > 0)
+                .map(|b| b.instances)
+            {
+                gl.enable(glow::BLEND);
+                gl.blend_func(glow::ONE, glow::ONE);
+                gl.depth_mask(false);
+                self.common(gl, "beam", f);
+                if let Some(m) = &self.wonders[wonders::BEAMS] {
+                    Self::draw_object(gl, m, b);
+                }
+                gl.disable(glow::BLEND);
+                gl.depth_mask(true);
+            }
+
             // Rain.
             if f.look.wet >= 1.0 {
                 if let Some(r) = self.rain.as_ref().map(|r| (r.vao, r.count, r.instances)) {
@@ -6596,7 +6718,10 @@ impl GlState {
                 // the air, which only adds light.
                 gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
                 self.common(gl, "veil", f);
-                for b in &self.wonders[wonders::SOLID..] {
+                for b in self.wonders[wonders::SOLID..wonders::OTHERS]
+                    .iter()
+                    .flatten()
+                {
                     Self::draw_object(gl, b, b.instances);
                 }
                 if let Some(r) = self.rain.as_ref().filter(|_| f.look.wet < 1.0) {
