@@ -142,6 +142,7 @@ pub struct Plants {
 pub enum Tree {
     Pine,
     Birch,
+    Larch,
     Oak,
     Maple,
     Cherry,
@@ -176,6 +177,9 @@ pub enum Buildings {
     /// Farmsteads: a house facing the road, often a barn behind it and
     /// sometimes a shed, fruit trees in the garden.
     Farms,
+    /// The high valleys: chalets, log farmhouses, stone and painted houses,
+    /// hay huts out on the meadows, and herds of cows grazing by the road.
+    Alpine,
     /// The Japanese countryside: thatched farmhouses with a tree and a
     /// stone lantern in the garden, small shrines with their gates, and
     /// now and then a temple's pagoda behind its gate.
@@ -463,40 +467,36 @@ const ALPINE: Spec = Spec {
     water: Water::None,
     land: Land {
         shape: LandShape::Ridged,
-        height: 170.0,
-        size: 800.0,
-        near: 0.35,
-        growth: 450.0,
+        // Low enough by the road for the great walls to stand over it.
+        height: 105.0,
+        size: 900.0,
+        near: 0.3,
+        growth: 620.0,
     },
     mountains: mountains::Kind::Alpine,
     snow: true,
     fields: false,
     paddies: false,
-    fences: false,
+    fences: true,
     walled: 2..3,
     plants: Plants {
-        trees: &[
-            (Tree::Pine, 0.95),
-            (Tree::Birch, 0.3),
-            (Tree::Oak, 0.0),
-            (Tree::Maple, 0.25),
-        ],
+        trees: &[(Tree::Larch, 0.27), (Tree::Pine, 0.96), (Tree::Birch, 0.4)],
         bushes: 0.02,
         rocks: 0.05,
         bales: 0.0,
     },
-    buildings: Buildings::None,
+    buildings: Buildings::Alpine,
     planting: Planting::Natural,
     look: Look {
         sky_top: [28, 86, 190],
         sky_horizon: [160, 194, 228],
         sun: [1.16, 1.07, 0.94],
         // Clear mountain air: the distant land shows, out to the peaks.
-        fog: 0.0006,
+        fog: 0.00036,
         grass: [
-            [0.032, 0.092, 0.028],
-            [0.072, 0.155, 0.042],
-            [0.125, 0.165, 0.065],
+            [0.045, 0.1, 0.024],
+            [0.092, 0.165, 0.036],
+            [0.16, 0.175, 0.05],
         ],
     },
     otherworld: false,
