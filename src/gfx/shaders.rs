@@ -2067,6 +2067,19 @@ void main() {
         t_blade = vec4(tall > 0.5 ? t_blade.rgb * 0.8 : bed.rgb * (0.85 + 0.3 * rnd), 1.0 + tall);
     }
 #endif
+#ifdef LAKESIDE
+    // Wild flowers by the lake, in loose drifts: here and there a tuft is a
+    // plant of scabious, heather, yarrow or hawkbit, green all round it.
+    float drift = smoothstep(0.45, 0.8, vnoise_hash(w * 0.05 + 17.0));
+    if (fract(rnd * 5.3) < 0.02 + 0.2 * drift && g.y > 6.5) {
+        float kind = vnoise_hash(w * 0.08 + 53.0) + 0.3 * (fract(rnd * 17.9) - 0.5);
+        vec3 c = kind < 0.36 ? vec3(0.27, 0.21, 0.42)
+               : kind < 0.5 ? vec3(0.56, 0.53, 0.45)
+               : kind < 0.64 ? vec3(0.6, 0.4, 0.05)
+               : vec3(0.4, 0.15, 0.27);
+        t_blade = vec4(c * (0.85 + 0.3 * rnd), 1.0);
+    }
+#endif
 }
 "#;
 
