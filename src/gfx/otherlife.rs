@@ -155,7 +155,7 @@ pub fn willow(detail: bool) -> Mesh {
         if detail {
             m.sweep(&path, 4, rough(bark, 90 + b));
         }
-        let strands = if detail { 36 } else { 10 };
+        let strands = if detail { 27 } else { 9 };
         for k in 0..strands {
             let q = |n: u32| rnd(97 + b, k, n);
             let t = 0.22 + 0.78 * (k as f32 + q(1)) / strands as f32;
@@ -164,7 +164,7 @@ pub fn willow(detail: bool) -> Mesh {
             // To between knee height and head height over the ground.
             let l = (p[1] - 0.1 - 0.2 * q(3)) * (0.55 + 0.45 * q(4));
             let swing = 0.05 + 0.05 * q(5);
-            let w = if detail { 0.0039 } else { 0.0145 };
+            let w = if detail { 0.0044 } else { 0.0145 };
             let pieces = if detail { 3 } else { 2 };
             let hang: Vec<(V3, f32)> = (0..=pieces)
                 .map(|j| {

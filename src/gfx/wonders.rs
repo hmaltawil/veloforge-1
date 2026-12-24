@@ -25,15 +25,25 @@ pub const LILY_FAR: usize = LILY + 1;
 /// These two sway in the wind.
 pub const WILLOW: usize = LILY_FAR + 1;
 pub const WILLOW_FAR: usize = WILLOW + 1;
-pub const FILM: usize = WILLOW_FAR + 1;
+/// The same, on the side of the road away from the lake.
+pub const LAND_WILLOW: usize = WILLOW_FAR + 1;
+pub const LAND_WILLOW_FAR: usize = LAND_WILLOW + 1;
+pub const LAND_SHARDS: usize = LAND_WILLOW_FAR + 1;
+pub const FILM: usize = LAND_SHARDS + 1;
 pub const FALL: usize = FILM + 1;
 pub const JELLY: usize = FALL + 1;
 pub const MODELS: usize = JELLY + 1;
 /// How many of them are solid (the rest are drawn see-through, last).
 pub const SOLID: usize = FILM;
 
-/// Whether model `k` stands beside the road or over it, near you: drawn after
-/// the water.
+/// Whether model `k` sways in the wind.
+pub fn sways(k: usize) -> bool {
+    (WILLOW..LAND_SHARDS).contains(&k)
+}
+
+/// Whether model `k` stands between the road and the lake or over the road,
+/// near you: drawn after the water. (The rest is drawn before the land, so
+/// the land behind it is never worked out.)
 pub fn over_the_road(k: usize) -> bool {
     k == GATE || (ARCH..LILY).contains(&k) || k == WILLOW || k == WILLOW_FAR
 }
@@ -49,11 +59,11 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         GATE => ow::gate(),
         GREAT => ow::great_ring(),
         _ if k < SHARDS => life::arch(shape(ARCH)),
-        SHARDS => life::shards(),
+        SHARDS | LAND_SHARDS => life::shards(),
         LILY => life::lily(true),
         LILY_FAR => life::lily(false),
-        WILLOW => life::willow(true),
-        WILLOW_FAR => life::willow(false),
+        WILLOW | LAND_WILLOW => life::willow(true),
+        WILLOW_FAR | LAND_WILLOW_FAR => life::willow(false),
         JELLY => life::jelly(),
         FILM => ow::gate_film(),
         _ => ow::fall(),
@@ -85,8 +95,8 @@ impl Wonder {
             Some((self.model + SHAPES, 2.0 * self.reach + 200.0))
         } else if self.model == LILY {
             Some((LILY_FAR, 110.0))
-        } else if self.model == WILLOW {
-            Some((WILLOW_FAR, 140.0))
+        } else if self.model == WILLOW || self.model == LAND_WILLOW {
+            Some((self.model + 1, 140.0))
         } else {
             None
         }
@@ -95,9 +105,9 @@ impl Wonder {
     /// How far off it is still drawn (m).
     pub fn seen_to(&self) -> f32 {
         match self.model {
-            SHARDS => 700.0,
+            SHARDS | LAND_SHARDS => 700.0,
             LILY => 800.0,
-            WILLOW => 1800.0,
+            WILLOW | LAND_WILLOW => 1800.0,
             JELLY => 1100.0,
             _ => 7000.0,
         }
@@ -448,7 +458,12 @@ fn beside_the_road(geo: &RouteGeo, water_side: f64, out: &mut Vec<Wonder>) {
                     continue;
                 }
                 out.push(Wonder {
-                    model: if willows { WILLOW } else { SHARDS },
+                    model: match (willows, side == water_side) {
+                        (true, true) => WILLOW,
+                        (true, false) => LAND_WILLOW,
+                        (false, true) => SHARDS,
+                        (false, false) => LAND_SHARDS,
+                    },
                     at: [x, smp.h - 0.25 - 0.5 * slope, z],
                     rot: (turn * TAU) as f32,
                     scale: [wide as f32, h as f32],
@@ -584,14 +599,14 @@ mod tests {
         println!(
             "{} arches, {} willows, {} crystals, {} lilies, {} jellies",
             count(ARCH, SHARDS),
-            count(WILLOW, WILLOW_FAR),
-            count(SHARDS, LILY),
+            count(WILLOW, LAND_SHARDS),
+            count(SHARDS, LILY) + count(LAND_SHARDS, FILM),
             count(LILY, LILY_FAR),
             count(JELLY, MODELS)
         );
         assert!(count(FALL, JELLY) > 8);
         assert!(count(ARCH, SHARDS) >= 6);
-        assert!((40..400).contains(&count(WILLOW, WILLOW_FAR)));
+        assert!((40..400).contains(&count(WILLOW, LAND_SHARDS)));
         assert!((150..1500).contains(&count(LILY, LILY_FAR)));
         assert!((60..400).contains(&count(JELLY, MODELS)));
     }
@@ -645,9 +660,9 @@ mod tests {
                             let (across, along) = (dx * c - dz * s, dx * s + dz * c);
                             along.abs() > 8.0 * k || !(6.4 * k..17.5 * k).contains(&across.abs())
                         }
-                        SHARDS => off > 3.6 + 0.3 * w.scale[0] as f64,
+                        SHARDS | LAND_SHARDS => off > 3.6 + 0.3 * w.scale[0] as f64,
                         LILY => off > 4.0 + 1.2 * w.scale[0] as f64,
-                        WILLOW => off > 3.4 + 0.45 * w.scale[0] as f64,
+                        WILLOW | LAND_WILLOW => off > 3.4 + 0.45 * w.scale[0] as f64,
                         _ => off > (ow::GREAT_RADIUS * w.scale[0]) as f64,
                     };
                     assert!(ok, "{}: {w:?}, {off:.0} m from the road", r.name);

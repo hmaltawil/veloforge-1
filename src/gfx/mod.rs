@@ -5590,6 +5590,8 @@ impl GlState {
                         wonders::ARCH + 2,
                         wonders::SHARDS,
                         wonders::WILLOW,
+                        wonders::LAND_WILLOW,
+                        wonders::LAND_SHARDS,
                     ] {
                         let b = &self.wonders[m];
                         Self::draw_object(gl, b, b.instances);
@@ -6337,6 +6339,7 @@ impl GlState {
             let p = self.programs.get_mut("object").unwrap();
             gl.use_program(Some(p.id));
             p.f1(gl, "u_wind", 0.0);
+            let lake = self.water.as_ref().is_some_and(|w| w.count > 0);
             self.draw_instanced(gl, &STANDING);
             self.draw_instanced(
                 gl,
@@ -6344,7 +6347,14 @@ impl GlState {
             );
             if f.otherworld {
                 for (k, b) in self.wonders[..wonders::SOLID].iter().enumerate() {
-                    if !wonders::over_the_road(k) {
+                    // (Without a lake, everything.)
+                    if !lake || !wonders::over_the_road(k) {
+                        let p = self.programs.get_mut("object").unwrap();
+                        p.f1(
+                            gl,
+                            "u_wind",
+                            if wonders::sways(k) { f.look.wind } else { 0.0 },
+                        );
                         Self::draw_object(gl, b, b.instances);
                     }
                 }
@@ -6627,10 +6637,13 @@ impl GlState {
                 // would show holes in the shape of these.
                 self.common(gl, "object", f);
                 for (k, b) in self.wonders[..wonders::SOLID].iter().enumerate() {
-                    if wonders::over_the_road(k) {
+                    if lake && wonders::over_the_road(k) {
                         let p = self.programs.get_mut("object").unwrap();
-                        let sways = k == wonders::WILLOW || k == wonders::WILLOW_FAR;
-                        p.f1(gl, "u_wind", if sways { f.look.wind } else { 0.0 });
+                        p.f1(
+                            gl,
+                            "u_wind",
+                            if wonders::sways(k) { f.look.wind } else { 0.0 },
+                        );
                         Self::draw_object(gl, b, b.instances);
                     }
                 }
