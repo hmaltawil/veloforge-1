@@ -212,6 +212,12 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/shaders.rs`, `mesh.rs`, `flora.rs`, `fields.rs`, `buildings.rs`,
   `lettering.rs`, `japanese.rs`: shaders and models (`japanese.rs`: the
   Japan scenery's trees, farmhouse, shrine gate, lantern and pagoda)
+- `src/gfx/terrain/farmland.rs`: the farmland and hills scenery's
+  countryside: its fields and crops (`farm_field` in `FARM`, `shaders.rs`,
+  works them out the same way for the ground and the standing crops: change
+  both together), hedges, poplar avenues, animals, windmills and villages;
+  `src/gfx/countryside.rs` their models and the balloons. Yards round
+  buildings are land with a forest of -1, which keeps the crops off
 - `src/gfx/otherworld.rs`, `other_shaders.rs`, `wonders.rs`: the Otherworld
   scenery's models, shaders and the placing of its great things (rings over
   the road, islands, spires). Its shaders replace the shared ones of the

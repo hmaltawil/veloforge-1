@@ -8,11 +8,15 @@ use super::math::*;
 pub const VERTEX_STRIDE: usize = 10;
 
 pub const MAT_MATT: f32 = 0.0;
+/// Matt too, on a windmill's sails: turning (`OBJECT_VS`).
+pub const MAT_SAIL: f32 = 0.05;
 /// Otherworld's banded stone, coloured where it stands by its shader.
 pub const MAT_STONE: f32 = 0.25;
 pub const MAT_WINDOW: f32 = 1.0;
 /// Paper screens (shoji): matt by day, lit from inside after dark.
 pub const MAT_PAPER: f32 = 1.25;
+/// A hot-air balloon's cloth: glowing in its own colours after dark.
+pub const MAT_BALLOON: f32 = 1.4;
 pub const MAT_LAMP: f32 = 2.0;
 /// Otherworld's crystal: polished, and lit from inside.
 pub const MAT_CRYSTAL: f32 = 2.25;
@@ -340,7 +344,7 @@ impl Mesh {
     /// A lumpy clump of leaves. Normals lean away from the crown's centre
     /// and colours darken towards its inside and underside.
     #[allow(clippy::too_many_arguments)]
-    fn clump(
+    pub(super) fn clump(
         &mut self,
         c: V3,
         r: V3,
@@ -1267,8 +1271,11 @@ pub const GRASS_STRIDE: usize = 6;
 pub fn grass_tuft(blades: usize, flowers: usize, seeding: bool, seed: u32) -> Vec<f32> {
     let mut v = Vec::new();
     let mut tri = |a: V3, b: V3, c: V3, col: V3| {
-        for p in [a, b, c] {
-            v.extend_from_slice(&[p[0], p[1], p[2], col[0], col[1], col[2]]);
+        for (k, p) in [a, b, c].into_iter().enumerate() {
+            // A seed head's tip is told by a shade no eye can see: the
+            // farmland's wild flowers are drawn shorter (`GRASS_VS`).
+            let tip = if k == 2 && col[0] > 0.0 { 0.001 } else { 0.0 };
+            v.extend_from_slice(&[p[0], p[1], p[2], col[0], col[1], col[2] + tip]);
         }
     };
     let green = [-1.0, -1.0, -1.0];
@@ -1344,12 +1351,12 @@ pub fn grass_tuft(blades: usize, flowers: usize, seeding: bool, seed: u32) -> Ve
             let straw = [0.3, 0.26, 0.1];
             tri([-0.01, 0.0, 0.0], [0.01, 0.0, 0.0], top, [-0.9, -0.9, -0.9]);
             let (sx, sz) = (-a.sin() * 0.035, a.cos() * 0.035);
-            tri(
+            let head = [
                 [top[0] * 0.8 - sx, h * 0.8, top[2] * 0.8 - sz],
                 [top[0] * 0.8 + sx, h * 0.8, top[2] * 0.8 + sz],
                 [top[0] * 1.15, h * 1.08, top[2] * 1.15],
-                straw,
-            );
+            ];
+            tri(head[0], head[1], head[2], straw);
         }
     }
     v

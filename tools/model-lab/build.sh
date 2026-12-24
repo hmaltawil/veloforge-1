@@ -82,7 +82,7 @@ page = page.replace("/*__WIND_GLSL__*/", (helpers + const("WIND")).replace("`", 
 import json
 names = ["NOISE", "WIND", "GRASS_VS", "OBJECT_VS", "FOLIAGE", "GROUND_MAP",
          "LOD_FS", "IMPOSTOR_VS", "IMPOSTOR_SURFACE", "LIGHT", "SCREEN_VS", "SKY_FS",
-         "TERRAIN_VS", "TERRAIN_FS", "FIGURE_VS", "FIGURE_FS", "MOUNTAIN_RIBS", "MOUNTAIN_VS", "MOUNTAIN_FS"]
+         "TERRAIN_VS", "TERRAIN_FS", "FIGURE_VS", "FIGURE_FS", "MOUNTAIN_RIBS", "FARM", "MOUNTAIN_VS", "MOUNTAIN_FS"]
 glsl = {k: const(k) for k in names}
 base = open(base_rs).read()
 glsl["BASE"] = {k: const(k, base) for k in names}

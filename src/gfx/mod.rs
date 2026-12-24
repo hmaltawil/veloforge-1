@@ -9,6 +9,7 @@
 
 mod body;
 mod buildings;
+mod countryside;
 mod fields;
 mod figure;
 mod flora;
@@ -37,6 +38,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use terrain::{Built, FarData, Group, TerrainData, Worker, INSTANCE_STRIDE, KINDS, TERRAIN_STRIDE};
 
+use crate::scenery::Planting;
 use crate::world::{Scene, Sky, TimeOfDay, Weather};
 
 /// How much the 3D view asks of the graphics card.
@@ -333,6 +335,49 @@ fn other_look(l: &mut Look, time: TimeOfDay) {
     }
 }
 
+/// How the ground is painted with fields (`u_fields`): 0 not at all, 1 the
+/// patchwork beyond the verges, 2 the farmland scenery's own (`FARM`).
+fn fields_kind(spec: &crate::scenery::Spec) -> i32 {
+    match spec.planting {
+        Planting::Farmland => 2,
+        _ => spec.fields as i32,
+    }
+}
+
+/// The farmland's midsummer light, over what `look` set: a high clear sky
+/// by day, and an evening that turns the corn to gold.
+fn farm_look(l: &mut Look, time: TimeOfDay) {
+    match time {
+        TimeOfDay::Day => {
+            l.sky_anti = srgb(170, 202, 230);
+            l.sun_dir = dir(2.3, 0.56);
+            l.cloud_lit = [1.22, 1.16, 1.06];
+            l.cloud_dark = [0.56, 0.62, 0.74];
+            l.fog_falloff = 0.004;
+            l.grade = [0.28, 1.12, 0.18];
+            l.tint_light = [1.04, 1.01, 0.95];
+        }
+        TimeOfDay::Evening => {
+            l.sky_top = srgb(48, 84, 164);
+            l.sky_hor = srgb(255, 190, 122);
+            l.sky_anti = srgb(210, 164, 162);
+            l.sun_dir = dir(2.3, 0.2);
+            l.sun_col = [1.75, 1.0, 0.46];
+            l.cloud_lit = [1.6, 1.0, 0.66];
+            l.cloud_dark = [0.48, 0.38, 0.48];
+            l.disk = [60.0, 36.0, 14.0];
+            l.glow = 1.9;
+            l.exposure = 1.22;
+            l.fog = 0.0009;
+            l.fog_falloff = 0.005;
+            l.grade = [0.3, 1.06, 0.24];
+            l.tint_shadow = [0.96, 0.98, 1.06];
+            l.tint_light = [1.04, 1.0, 0.94];
+        }
+        TimeOfDay::Night => l.desat = 0.45,
+    }
+}
+
 /// The colour Otherworld answers in at `effort` (1 at threshold): cool when
 /// you ride easy, gold at threshold, red above it.
 fn pulse_colour(effort: f32) -> V3 {
@@ -447,6 +492,9 @@ fn look(s: Scenery, sky: Sky) -> Look {
     }
     if s.spec().otherworld {
         other_look(&mut l, sky.time);
+    }
+    if s.spec().planting == Planting::Farmland {
+        farm_look(&mut l, sky.time);
     }
     match sky.weather {
         Weather::Clear => {}
@@ -683,8 +731,9 @@ struct FrameData {
     look: Look,
     time: f32,
     origin: (f64, f64),
-    /// What the scenery has (`scenery.rs`): farmland, snow.
-    fields: bool,
+    /// What the scenery has (`scenery.rs`): farmland (1 a patchwork beyond
+    /// the verges, 2 the farmland scenery's own, `FARM`), snow.
+    fields: i32,
     paddies: bool,
     snowy: bool,
     water: f32,
@@ -1508,6 +1557,24 @@ impl GpuWorld {
             }
             k += 1;
         }
+        // The banners' frames, boards and stripes, and their lettering: in the
+        // farmland, oak beams, a dark green board and cream letters.
+        let farm = spec.planting == Planting::Farmland;
+        let (beam, board, stripe, letters) = if farm {
+            (
+                [0.2, 0.125, 0.07],
+                [0.02, 0.07, 0.045],
+                [0.62, 0.42, 0.12],
+                [0.85, 0.78, 0.6],
+            )
+        } else {
+            (
+                [0.03, 0.03, 0.035],
+                [0.02, 0.022, 0.028],
+                [0.72, 0.16, 0.03],
+                [0.82, 0.82, 0.8],
+            )
+        };
         for (ks, text) in route.banners(d - 10.0, d + 500.0) {
             let p = route.at(ks);
             let frame: &[f64] = if spec.otherworld { &[] } else { &[-1.0, 1.0] };
@@ -1518,8 +1585,9 @@ impl GpuWorld {
                     p.ele - 3.0,
                     p.z - side * 5.4 * p.heading.sin(),
                 );
-                posts
-                    .extend_from_slice(&[pos[0], pos[1], pos[2], 0.0, 0.3, 8.3, 0.03, 0.03, 0.035]);
+                posts.extend_from_slice(&[
+                    pos[0], pos[1], pos[2], 0.0, 0.3, 8.3, beam[0], beam[1], beam[2],
+                ]);
             }
             let centre = rp(p.x, p.ele + 3.9, p.z);
             if !spec.otherworld {
@@ -1530,9 +1598,9 @@ impl GpuWorld {
                     -p.heading as f32,
                     11.1,
                     1.2,
-                    0.02,
-                    0.022,
-                    0.028,
+                    board[0],
+                    board[1],
+                    board[2],
                 ]);
                 // An accent stripe along the banner's lower edge.
                 planks.extend_from_slice(&[
@@ -1542,9 +1610,9 @@ impl GpuWorld {
                     -p.heading as f32,
                     11.3,
                     0.1,
-                    0.72,
-                    0.16,
-                    0.03,
+                    stripe[0],
+                    stripe[1],
+                    stripe[2],
                 ]);
             }
             // The lettering on the banner's face, towards the riders coming.
@@ -1565,7 +1633,7 @@ impl GpuWorld {
                 lettering.mat = mesh::MAT_LAMP;
                 (1.3 * height, [0.3, 0.95, 0.88])
             } else {
-                (height, [0.82, 0.82, 0.8])
+                (height, letters)
             };
             lettering::paint(&mut lettering, &text, at, right, [0.0, 1.0, 0.0], size, col);
         }
@@ -1640,6 +1708,13 @@ impl GpuWorld {
                 }
                 prev = Some(pos);
             }
+        }
+
+        // --- hot-air balloons over the farmland -------------------------------
+        if spec.planting == Planting::Farmland
+            && matches!(scene.sky.weather, Weather::Clear | Weather::Cloudy)
+        {
+            loose.extend(self.balloons(route, d, &rp));
         }
 
         // --- birds wheeling over the road ahead ------------------------------
@@ -1764,7 +1839,7 @@ impl GpuWorld {
             look,
             time: self.time as f32,
             origin,
-            fields: route.scenery.spec().fields,
+            fields: fields_kind(spec),
             paddies: route.scenery.spec().paddies,
             snowy: route.scenery.spec().snow,
             water,
@@ -1834,6 +1909,34 @@ impl GpuWorld {
 }
 
 impl GpuWorld {
+    /// The farmland's balloons: two for every 2.2 km of road, each hanging
+    /// over its own part of the land and drifting slowly round it, however
+    /// the road is ridden. Those beyond 4.5 km shrink away into the haze.
+    fn balloons(&self, route: &Route, d: f64, rp: &dyn Fn(f64, f64, f64) -> V3) -> Vec<f32> {
+        let mut m = mesh::Mesh::default();
+        let here = route.at(d);
+        for k in 0..2 * (route.length / 2200.0).ceil() as i64 {
+            let pick = |n: i64| (terrain_hash(k, n, route.seed) % 1000) as f64 / 1000.0;
+            let p = route.at((k as f64 + pick(71)) * 1100.0);
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let lateral = side * (150.0 + 420.0 * pick(72));
+            let t = self.time * (0.006 + 0.004 * pick(73)) + pick(74) * 6.3;
+            let (x, z) = (
+                p.x + lateral * p.heading.cos() + 130.0 * t.sin(),
+                p.z - lateral * p.heading.sin() + 130.0 * (0.8 * t).cos(),
+            );
+            let far = (x - here.x).hypot(z - here.z) as f32;
+            let size = (0.95 + 0.35 * pick(75) as f32) * (1.0 - smoothstep(3600.0, 4500.0, far));
+            if size <= 0.01 {
+                continue;
+            }
+            let up = 95.0 + 150.0 * pick(76) + 6.0 * (t * 7.0).sin();
+            let turn = (self.time * 0.02) as f32 + 6.3 * pick(77) as f32;
+            countryside::balloon(&mut m, rp(x, p.ele + up, z), size, turn, k as usize);
+        }
+        m.v
+    }
+
     /// Otherworld's leviathans over the road ahead: one great one and its
     /// calf in each stretch of 1.6 km, swimming in a wide ring across it.
     fn leviathans(&self, route: &Route, d: f64, rp: &dyn Fn(f64, f64, f64) -> V3) -> Vec<f32> {
@@ -2348,7 +2451,7 @@ struct GlState {
     objects: Vec<Buffers>,
     /// All instances of the current terrain window, per kind; split into
     /// near and far each frame.
-    scattered: [Vec<f32>; KINDS],
+    scattered: Vec<Vec<f32>>,
     blobs: Option<Buffers>,
     rider_blob: Option<Buffers>,
     /// Distant trees' cards (one per kind of tree) and their pictures
@@ -3203,6 +3306,7 @@ impl GlState {
                     NOISE,
                     LIGHT,
                     GROUND_MAP,
+                    FARM,
                     MOUNTAIN_RIBS,
                     TERRAIN_FS,
                 ],
@@ -3218,6 +3322,7 @@ impl GlState {
                     NOISE,
                     LIGHT,
                     GROUND_MAP,
+                    FARM,
                     MOUNTAIN_RIBS,
                     TERRAIN_FS,
                 ],
@@ -3279,7 +3384,7 @@ impl GlState {
             self.compile_feedback(
                 gl,
                 "grass_tufts",
-                &[NOISE, WIND, GROUND_MAP, GRASS_TUFT_VS],
+                &[NOISE, WIND, GROUND_MAP, FARM, GRASS_TUFT_VS],
                 &[GRASS_TUFT_FS],
                 &["i_seed"],
                 &["t_base", "t_turn", "t_blade"],
@@ -3870,7 +3975,7 @@ impl GlState {
         self.lod_frame += 1;
         let frame = self.lod_frame;
         let mut states = std::mem::take(&mut self.tree_states);
-        let mut near: [Vec<f32>; KINDS] = Default::default();
+        let mut near: [Vec<f32>; KINDS] = std::array::from_fn(|_| Vec::new());
         let mut near_fade: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut far: [Vec<f32>; 2] = Default::default();
         let mut far_wall: Vec<f32> = Vec::new();
@@ -3934,6 +4039,7 @@ impl GlState {
             let object = &terrain::OBJECTS[kind];
             let small = matches!(object.group, Group::Bush | Group::Still);
             let building = object.group == Group::Building;
+            let rising = [terrain::HEDGE, terrain::SHEEP, terrain::COW].contains(&kind);
             for inst in list.as_chunks::<INSTANCE_STRIDE>().0 {
                 let rel = sub([inst[0], inst[1], inst[2]], f.cam);
                 let dist = len(rel);
@@ -3943,6 +4049,17 @@ impl GlState {
                 {
                     continue;
                 }
+                // Hedges and animals grow out of the ground (where they are
+                // a few pixels tall) rather than appear all at once.
+                let mut own = *inst;
+                if let (Some(to), true) = (object.draw_to, rising) {
+                    let k = 1.0 - smoothstep(0.72 * to, to, dist);
+                    own[5] *= k;
+                    if kind != terrain::HEDGE {
+                        own[4] *= k;
+                    }
+                }
+                let inst = &own;
                 // How far it reaches: trees carry their height, buildings
                 // only a scale (they are modelled in metres, up to about
                 // 12 m from their middle).
@@ -4535,7 +4652,7 @@ impl GlState {
             gl.bind_vertex_array(None);
             b.count = t.indices.len() as i32;
             self.tiles = t.tiles.clone();
-            self.scattered = t.instances.clone();
+            self.scattered = t.instances.to_vec();
             Self::set_instances(gl, self.blobs.as_mut().unwrap(), &t.shadows, 4);
 
             // The same heights as a texture, for planting grass on the GPU.
@@ -6326,6 +6443,7 @@ impl GlState {
                 p.f1(gl, "u_water", f.water);
                 p.f1(gl, "u_snow", f.snow);
                 p.f1(gl, "u_gust", f.look.wind);
+                p.i1(gl, "u_fields", f.fields);
                 gl.enable(glow::RASTERIZER_DISCARD);
                 // Pin the meadow to the world: the window's origin, in the
                 // shader's (x, -z) frame, split into whole patches and the
@@ -6430,7 +6548,7 @@ impl GlState {
                 let (vao, count) = (t.vao, t.count);
                 self.common(gl, "terrain", f);
                 let p = self.programs.get_mut("terrain").unwrap();
-                p.i1(gl, "u_fields", f.fields as i32);
+                p.i1(gl, "u_fields", f.fields);
                 p.i1(gl, "u_paddies", f.paddies as i32);
                 p.i1(gl, "u_snowy", f.snowy as i32);
                 p.i1(gl, "u_beach", f.sea as i32);
@@ -6448,7 +6566,7 @@ impl GlState {
                     let (fvao, fcount) = (far.vao, far.count);
                     self.common(gl, "terrain_far", f);
                     let p = self.programs.get_mut("terrain_far").unwrap();
-                    p.i1(gl, "u_fields", f.fields as i32);
+                    p.i1(gl, "u_fields", f.fields);
                     p.i1(gl, "u_paddies", f.paddies as i32);
                     p.i1(gl, "u_snowy", f.snowy as i32);
                     p.i1(gl, "u_beach", f.sea as i32);
@@ -7030,7 +7148,7 @@ mod tests {
                 // Its place in the list, for the released land shader the
                 // lab compares with; this build's takes the three below.
                 "scenery": Scenery::ALL.iter().position(|&s| s == r.scenery),
-                "fields": r.scenery.spec().fields,
+                "fields": fields_kind(r.scenery.spec()),
                 "paddies": r.scenery.spec().paddies,
                 "snowy": r.scenery.spec().snow,
                 "origin": [win.ox, win.oz],

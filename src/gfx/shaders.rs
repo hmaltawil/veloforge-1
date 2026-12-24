@@ -110,6 +110,48 @@ vec3 grass_albedo(float n1) {
 }
 "#;
 
+/// The farmland and hills scenery's patchwork of fields (after `NOISE`),
+/// for the ground and for the crops that stand on it; worked out the same
+/// way in `terrain/farmland.rs`.
+pub const FARM: &str = r#"
+const int WHEAT = 1;
+const int BARLEY = 2;
+const int RAPESEED = 3;
+const int LAVENDER = 4;
+const int GREEN_CROP = 5;
+const int PASTURE = 6;
+const int HAY = 7;
+const int STUBBLE = 8;
+// What grows at `w`; how far the field's nearest edge is, and where `w` is
+// across its rows (metres).
+int farm_field(vec2 w, out float edge, out float across) {
+    w += vec2(11.0 * sin(w.y * 0.0131) + 6.0 * sin(w.y * 0.031),
+              11.0 * sin(w.x * 0.0117) + 5.0 * sin(w.x * 0.029));
+    vec2 q = vec2(0.94 * w.x - 0.34 * w.y, 0.34 * w.x + 0.94 * w.y);
+    across = q.y;
+    q /= vec2(170.0, 115.0);
+    float row = floor(q.y);
+    q.x += fract(0.618 * row);
+    vec2 cell = vec2(floor(q.x), row);
+    vec2 f = q - cell;
+    edge = min(min(f.x, 1.0 - f.x) * 170.0, min(f.y, 1.0 - f.y) * 115.0);
+    float id = hash12(cell + 3.7);
+    return id < 0.24 ? WHEAT : id < 0.34 ? BARLEY : id < 0.47 ? RAPESEED : id < 0.55 ? LAVENDER
+         : id < 0.63 ? GREEN_CROP : id < 0.82 ? PASTURE : id < 0.91 ? HAY : STUBBLE;
+}
+// The colour of a crop's heads, seen as a field.
+vec3 crop_heads(int crop) {
+    return crop == WHEAT ? vec3(0.5, 0.335, 0.085) : crop == BARLEY ? vec3(0.5, 0.43, 0.17)
+         : crop == RAPESEED ? vec3(0.62, 0.52, 0.02) : crop == LAVENDER ? vec3(0.2, 0.13, 0.42)
+         : vec3(0.075, 0.175, 0.03);
+}
+// How thick the poppies stand here (0 to 1): in drifts, along the edges of
+// the corn more than in it. `patches` is the ground's middle noise.
+float poppies(float patches, float edge) {
+    return smoothstep(0.56, 0.78, patches + 0.16 * smoothstep(26.0, 3.0, edge));
+}
+"#;
+
 /// The ground's large-scale noise, worked out once per terrain window
 /// (`GROUND_MAP_FS`) instead of for every pixel, every frame (after `NOISE`).
 pub const GROUND_MAP: &str = r#"
@@ -662,7 +704,60 @@ void main() {
     // How much of here is the open water of a flooded paddy.
     float paddy = 0.0;
 
-    if (u_fields != 0) {
+    // How much ground a pixel spans.
+    vec2 span = fwidth(w);
+    if (u_fields == 2) {
+        // Farmland: the crops up to the verge (`FARM`).
+        float mask = smoothstep(0.93, 0.985, n.y) * (1.0 - smoothstep(0.12, 0.35, v_forest))
+            * smoothstep(9.5, 12.5, v_dist)
+            // Yards round the buildings: the land there has less than no forest.
+            * smoothstep(-0.7, -0.3, v_forest);
+        if (mask > 0.0) {
+            float edge, across;
+            int crop = farm_field(w, edge, across);
+            // What is finer across than a pixel fades out before it shimmers.
+            float px = dot(span, vec2(0.34, 0.94));
+            float fine = detail * (1.0 - smoothstep(0.25, 0.7, px));
+            // The rows close by, and the tractor's two tracks every 24 m,
+            // which show from far off.
+            float rows = sin(across * 4.2);
+            float tram = abs(abs(fract(across / 24.0) - 0.5) * 24.0 - 0.9);
+            tram = smoothstep(0.42 + px, 0.2, tram) * min(1.0, 0.45 / max(px, 0.01));
+            vec3 c;
+            if (crop <= GREEN_CROP) {
+                c = crop_heads(crop) * (0.8 + 0.3 * n2 + 0.12 * n3);
+                if (crop == LAVENDER) {
+                    // Rounded rows of flowers, grey-green earth between.
+                    float bush = 0.5 + 0.5 * sin(across * 3.5);
+                    float show = 1.0 - smoothstep(0.4, 0.9, px);
+                    c = mix(c, vec3(0.13, 0.14, 0.07), (1.0 - bush) * 0.75 * show);
+                    tram = 0.0;
+                } else {
+                    c *= 1.0 + 0.09 * rows * fine;
+                    if (crop != GREEN_CROP && crop != RAPESEED) {
+                        float red = poppies(mapped ? gm.b : fbm3(w * 0.021 + 9.0), edge);
+                        // (Close by they stand in it themselves.)
+                        c = mix(c, vec3(0.55, 0.045, 0.02), red * 0.2 * (1.0 - near));
+                    }
+                }
+                c = mix(c, vec3(0.2, 0.15, 0.075), tram * 0.75);
+            } else if (crop == PASTURE) {
+                c = mix(grass, vec3(0.12, 0.215, 0.04), 0.5);
+            } else if (crop == HAY) {
+                // Mown in stripes, up the field and down it.
+                float stripe = smoothstep(-0.25, 0.25, sin(across * 0.785));
+                stripe = mix(stripe, 0.5, smoothstep(2.0, 5.0, px));
+                c = mix(vec3(0.17, 0.235, 0.05), vec3(0.25, 0.28, 0.085), stripe) * (0.8 + 0.35 * n2);
+            } else {
+                // Stubble, gold in lines.
+                c = vec3(0.48, 0.36, 0.14) * (0.76 + 0.3 * n2 + 0.12 * n3) * (1.0 + 0.12 * rows * fine);
+            }
+            // A grassy balk round each field, darker under its hedge.
+            float balk = smoothstep(2.9, 1.7, edge);
+            c = mix(c, mix(grass, vec3(0.035, 0.075, 0.018), smoothstep(1.7, 0.9, edge) * 0.8), balk);
+            col = mix(col, c, mask);
+        }
+    } else if (u_fields != 0) {
         // Farmland: a patchwork of fields with crop rows and hedges.
         float flat_ground = smoothstep(0.93, 0.985, n.y);
         float open_land = 1.0 - smoothstep(0.12, 0.35, v_forest);
@@ -1210,6 +1305,13 @@ void main() {
     // Smoke (material 8): each puff carries where it leaves the chimney
     // (in its normal) and when (in its colour), and rises, drifts, swells
     // and thins away, over and over.
+    // A windmill's sails (material 0.05), turning about their hub.
+    if (a_mat > 0.01 && a_mat < 0.1) {
+        float a = -u_obj_time * 0.75 - i_pos_rot.w * 5.0;
+        mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
+        ap.xy = turn * (ap.xy - vec2(0.0, 13.6)) + vec2(0.0, 13.6);
+        an.xy = turn * an.xy;
+    }
     if (a_mat > 7.5 && a_mat < 9.5) {
         float t = fract(u_obj_time * 0.07 + a_col.r);
         float size = (0.45 + 1.7 * t) * (1.0 - smoothstep(0.65, 1.0, t));
@@ -1334,7 +1436,10 @@ void main() {
         float fres = 0.04 + 0.96 * pow(1.0 - max(dot(view, n), 0.0), 5.0);
         lit += u_sun_col * vis * (0.06 + gloss * 0.9) * pow(max(dot(n, h), 0.0), 30.0 + gloss * 90.0);
         lit += sky_color(reflect(-view, n)) * fres * gloss * 0.35;
-        if (v_mat > 1.1 && v_mat < 1.5) {
+        if (v_mat > 1.35 && v_mat < 1.5) {
+            // A balloon's cloth: lit through by its burner after dark.
+            lit += v_col * vec3(1.5, 0.9, 0.5) * u_night * 0.4;
+        } else if (v_mat > 1.1 && v_mat < 1.5) {
             // Paper screens: matt by day, lit warm from inside after dark.
             lit += vec3(1.0, 0.7, 0.36) * u_night * 0.8;
         } else if (v_mat > 0.5 && v_mat < 1.5) {
@@ -1579,10 +1684,11 @@ uniform float u_snow;
 uniform float u_gust;
 uniform vec2 u_shift;   // the terrain window's origin, modulo the patch
 uniform vec2 u_lap;     // ... and in whole patches
+uniform int u_fields;   // 2: farmland, its crops standing in the fields (`FARM`)
 uniform float u_outer;  // 0: the dense patch; 1: the sparse grass around and under it
 out vec4 t_base;   // the tuft's foot, and its size (0: not drawn)
 out vec4 t_turn;   // cosine and sine of its angle, its bend in the wind, random
-out vec4 t_blade;  // the colour of its blades
+out vec4 t_blade;  // the colour of its blades, and which crop it is (0: grass)
 
 vec4 ground(vec2 xz) {
     vec2 g = vec2(xz.x + u_hmap.x, u_hmap.x - xz.y) / u_hmap.y;
@@ -1622,6 +1728,31 @@ void main() {
     float steep = length(vec2(gx.x - g.x, gz.x - g.x)) * 0.5;
     float rnd = fract(i_seed.w + again);
     float size = (0.55 + 0.9 * rnd);
+    int crop = 0;
+    float field_edge = 0.0, across = 0.0;
+    if (u_fields == 2) {
+        vec2 fw = vec2(xz.x + u_origin.x, -xz.y + u_origin.y);
+        float mask = (1.0 - smoothstep(0.12, 0.35, g.z)) * smoothstep(9.5, 12.5, g.y)
+            * smoothstep(0.38, 0.2, steep) * smoothstep(-0.7, -0.3, g.z);
+        if (mask > 0.5) crop = farm_field(fw, field_edge, across);
+        if (crop > 0) {
+            // Corn stands level and as high as your waist; grazed and mown
+            // fields are short; the balks between them are left to grow.
+            float in_field = smoothstep(1.8, 2.8, field_edge);
+            float stand = crop == WHEAT || crop == BARLEY ? 1.35 + 0.2 * rnd
+                        : crop == RAPESEED ? 1.45 + 0.35 * rnd
+                        : crop == LAVENDER ? 0.95 + 0.2 * rnd
+                        : crop == GREEN_CROP ? 0.95 + 0.25 * rnd
+                        : crop == PASTURE ? 0.35 + 0.3 * rnd
+                        : 0.2 + 0.15 * rnd;
+            // None in the tractor's tracks, nor between rows of lavender.
+            float tram = abs(abs(fract(across / 24.0) - 0.5) * 24.0 - 0.9);
+            if (crop <= RAPESEED) stand *= smoothstep(0.15, 0.5, tram);
+            if (crop == LAVENDER) stand *= smoothstep(-0.35, 0.2, sin(across * 3.5));
+            size = mix(size * 1.1, stand, in_field);
+            if (in_field < 0.5) crop = 0;
+        }
+    }
     // No grass on the road, in water, on rock or snow, or far away.
     size *= smoothstep(u_patch * 0.5, u_patch * 0.34, length(rel));
     if (u_outer > 0.5) {
@@ -1648,7 +1779,8 @@ void main() {
     vec2 w = vec2(xz.x + u_origin.x, -xz.y + u_origin.y);
     // The meadow's colour noise, from the ground map where there is one.
     vec3 gm;
-    float n1 = ground_map(vec3(xz.x, 0.0, xz.y), gm) ? gm.r : fbm(w * 0.012);
+    bool mapped = ground_map(vec3(xz.x, 0.0, xz.y), gm);
+    float n1 = mapped ? gm.r : fbm(w * 0.012);
     // Only a few tips show through the snow.
     size *= 1.0 - 0.93 * smoothstep(u_snow - 45.0, u_snow - 5.0, g.x + n1 * 90.0);
     // Little grows on the scree below the snow line.
@@ -1678,6 +1810,32 @@ void main() {
     t_base = vec4(base, seen && size > 0.01 ? size : 0.0);
     t_turn = vec4(cos(turn), sin(turn), sway, rnd);
     t_blade = vec4(grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd), 0.0);
+    if (u_fields == 2) {
+        // The crop's stems, and which heads they carry (`GRASS_VS`): 9 for
+        // poppies, 10 for the verges' wild flowers.
+        float drift = poppies(mapped ? gm.b : 0.5, crop > 0 ? field_edge : 3.0);
+        float pick = fract(rnd * 13.7);
+        t_blade.w = float(crop);
+        if (crop == WHEAT || crop == BARLEY) {
+            t_blade.rgb = crop_heads(crop) * (0.8 + 0.35 * rnd);
+            if (pick < drift * 0.5) t_blade.w = 9.0;
+        } else if (crop == RAPESEED) {
+            t_blade.rgb = vec3(0.13, 0.2, 0.035) * (0.8 + 0.4 * rnd);
+        } else if (crop == LAVENDER) {
+            t_blade.rgb = vec3(0.12, 0.15, 0.08) * (0.8 + 0.4 * rnd);
+        } else if (crop == GREEN_CROP) {
+            t_blade.rgb = crop_heads(crop) * (0.8 + 0.4 * rnd);
+        } else if (crop == STUBBLE) {
+            t_blade.rgb = vec3(0.46, 0.35, 0.14) * (0.8 + 0.35 * rnd);
+        } else if (crop == PASTURE) {
+            t_blade.rgb = mix(t_blade.rgb, vec3(0.12, 0.215, 0.04), 0.6);
+        } else if (crop == HAY) {
+            t_blade.rgb = mix(vec3(0.17, 0.235, 0.05), vec3(0.25, 0.28, 0.085),
+                              smoothstep(-0.25, 0.25, sin(across * 0.785))) * (0.95 + 0.25 * rnd);
+        } else if (crop == 0) {
+            t_blade.w = pick < 0.15 + 0.85 * drift ? 9.0 : 10.0;
+        }
+    }
 }
 "#;
 
@@ -1713,11 +1871,17 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
-    vec3 p = a_pos * vec3(0.5, 0.42, 0.5) * vec3(1.0, size, 1.0);
+    int crop = int(i_blade.w + 0.5);
+    vec3 ap = a_pos;
+    // Wild flowers: a seed head's tip drawn in, to a petal's length.
+    if (crop >= 6 && a_col.b > 0.1005 && a_col.b < 0.102) ap *= vec3(0.87, 0.81, 0.87);
+    vec3 p = ap * vec3(0.5, 0.42, 0.5) * vec3(1.0, size, 1.0);
     float c = i_turn.x;
     float s = i_turn.y;
     p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
-    float bend = a_pos.y * a_pos.y * i_turn.z;
+    float bend = ap.y * ap.y * i_turn.z;
+    // (Short grass, grazed or mown, has less for the wind to take hold of.)
+    if (crop > 0) bend *= min(1.0, size);
     p.x += bend;
     p.z += bend * 0.6;
     // A blade leaning over keeps its length, so its tip comes down rather
@@ -1731,7 +1895,19 @@ void main() {
     v_h = a_pos.y;
     float rnd = i_turn.w;
     vec3 blade = i_blade.rgb;
-    if (a_col.r < -1.5) {
+    if (crop > 0 && (a_col.r < -1.5 || a_col.r >= 0.0)) {
+        // Farmland: the crop's own heads, poppies in the corn and by the
+        // road, daisies, cornflowers and buttercups in the verges.
+        vec3 wild = rnd < 0.4 ? vec3(0.66, 0.65, 0.6) : (rnd < 0.68 ? vec3(0.07, 0.13, 0.55)
+                  : (rnd < 0.88 ? vec3(0.66, 0.48, 0.03) : vec3(0.45, 0.16, 0.5)));
+        v_col = crop == 9 ? vec3(0.66, 0.045, 0.02) : crop >= 6 ? wild
+              : crop == 3 ? vec3(0.74, 0.62, 0.02) : crop == 4 ? vec3(0.27, 0.17, 0.55)
+              : crop == 5 ? blade * 1.25 : blade * vec3(1.2, 1.15, 1.05);
+    } else if (crop == 3 || crop == 4) {
+        // Rape and lavender: green stems, their upper halves in flower.
+        vec3 heads = crop == 3 ? vec3(0.68, 0.57, 0.02) : vec3(0.24, 0.15, 0.5);
+        v_col = mix(blade * 0.6, heads * (0.85 + 0.3 * rnd), smoothstep(0.35, 0.62, a_pos.y));
+    } else if (a_col.r < -1.5) {
         // Flower heads: the kind is chosen per tuft.
 #ifdef OTHERWORLD
         v_col = rnd < 0.4 ? vec3(0.7, 0.55, 0.42) : (rnd < 0.7 ? vec3(0.62, 0.16, 0.34) : vec3(0.3, 0.6, 0.62));
