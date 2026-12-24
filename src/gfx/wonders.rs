@@ -4,6 +4,7 @@
 //! from kilometres away, beyond the land window), from the route's seed, so
 //! they stay where they are however it is ridden.
 
+use super::landmarks;
 use super::otherworld as ow;
 use super::terrain::{Near, RouteGeo};
 use std::f64::consts::TAU;
@@ -19,9 +20,21 @@ pub const GATE: usize = SPIRE_FAR + SHAPES;
 pub const GREAT: usize = GATE + 1;
 pub const FILM: usize = GREAT + 1;
 pub const FALL: usize = FILM + 1;
-pub const MODELS: usize = FALL + 1;
-/// How many of them are solid (the rest are drawn see-through, last).
+/// How many of the models are Otherworld's; the rest are Japan's
+/// (`landmarks.rs`), all solid.
+pub const OTHERS: usize = FALL + 1;
+/// How many of Otherworld's are solid (the rest are drawn see-through,
+/// last).
 pub const SOLID: usize = FILM;
+pub const GREAT_TORII: usize = OTHERS;
+pub const ROAD_GATE: usize = OTHERS + 1;
+pub const LANE_GATE: usize = OTHERS + 2;
+pub const FESTOON: usize = OTHERS + 3;
+pub const PINE_ISLE: usize = OTHERS + 4;
+pub const BOAT: usize = OTHERS + 5;
+pub const LANTERNS: usize = OTHERS + 6;
+pub const CASTLE: usize = OTHERS + 7;
+pub const MODELS: usize = OTHERS + 8;
 
 /// The model of number `k`.
 pub fn model(k: usize) -> super::mesh::Mesh {
@@ -34,7 +47,15 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         GATE => ow::gate(),
         GREAT => ow::great_ring(),
         FILM => ow::gate_film(),
-        _ => ow::fall(),
+        FALL => ow::fall(),
+        GREAT_TORII => landmarks::great_torii(),
+        ROAD_GATE => landmarks::road_gate(),
+        LANE_GATE => landmarks::lane_gate(),
+        FESTOON => landmarks::festoon(),
+        PINE_ISLE => landmarks::pine_isle(),
+        BOAT => landmarks::boat(),
+        LANTERNS => landmarks::floating_lanterns(),
+        _ => landmarks::castle(),
     }
 }
 
@@ -62,12 +83,32 @@ impl Wonder {
             None
         }
     }
+
+    /// How far off it is still drawn (m).
+    pub fn seen_to(&self) -> f32 {
+        match self.model {
+            FESTOON => 650.0,
+            LANE_GATE => 1400.0,
+            LANTERNS => 1100.0,
+            BOAT => 2200.0,
+            PINE_ISLE => 4500.0,
+            _ => 7000.0,
+        }
+    }
+
+    /// How far round it no tree may stand (m; 0: as near as you like).
+    pub fn clearing(&self) -> f64 {
+        match self.model {
+            CASTLE => 0.9 * self.reach as f64,
+            _ => 0.0,
+        }
+    }
 }
 
-struct Rng(u64);
+pub(super) struct Rng(u64);
 
 impl Rng {
-    fn new(a: i64, b: i64, seed: u64) -> Rng {
+    pub(super) fn new(a: i64, b: i64, seed: u64) -> Rng {
         let mut h = seed ^ 0x9E37_79B9_7F4A_7C15;
         for v in [a as u64, b as u64] {
             h = (h ^ v).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -77,7 +118,7 @@ impl Rng {
         }
         Rng(h | 1)
     }
-    fn next(&mut self) -> f64 {
+    pub(super) fn next(&mut self) -> f64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -331,13 +372,13 @@ mod tests {
             count(ISLE, ISLE_FAR),
             count(SPIRE, SPIRE_FAR),
             count(GATE, GREAT),
-            count(FALL, MODELS)
+            count(FALL, OTHERS)
         );
         assert_eq!(count(GREAT, FILM), 1);
         assert!((5..=16).contains(&count(GATE, GREAT)));
         assert!((20..200).contains(&count(ISLE, ISLE_FAR)));
         assert!((40..500).contains(&count(SPIRE, SPIRE_FAR)));
-        assert!(count(FALL, MODELS) > 8);
+        assert!(count(FALL, OTHERS) > 8);
     }
 
     /// Nothing solid stands on any stretch of road or hangs low over one, but

@@ -19,6 +19,11 @@ pub const MAT_CRYSTAL: f32 = 2.25;
 pub const MAT_GLOSS: f32 = 3.0;
 pub const MAT_REFLECTOR: f32 = 4.0;
 pub const MAT_LEAF: f32 = 5.0;
+/// Sprays (`japanese.rs`): leaf or blossom on a flat card, whose material
+/// runs from this in its middle to `SPRAY + SPRAY_EDGE` at its rim, so the
+/// shader can cut its outline ragged.
+pub const SPRAY: f32 = 5.4;
+pub const SPRAY_EDGE: f32 = 0.2;
 /// Cloth: matt, with a soft sheen.
 pub const MAT_FABRIC: f32 = 7.0;
 /// Chimney smoke, which the object shader moves (see `OBJECT_VS`).

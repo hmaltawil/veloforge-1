@@ -1,0 +1,205 @@
+//! Japan's own light and colour: the parts of the shared shaders
+//! (`shaders.rs`) that are its own (`#ifdef JAPAN` there) use the pieces
+//! here. Its programs are built the first time it is ridden, and change
+//! places with the shared ones while it is (`enter_world`).
+
+/// Goes before a shared shader to turn on its Japanese parts.
+pub const JAPAN: &str = "#define JAPAN\n";
+
+/// The flower beds beside the road, the same for the ground they colour
+/// (`TERRAIN_FS`) and the grass that grows there (`GRASS_TUFT_VS`), after
+/// `NOISE`: moss phlox in winding bands of pinks and white, and rape in
+/// yellow strips along the verge. `w` is the place in the world, `dist`
+/// its distance from the road. The colour, and how much of it there is;
+/// `tall` is 1 for rape, whose stems stand over the grass.
+pub const FLOWER_BEDS: &str = r#"
+vec4 flower_bed(vec2 w, float dist, out float tall) {
+    tall = 0.0;
+    if (dist < 5.4 || dist > 31.0) return vec4(0.0);
+    float strip = smoothstep(0.6, 0.64, vnoise_hash(w * 0.0062 + 12.3))
+        * smoothstep(5.5, 6.3, dist)
+        * smoothstep(12.0, 10.6, dist + 1.6 * vnoise_hash(w * 0.3));
+    if (strip > 0.5) {
+        tall = 1.0;
+        return vec4(0.68, 0.5, 0.02, strip);
+    }
+    float beds = 0.75 * vnoise_hash(w * 0.0125 + 31.7) + 0.25 * vnoise_hash(w * 0.06 + 3.1);
+    float here = smoothstep(0.575, 0.595, beds)
+        * smoothstep(7.0, 8.4, dist)
+        * smoothstep(30.5, 26.0, dist + 3.0 * vnoise_hash(w * 0.11));
+    if (here <= 0.0) return vec4(0.0);
+    // Bands that follow the bed's own shape, each a kind of its own.
+    float band = beds * 30.0 + 0.5 * vnoise_hash(w * 0.21);
+    float kind = hash12(vec2(floor(band), 7.0));
+    vec3 c = kind < 0.3 ? vec3(0.62, 0.1, 0.33)
+           : kind < 0.55 ? vec3(0.74, 0.3, 0.5)
+           : kind < 0.78 ? vec3(0.78, 0.66, 0.74)
+           : vec3(0.42, 0.24, 0.62);
+    return vec4(c, here);
+}
+"#;
+
+/// The volcano's cone, for the distant land and the mountains beyond it
+/// (after `NOISE`), and the light that falls through the cherries.
+pub const VOLCANO: &str = r#"
+uniform vec3 u_volcano;  // its summit's place (east, north), and its foot's height
+// Its colour at `w`, `y` high, and how much of it this is: forest at its
+// foot, then dark bare rock, then snow reaching down in long streaks between
+// the ribs, none of them ending at one height. Turns `n` with the ribs.
+vec4 volcano_cone(vec2 w, float y, inout vec3 n) {
+    vec2 from = w - u_volcano.xy;
+    float r = length(from);
+    float up = y - u_volcano.z;
+    float on = smoothstep(7600.0, 6000.0, r) * smoothstep(140.0, 420.0, up);
+    if (on <= 0.0) return vec4(0.0);
+    float a = atan(from.y, from.x);
+    // Ribs finer than a pixel (where a flank turns away) fade to their
+    // average.
+    float wide = min(fwidth(a), 1.0);
+    vec3 f = smoothstep(vec3(0.9), vec3(0.3), wide * vec3(14.0, 37.0, 90.0));
+    float streak = 0.5 * mix(0.5, vnoise(vec2(a * 14.0 + 40.0, r * 0.0006)), f.x)
+        + 0.3 * mix(0.5, vnoise(vec2(a * 37.0 + 90.0, r * 0.0011)), f.y)
+        + 0.2 * mix(0.5, vnoise(vec2(a * 90.0 + 200.0, r * 0.002)), f.z);
+    vec3 wood = vec3(0.034, 0.062, 0.034) * (0.75 + 0.5 * streak);
+    vec3 bare = mix(vec3(0.06, 0.07, 0.1), vec3(0.12, 0.12, 0.15), streak);
+    vec3 c = mix(wood, bare, smoothstep(520.0, 1050.0, up + 500.0 * (streak - 0.5)));
+    c = mix(c, vec3(0.88, 0.91, 0.97) * (0.9 + 0.16 * streak),
+            smoothstep(1180.0, 1330.0, up + 1100.0 * (streak - 0.5)));
+    n = normalize(n + vec3(-from.y, 0.0, -from.x) / max(r, 1.0) * (streak - 0.5) * 0.7 * f.x);
+    return vec4(c, on);
+}
+"#;
+
+/// Sun through the cherries' crowns in flecks, drifting as they stir.
+pub const DAPPLE: &str = r#"
+float dapple(vec2 w) {
+    vec2 q = w + 0.12 * vec2(sin(u_time * 0.9 + w.y * 0.4), cos(u_time * 0.7 + w.x * 0.4));
+    float v = 0.55 * vnoise(q * 0.85 + 3.0) + 0.45 * vnoise(q * 2.4 + 11.0);
+    return smoothstep(0.52, 0.7, v) * 0.85;
+}
+"#;
+
+/// Japan's leaves and blossom (after `LIGHT`), for the trees' meshes and
+/// their cards.
+pub const JAPAN_LEAVES: &str = r#"
+// How much of a leaf's colour is blossom: pink, paler than it is green.
+float blossom(vec3 c) {
+    return smoothstep(0.08, 0.16, (min(c.r, c.b) - c.g) / max(c.r, 1.0e-4)) * step(0.05, c.g);
+}
+// Sprays of leaf or blossom, finer than the mesh: how light each is, and
+// (in `n`) which way it faces. `gn` is the way the triangle itself faces.
+float sprays(vec3 p, vec3 gn, float near, float bloom, inout vec3 n) {
+    vec2 w = world_xz(p);
+    vec3 a = abs(gn);
+    vec2 uv = a.y > a.x && a.y > a.z ? w : (a.x > a.z ? vec2(w.y, p.y) : vec2(w.x, p.y));
+    float big = vnoise(uv * 3.1);
+    float mid = vnoise(uv * 8.7 + big * 1.7);
+    float fine = vnoise(uv * 21.0 + 4.1);
+    float s = 0.38 * big + 0.36 * mid + 0.26 * fine;
+    n = normalize(n + (vec3(mid, big, fine) - 0.5) * vec3(1.1, 0.8, 1.1) * near);
+    return s;
+}
+// Blossom lets the light through: bright on the sunny side, glowing pink
+// against the sun, never dark in the shade; and after dark the lanterns
+// under the trees light it from below, up to a few metres.
+vec3 blossom_light(vec3 col, vec3 n, vec3 view, float vis, vec3 lamp) {
+    float wrap = max((dot(n, u_sun) + 0.7) / 1.7, 0.0);
+    float through = mix(vis, 1.0, 0.62);
+    vec3 amb = mix(ambient(n), ambient(vec3(0.0, 1.0, 0.0)), 0.7) * 1.8;
+    // (Light bounced from blossom to blossom, not the sky's blue.)
+    amb = mix(amb, vec3(dot(amb, vec3(0.3, 0.45, 0.25))) * vec3(1.2, 1.02, 0.96), 0.88);
+    vec3 lit = col * (u_sun_col * wrap * through * 1.35 + amb);
+    float back = pow(max(dot(view, -u_sun), 0.0), 3.0);
+    lit += col * vec3(1.15, 0.9, 1.0) * u_sun_col * vis * back * 0.8;
+    lit += col * vec3(1.0, 0.56, 0.34) * u_night * 0.13 * (1.15 - 0.85 * n.y);
+    return lit + col * lamp;
+}
+"#;
+
+/// What drifts in the air: petals by day (thick under the cherries, a few
+/// elsewhere), and fireflies low over the meadows after dark. Drawn from
+/// the rain's seeds.
+pub const PETAL_VS: &str = r#"
+in vec2 a_corner;
+in vec4 i_seed;
+uniform mat4 u_vp;
+uniform vec3 u_cam;
+uniform vec3 u_right;
+uniform float u_petals;  // how thick they fall here, 0 to 1
+uniform float u_dark;    // 1: fireflies
+uniform float u_foot;    // how high the road is
+out vec2 v_q;
+out vec3 v_at;
+out float v_fade;
+out float v_kind;
+void main() {
+    float r = i_seed.w;
+    float t = u_time;
+    vec3 box = u_dark > 0.5 ? vec3(64.0, 5.0, 64.0) : vec3(34.0, 11.0, 34.0);
+    vec3 drift;
+    if (u_dark > 0.5) {
+        drift = vec3(sin(t * (0.3 + 0.3 * r) + r * 60.0), 0.35 * sin(t * (0.5 + r) + r * 31.0),
+                     cos(t * (0.26 + 0.3 * r) + r * 17.0)) * 1.6;
+    } else {
+        drift = vec3(1.3 + 0.5 * r, -(0.55 + 0.5 * fract(r * 5.3)), 0.5 - 0.4 * r) * t;
+        drift += vec3(sin(t * (0.9 + r) + r * 60.0), 0.25 * sin(t * (1.7 + r) + r * 31.0),
+                      cos(t * (0.8 + r) + r * 17.0)) * 0.45;
+    }
+    // Pinned to the world, so riding past them they stay where they float.
+    vec3 mid = vec3(u_cam.x, u_foot + box.y * 0.5, u_cam.z);
+    vec3 here = vec3(mid.x + mod(u_origin.x, box.x), 0.0, mid.z - mod(u_origin.y, box.z));
+    vec3 rel = mod(i_seed.xyz * box + drift - here, box) - box * 0.5;
+    vec3 p = mid + rel;
+    float dist = length(p - u_cam);
+    v_kind = fract(r * 13.7);
+    float spin = t * (2.0 + 3.0 * r) + r * 90.0;
+    float shown = fract(r * 77.7) < u_petals ? 1.0 : 0.0;
+    vec2 q = vec2(a_corner.x, a_corner.y * 2.0 - 1.0);
+    float size;
+    if (u_dark > 0.5) {
+        size = 0.045 * (1.0 + dist * 0.03);
+        v_fade = smoothstep(31.0, 22.0, dist) * smoothstep(2.0, 5.0, dist)
+            * smoothstep(0.1, 0.9, sin(t * (0.7 + 0.8 * r) + r * 80.0));
+        p += (u_right * q.x + vec3(0.0, 1.0, 0.0) * q.y) * size * shown;
+    } else {
+        // A petal turning over and over as it falls.
+        size = 0.017 + 0.011 * fract(r * 7.3);
+        size *= 1.0 + dist * 0.03;
+        float c = cos(spin), s = sin(spin);
+        vec2 e = vec2(c * q.x - s * q.y, s * q.x + c * q.y) * vec2(1.0, 0.3 + 0.45 * abs(cos(spin * 0.7)));
+        p += (u_right * e.x + vec3(0.0, 1.0, 0.0) * e.y) * size * shown;
+        v_fade = smoothstep(17.0, 13.0, dist) * smoothstep(2.0, 3.6, dist);
+    }
+    v_q = q;
+    v_at = p;
+    gl_Position = u_vp * vec4(p, 1.0);
+}
+"#;
+
+pub const PETAL_FS: &str = r#"
+uniform float u_dark;
+in vec2 v_q;
+in vec3 v_at;
+in float v_fade;
+in float v_kind;
+out vec4 frag;
+void main() {
+    float d = dot(v_q, v_q);
+    vec3 c;
+    float a;
+    if (u_dark > 0.5) {
+        a = max(exp(-d * 4.0) - 0.02, 0.0) * v_fade;
+        c = mix(vec3(0.5, 1.0, 0.12), vec3(0.95, 1.0, 0.25), v_kind) * 1.7;
+    } else {
+        a = smoothstep(1.0, 0.7, d) * v_fade;
+        vec3 view = normalize(u_cam - v_at);
+        float back = pow(max(dot(view, -u_sun), 0.0), 3.0);
+        vec3 col = mix(vec3(0.88, 0.46, 0.6), vec3(0.92, 0.7, 0.78), v_kind);
+        c = col * (u_sun_col * (0.7 + 0.6 * back) + ambient(vec3(0.0, 1.0, 0.0)));
+        c += col * vec3(1.0, 0.6, 0.38) * u_night * 0.1;
+    }
+    if (a <= 0.01) discard;
+    if (u_encode > 0.5) c = tonemap(c);
+    frag = vec4(c, a);
+}
+"#;

@@ -219,6 +219,13 @@ the Release workflow run and look again a few minutes later.
   the others get `#ifdef OTHERWORLD` parts. Its rings of light follow the
   pedals (`u_pulse`), so `VELOFORGE_STILL` pictures don't show them: use
   `--demo --km` (`--route halo` is its built-in route)
+- `src/gfx/landmarks.rs`, `japan_shaders.rs`: the Japan scenery's great
+  things, placed along the whole route (the gate in the lake, lanes of
+  gates, cherry avenues, bamboo, castle, islands, boats, lanterns;
+  `stretches` says which piece of road is which), and its shader parts
+  (petals, blossom, flower beds, the volcano's snow). The shared shaders
+  have `#ifdef JAPAN` parts, built the first time it is ridden, as
+  Otherworld's are
 - `src/gfx/figure.rs`: the rider and the race bike, textured models read from
   `assets/figures` and bent by bones on the graphics card (`FIGURE_VS`,
   `FIGURE_FS`), and the colours they are painted in; `src/gfx/body.rs` is

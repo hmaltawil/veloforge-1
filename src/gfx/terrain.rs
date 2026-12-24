@@ -4,6 +4,7 @@
 
 use super::fields;
 use super::flora::{Cover, Palette, Spot};
+use super::landmarks::{self, Stretch};
 use super::mountains;
 use super::wonders::{self, Wonder};
 use crate::route::{Route, STEP};
@@ -32,7 +33,7 @@ pub struct Tile {
 pub const INSTANCE_STRIDE: usize = 9;
 
 /// Kinds of scattered object, indexing [`TerrainData::instances`].
-pub const KINDS: usize = 29;
+pub const KINDS: usize = 30;
 pub const PINE: usize = 0;
 pub const BROADLEAF: usize = 1;
 pub const ROCK: usize = 2;
@@ -62,6 +63,7 @@ pub const CURL: usize = 25;
 pub const REEDS: usize = 26;
 pub const CRYSTAL: usize = 27;
 pub const MONOLITH: usize = 28;
+pub const BAMBOO: usize = 29;
 
 /// How the renderer treats a kind of scattered object.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -165,6 +167,7 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
         },
         kind(Group::Still, Reach::Height, otherworld::crystal),
         kind(Group::Building, Reach::Scaled(9.0), otherworld::monolith),
+        kind(Group::Tree, Reach::Height, japanese::bamboo),
     ]
 };
 
@@ -272,11 +275,14 @@ fn plant_tinted(
     out[kind][n - 3..].copy_from_slice(&tint);
 }
 
+/// How far past the route's furthest point from its middle the volcano's
+/// summit stands (m): as near as it can be and still rise from the plain.
+const VOLCANO_OFF: f64 = 5600.0;
+
 /// Where Japan's volcano stands for a route through `pts`: beyond the
-/// route on a side its seed picks, its summit 7.5 km past the route's
-/// furthest point from its middle, so it rises across the land from much
-/// of the ride and stands wholly in the mountains.
-fn volcano_site(pts: &[(f64, f64)], seed: u64) -> [f64; 2] {
+/// route, straight ahead soon after the ride sets out, so it is what the
+/// first avenue of cherries opens on.
+fn volcano_site(pts: &[(f64, f64)]) -> [f64; 2] {
     let n = pts.len().max(1) as f64;
     let (cx, cz) = pts
         .iter()
@@ -284,12 +290,18 @@ fn volcano_site(pts: &[(f64, f64)], seed: u64) -> [f64; 2] {
     let reach = pts
         .iter()
         .map(|p| (p.0 - cx).hypot(p.1 - cz))
-        .fold(0.0, f64::max);
-    let a = (hash2(17, 23, seed) % 3600) as f64 / 3600.0 * std::f64::consts::TAU;
-    [
-        cx + a.cos() * (reach + 7500.0),
-        cz + a.sin() * (reach + 7500.0),
-    ]
+        .fold(0.0, f64::max)
+        + VOLCANO_OFF;
+    // From a little way into the ride, along the road there, as far as the
+    // circle `reach` round the route's middle.
+    let along = |k: usize| pts[(k * pts.len() / 100).min(pts.len() - 1)];
+    let (a, b) = (along(4), along(7));
+    let l = (b.0 - a.0).hypot(b.1 - a.1).max(1e-6);
+    let (ux, uz) = ((b.0 - a.0) / l, (b.1 - a.1) / l);
+    let (px, pz) = (a.0 - cx, a.1 - cz);
+    let across = px * ux + pz * uz;
+    let t = -across + (across * across + reach * reach - px * px - pz * pz).sqrt();
+    [a.0 + ux * t, a.1 + uz * t]
 }
 
 /// The lowest the `ground` is under something standing at `x`, `z` with
@@ -509,8 +521,11 @@ pub struct RouteGeo {
     /// Where pagodas stand, each in a grove of its own: no paddies and no
     /// wild woods on its grounds, only the trees planted round it.
     groves: Vec<[f64; 2]>,
-    /// Otherworld's great things, for the whole route (`wonders.rs`).
+    /// Otherworld's great things (`wonders.rs`) or Japan's landmarks
+    /// (`landmarks.rs`), for the whole route.
     pub wonders: Arc<Vec<Wonder>>,
+    /// Where a Japanese road runs under cherries, through gates or bamboo.
+    pub stretches: Vec<Stretch>,
 }
 
 impl RouteGeo {
@@ -530,8 +545,7 @@ impl RouteGeo {
         // to the left of a point-to-point route).
         let water_side = spec.water.side(inside, looped);
         let grid = NearGrid::build(&pts);
-        let volcano =
-            (spec.mountains == mountains::Kind::Japan).then(|| volcano_site(&pts, route.seed));
+        let volcano = (spec.mountains == mountains::Kind::Japan).then(|| volcano_site(&pts));
         let mut segs: std::collections::HashMap<(i64, i64), Vec<u32>> = Default::default();
         for (i, &(x, z)) in pts.iter().enumerate() {
             segs.entry(((x / SEG_CELL).floor() as i64, (z / SEG_CELL).floor() as i64))
@@ -563,9 +577,14 @@ impl RouteGeo {
             views: Vec::new(),
             groves: Vec::new(),
             wonders: Default::default(),
+            stretches: Vec::new(),
         };
         if spec.otherworld {
             geo.wonders = Arc::new(wonders::place(&geo, water_side));
+        }
+        if spec.planting == Planting::Japanese {
+            geo.stretches = landmarks::stretches(route);
+            geo.wonders = Arc::new(landmarks::place(&geo, water_side));
         }
         // The farms: first where the buildings go on the land as it is, and
         // a level pad for each at the average height of its ground; then
@@ -1225,6 +1244,9 @@ impl RouteGeo {
             indices,
             mountains,
             wonders: self.wonders.clone(),
+            volcano: self.mountains.volcano.map_or([0.0; 3], |v| {
+                [v[0] as f32, v[1] as f32, self.mountains.floor() as f32]
+            }),
             route_id: self.route.id.clone(),
         }
     }
@@ -1409,7 +1431,7 @@ impl RouteGeo {
                     (ny / l) as f32,
                     (-nz / l) as f32,
                     s.dist as f32,
-                    s.forest as f32,
+                    self.forest_or_petals(wx, wz, s),
                 ]);
             }
             row
@@ -2177,9 +2199,38 @@ impl RouteGeo {
             && self.room_to_stand(x, z, reach, ground)
             && !self.in_field(x, z, &smp, ground)
             && !self.hides(x, z)
+            && !self.by_a_landmark(x, z)
             && farms
                 .iter()
                 .all(|b| (x - b.x).powi(2) + (z - b.z).powi(2) >= (b.reach + 2.0).powi(2))
+    }
+
+    /// Whether (`x`, `z`) is on the ground kept clear round a landmark.
+    fn by_a_landmark(&self, x: f64, z: f64) -> bool {
+        self.wonders.iter().any(|w| {
+            let r = w.clearing();
+            r > 0.0 && (x - w.at[0]).powi(2) + (z - w.at[2]).powi(2) < r * r
+        })
+    }
+
+    /// What the land's vertices carry of the forest at `x`, `z`: its share
+    /// (0 to 1), or, on open ground beside a road under cherries, how
+    /// thickly petals lie there, negative (-1 to 0).
+    fn forest_or_petals(&self, x: f64, z: f64, s: &Sample) -> f32 {
+        if self.stretches.is_empty() || s.dist > 19.0 || s.forest > 0.05 || s.water {
+            return s.forest as f32;
+        }
+        let d = self.nearest(x, z).d;
+        let under = self
+            .stretches
+            .iter()
+            .filter(|t| t.kind == landmarks::Kind::Cherries)
+            .map(|t| t.at(d, 25.0))
+            .fold(0.0, f64::max);
+        if under <= 0.0 {
+            return s.forest as f32;
+        }
+        -(under * (1.0 - smoothstep(10.0, 19.0, s.dist))) as f32
     }
 
     /// The Japanese countryside's woods, in the cell `gi`, `gj` (at `x`,
@@ -2539,6 +2590,99 @@ impl RouteGeo {
                 p.z - side * lateral * p.heading.sin(),
             )
         };
+        // The avenues: cherries close along both sides, great ones, whose
+        // crowns meet over the road; and the groves of bamboo, three rows
+        // deep. Between them, and nowhere on them, the scattered groups.
+        let within = |d: f64, pad: f64| {
+            self.stretches
+                .iter()
+                .any(|t| d > t.from - pad && d < t.to + pad)
+        };
+        for (i, t) in self.stretches.iter().enumerate() {
+            let mut rng = Rng(hash2(i as i64, 2, s + 509));
+            let (rows, step): (&[f64], f64) = match t.kind {
+                landmarks::Kind::Cherries => (&[7.6], 8.4),
+                landmarks::Kind::Bamboo => (&[6.9, 9.9, 13.2], 3.3),
+                landmarks::Kind::Gates => continue,
+            };
+            let cherry = t.kind == landmarks::Kind::Cherries;
+            let mut d = t.from;
+            while d < t.to {
+                let near = {
+                    let p = route.at(d);
+                    near_window(p.x, p.z)
+                };
+                for (r, &row) in rows.iter().enumerate() {
+                    for side in [-1.0, 1.0] {
+                        let along = d + step * (0.22 * rng.next() + 0.5 * (r % 2) as f64);
+                        let lateral = row + rng.next() * if cherry { 0.9 } else { 1.8 };
+                        let (big, wide, turn) = (rng.next(), rng.next(), rng.next());
+                        let tint = 0.9 + 0.2 * rng.next() as f32;
+                        let tone = rng.next() as f32;
+                        if !near {
+                            continue;
+                        }
+                        let (x, z) = beside(along, side, lateral);
+                        let from_road = row - 0.8;
+                        if !inside((x, z)) || !self.can_plant(x, z, from_road, 1.5, ground, farms) {
+                            continue;
+                        }
+                        let (kind, height, width, warm) = if cherry {
+                            let h = 10.2 + 2.4 * big;
+                            (SAKURA, h, h * (1.16 + 0.2 * wide), 0.3 * tone * tone)
+                        } else {
+                            let h = 12.5 + 4.5 * big;
+                            (BAMBOO, h, h * (0.4 + 0.1 * wide), 0.25 * tone)
+                        };
+                        plant(
+                            out,
+                            shadows,
+                            kind,
+                            rel(x, z),
+                            ground,
+                            (x, z),
+                            height,
+                            width,
+                            turn,
+                            tint,
+                            warm,
+                        );
+                    }
+                }
+                d += step;
+            }
+        }
+        // Cherries all round the castle's foot, thinning out down its hill.
+        for (i, w) in self.wonders.iter().enumerate() {
+            if w.model != wonders::CASTLE {
+                continue;
+            }
+            let mut rng = Rng(hash2(i as i64, 3, s + 511));
+            for k in 0..90 {
+                let a = k as f64 * 2.399_963 + 0.5 * rng.next();
+                let r = w.clearing() * (1.02 + 0.95 * rng.next().powf(1.6));
+                let height = 8.0 + 4.0 * rng.next();
+                let (wide, turn) = (rng.next(), rng.next());
+                let tint = 0.9 + 0.2 * rng.next() as f32;
+                let warm = 0.4 * (rng.next() as f32).powi(2);
+                let (x, z) = (w.at[0] + r * a.cos(), w.at[2] + r * a.sin());
+                if inside((x, z)) && self.can_plant(x, z, 9.0, 2.5, ground, farms) {
+                    plant(
+                        out,
+                        shadows,
+                        SAKURA,
+                        rel(x, z),
+                        ground,
+                        (x, z),
+                        height,
+                        height * (1.15 + 0.3 * wide),
+                        turn,
+                        tint,
+                        warm,
+                    );
+                }
+            }
+        }
         // The cherries: walk along the road; now and then a group begins.
         // Every choice is made the same whatever the window, so each
         // stretch of road gets the same trees from every window; the
@@ -2577,7 +2721,7 @@ impl RouteGeo {
                     let turn = rng.next();
                     // The shore is the pines' (below).
                     let shore = self.water_level.is_some() && side == self.water_side;
-                    if missing || shore || !near_window(p.x, p.z) {
+                    if missing || shore || within(along, 8.0) || !near_window(p.x, p.z) {
                         continue;
                     }
                     let (x, z) = beside(along, side, lateral);
@@ -2624,7 +2768,7 @@ impl RouteGeo {
                 let width = height * (0.85 + 0.5 * rng.next());
                 let tint = 0.85 + 0.3 * rng.next() as f32;
                 let turn = rng.next();
-                if near_window(p.x, p.z) {
+                if near_window(p.x, p.z) && !within(at, 8.0) {
                     let (x, z) = beside(at, side, lateral);
                     if inside((x, z)) && self.can_plant(x, z, 9.0, 2.5, ground, farms) {
                         let at = rel(x, z);
@@ -3071,6 +3215,8 @@ pub struct FarData {
     /// centre.
     pub mountains: Vec<f32>,
     pub wonders: Arc<Vec<Wonder>>,
+    /// Japan's volcano: its summit (east, north), and its foot's height.
+    pub volcano: [f32; 3],
     pub route_id: String,
 }
 
@@ -3481,6 +3627,7 @@ mod tests {
             (REEDS, otherworld::reeds, Group::Bush),
             (CRYSTAL, otherworld::crystal, Group::Still),
             (MONOLITH, otherworld::monolith, Group::Building),
+            (BAMBOO, japanese::bamboo, Group::Tree),
         ];
         for (k, model, group) in kinds {
             assert!(
