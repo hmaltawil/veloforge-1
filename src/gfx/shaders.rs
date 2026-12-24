@@ -628,6 +628,19 @@ void main() {
     vec3 n = normalize(v_nrm);
     vec2 w = world_xz(v_pos);
     float dcam = length(v_pos - u_cam);
+#if defined(JAPAN) && defined(FAR_LAND)
+    // The volcano stands clear above the haze, as on the mountains beyond;
+    // and on it nothing of the land shows, so that is not worked out.
+    vec3 cone_n = n;
+    vec4 cone = volcano_cone(w, v_pos.y, cone_n);
+    float clear_air = 0.62 * cone.a * smoothstep(60.0, 900.0, v_pos.y - u_cam.y)
+        * smoothstep(0.0022, 0.0009, u_fog);
+    if (cone.a >= 1.0) {
+        vec3 c = shade(cone.rgb, cone_n, 1.0 - 0.5 * smoothstep(0.3, 0.8, v_forest), sun_vis(v_pos, cone_n));
+        frag = out_col(mix(apply_fog(c, v_pos), c, clear_air));
+        return;
+    }
+#endif
     // Fine detail fades out with distance so it does not shimmer.
     float detail = 1.0 - smoothstep(40.0, 260.0, dcam);
     float near = 1.0 - smoothstep(10.0, 90.0, dcam);
@@ -806,8 +819,9 @@ void main() {
     col *= 1.0 - 0.22 * u_wet;
 
 #if defined(JAPAN) && defined(FAR_LAND)
-    vec4 cone = volcano_cone(w, v_pos.y, n);
     col = mix(col, cone.rgb, cone.a);
+    n = cone_n;
+    rock *= 1.0 - cone.a;
 #endif
     vec3 nb = normalize(n + vec3(n2 - 0.5, 0.0, n3 - 0.5) * 0.45 * detail + rib_dir * (ribs - 0.5) * 1.2 * rock);
     float ao = 1.0 - 0.5 * smoothstep(0.3, 0.8, v_forest);
@@ -838,10 +852,7 @@ void main() {
         lit += u_sun_col * vis * paddy * 0.6 * pow(max(dot(vec3(0.0, 1.0, 0.0), hv), 0.0), 120.0);
     }
 #if defined(JAPAN) && defined(FAR_LAND)
-    // The volcano stands clear above the haze, as on the mountains beyond.
-    vec3 hazed = apply_fog(lit, v_pos);
-    lit = mix(hazed, lit, 0.62 * cone.a * smoothstep(60.0, 900.0, v_pos.y - u_cam.y)
-        * smoothstep(0.0022, 0.0009, u_fog));
+    lit = mix(apply_fog(lit, v_pos), lit, clear_air);
     frag = out_col(lit);
 #else
     frag = out_col(apply_fog(lit, v_pos));
@@ -1015,12 +1026,17 @@ void main() {
         float drifts = lie * (0.35 + 1.3 * smoothstep(0.35, 0.75, vnoise(vec2(u * 0.9, v * 0.23) + 5.0)));
         // One petal to a cell a few centimetres across; from further off,
         // the share of the road they cover.
-        vec2 cq = vec2(u, v) * 17.0;
-        vec2 pc = floor(cq);
-        float h1 = hash12(pc + 0.7);
-        vec2 off = fract(cq) - 0.5 - (vec2(hash12(pc + 3.3), hash12(pc + 9.1)) - 0.5) * 0.62;
         float close = 1.0 - smoothstep(5.0, 17.0, dcam);
-        float one = step(h1, drifts) * smoothstep(0.24, 0.16, length(off * vec2(1.0, 0.7 + 0.8 * h1)));
+        float one = 0.0;
+        if (close > 0.0) {
+            vec2 cq = vec2(u, v) * 17.0;
+            vec2 pc = floor(cq);
+            float h1 = hash12(pc + 0.7);
+            if (h1 <= drifts) {
+                vec2 off = fract(cq) - 0.5 - (vec2(hash12(pc + 3.3), hash12(pc + 9.1)) - 0.5) * 0.62;
+                one = smoothstep(0.24, 0.16, length(off * vec2(1.0, 0.7 + 0.8 * h1)));
+            }
+        }
         float petals = mix(drifts * 0.3, one, close) * under * (1.0 - 0.8 * smoothstep(3.7, 4.6, a));
         col = mix(col, vec3(0.84, 0.42, 0.55) * (0.85 + 0.3 * fine), clamp(petals, 0.0, 0.92));
     }
@@ -1227,7 +1243,11 @@ void main() {
     // Lit, shadowed and fogged where the leaves really are.
     vec3 p = v_pos + front;
     vec3 view = normalize(u_cam - p);
+#ifdef JAPAN
+    float vis = leaf_shadow(p, n) * cloud_shadow(p);
+#else
     float vis = sun_vis(p, n);
+#endif
     vec3 lamp = lamp_light(p, n);
     vec3 lit = mix(shade(col, n, 1.0, vis) + col * lamp,
                    foliage(col, n, view, vis, ambient(n), lamp), leaf);
@@ -1365,7 +1385,35 @@ void main() {
     vec3 n = normalize(v_nrm);
     vec3 view = normalize(u_cam - v_pos);
     vec3 col = v_col;
+#ifdef JAPAN
+    // Sprays of leaf or blossom, before anything else: what is cut away is
+    // then never lit, and the ragged rest needs no fine edge to its shadows.
+    float bloom = 0.0;
+    float vis;
+    if (v_mat > 4.5 && v_mat < 6.5) {
+        float away = length(v_pos - u_cam);
+        float near = 1.0 - smoothstep(45.0, 130.0, away);
+        // On a spray's card, how far out from its middle (see `SPRAY`).
+        float out_ = v_mat > 5.3 ? clamp((v_mat - 5.4) * 5.0, 0.0, 1.0) : -1.0;
+        bloom = blossom(v_col);
+        float s = 0.5;
+        if (near > 0.0) {
+            vec3 gn = normalize(cross(dFdx(v_pos), dFdy(v_pos)) + vec3(0.0, 1.0e-9, 0.0));
+            s = mix(0.5, sprays(v_pos, gn, near, bloom, n), near);
+            // Ragged where a clump turns away from you: sprays against the
+            // sky, not the straight edge of a triangle.
+            if (out_ < 0.0 && abs(dot(gn, view)) < (0.72 - s) * 0.95 * near) discard;
+            col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
+        }
+        // A card is cut to the shape of what grows on it.
+        if (out_ > 0.12 + 1.25 * s) discard;
+        vis = leaf_shadow(v_pos, n) * cloud_shadow(v_pos);
+    } else {
+        vis = sun_vis(v_pos, n);
+    }
+#else
     float vis = sun_vis(v_pos, n);
+#endif
     vec3 lamp = lamp_light(v_pos, n);
     vec3 lit;
 #ifdef OTHERWORLD
@@ -1415,23 +1463,9 @@ void main() {
     } else if (v_mat > 4.5) {
         // Leaves (see `FOLIAGE`).
 #ifdef JAPAN
-        float away = length(v_pos - u_cam);
-        float near = 1.0 - smoothstep(45.0, 130.0, away);
-        float bloom = blossom(v_col);
-        // On a spray's card, how far out from its middle (see `SPRAY`).
-        float out_ = v_mat > 5.3 ? clamp((v_mat - 5.4) * 5.0, 0.0, 1.0) : -1.0;
-        float s = 0.5;
-        if (near > 0.0) {
-            vec3 gn = normalize(cross(dFdx(v_pos), dFdy(v_pos)) + vec3(0.0, 1.0e-9, 0.0));
-            s = mix(0.5, sprays(v_pos, gn, near, bloom, n), near);
-            // Ragged where a clump turns away from you: sprays against the
-            // sky, not the straight edge of a triangle.
-            if (out_ < 0.0 && abs(dot(gn, view)) < (0.72 - s) * 0.95 * near) discard;
-            col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
-        }
-        // A card is cut to the shape of what grows on it.
-        if (out_ > 0.12 + 1.25 * s) discard;
-        if (bloom > 0.0) {
+        if (bloom >= 1.0) {
+            lit = blossom_light(col, n, view, vis, lamp);
+        } else if (bloom > 0.0) {
             lit = mix(foliage(col, n, view, vis, ambient(n), lamp),
                       blossom_light(col, n, view, vis, lamp), bloom);
         } else {
@@ -2184,13 +2218,25 @@ vec3 mountain_haze(vec3 col, vec3 p) {
 void main() {
     vec3 n = normalize(v_nrm);
     vec2 w = world_xz(v_pos);
+#ifdef JAPAN
+    // On the volcano itself nothing of the ranges shows.
+    vec4 cone = volcano_cone(w, v_pos.y, n);
+    if (cone.a >= 1.0) {
+        frag = out_col(mountain_haze(shade(cone.rgb, n, v_mat.w, 1.0), v_pos));
+        return;
+    }
+#endif
     // Ribs and gullies down the fall line, finer than the mesh.
     float fl = length(n.xz);
     vec2 t = fl > 1e-3 ? vec2(-n.z, n.x) / fl : vec2(1.0, 0.0);
     float ribs = mountain_ribs(w, v_pos.y, t);
     float patchy = vnoise(w * 0.0035 + 3.0);
     float face = smoothstep(0.92, 0.6, n.y);
-    n = normalize(n + vec3(t.x, 0.0, t.y) * (ribs - 0.5) * 1.2 * face);
+    n = normalize(n + vec3(t.x, 0.0, t.y) * (ribs - 0.5) * 1.2 * face
+#ifdef JAPAN
+        * (1.0 - cone.a)
+#endif
+    );
     // Ragged edges to the forest and the snow; snow lies on in the gullies.
     float forest = smoothstep(0.35, 0.6, v_mat.x + (patchy - 0.5) * 0.5);
     float snow = smoothstep(0.42, 0.58, v_mat.y + (0.5 - ribs) * 0.55 * (0.4 + face) + (patchy - 0.5) * 0.25);
@@ -2200,7 +2246,6 @@ void main() {
     vec3 col = mix(far_meadow(grass_albedo(patchy)), stone, rock);
     col = mix(col, vec3(0.025, 0.05, 0.022) * (0.8 + 0.4 * patchy), forest);
 #ifdef JAPAN
-    vec4 cone = volcano_cone(w, v_pos.y, n);
     col = mix(col, cone.rgb, cone.a);
     snow *= 1.0 - cone.a;
 #endif

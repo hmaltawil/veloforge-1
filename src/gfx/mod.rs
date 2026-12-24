@@ -2906,6 +2906,9 @@ const STILL: [usize; terrain::count_in(&[Group::Still])] = terrain::kinds_in(&[G
 /// Everything standing still, buildings and small things, in kind order.
 const STANDING: [usize; terrain::count_in(&[Group::Building, Group::Still])] =
     terrain::kinds_in(&[Group::Building, Group::Still]);
+/// The furthest a tree in Japan keeps its full mesh (m).
+const JAPAN_CARD: f32 = 170.0;
+
 /// Distances where trees change level of detail (`Quality::tree_lod`).
 #[derive(Clone, Copy)]
 struct TreeLod {
@@ -4199,7 +4202,13 @@ impl GlState {
         let m = &f.vp;
         let reach_x = len([m[0], m[4], m[8]]);
         let reach_y = len([m[1], m[5], m[9]]);
-        let lod = f.graphics.tree_lod();
+        let mut lod = f.graphics.tree_lod();
+        if f.world == World::Japan {
+            // Its avenues stand hundreds of trees in one line of sight, and
+            // their ragged sprays look the same as cards from nearer than
+            // the other sceneries' solid crowns do.
+            lod.card = lod.card.min(JAPAN_CARD);
+        }
         let cards = self.card_tex.is_some();
         // Dissolves take real time, whatever the frame rate.
         let now = self

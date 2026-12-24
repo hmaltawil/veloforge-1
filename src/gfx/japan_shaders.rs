@@ -16,14 +16,20 @@ pub const FLOWER_BEDS: &str = r#"
 vec4 flower_bed(vec2 w, float dist, out float tall) {
     tall = 0.0;
     if (dist < 5.4 || dist > 31.0) return vec4(0.0);
-    float strip = smoothstep(0.6, 0.64, vnoise_hash(w * 0.0062 + 12.3))
-        * smoothstep(5.5, 6.3, dist)
-        * smoothstep(12.0, 10.6, dist + 1.6 * vnoise_hash(w * 0.3));
+    // (Each noise only where those before leave room for flowers.)
+    float strip = dist < 12.0 ? smoothstep(0.6, 0.64, vnoise_hash(w * 0.0062 + 12.3)) : 0.0;
+    if (strip > 0.0) {
+        strip *= smoothstep(5.5, 6.3, dist)
+            * smoothstep(12.0, 10.6, dist + 1.6 * vnoise_hash(w * 0.3));
+    }
     if (strip > 0.5) {
         tall = 1.0;
         return vec4(0.68, 0.5, 0.02, strip);
     }
-    float beds = 0.75 * vnoise_hash(w * 0.0125 + 31.7) + 0.25 * vnoise_hash(w * 0.06 + 3.1);
+    float beds = 0.75 * vnoise_hash(w * 0.0125 + 31.7);
+    if (dist < 7.0 || beds + 0.25 < 0.575) return vec4(0.0);
+    beds += 0.25 * vnoise_hash(w * 0.06 + 3.1);
+    if (beds < 0.575) return vec4(0.0);
     float here = smoothstep(0.575, 0.595, beds)
         * smoothstep(7.0, 8.4, dist)
         * smoothstep(30.5, 26.0, dist + 3.0 * vnoise_hash(w * 0.11));
@@ -82,6 +88,30 @@ float dapple(vec2 w) {
 /// Japan's leaves and blossom (after `LIGHT`), for the trees' meshes and
 /// their cards.
 pub const JAPAN_LEAVES: &str = r#"
+// Sunlight on a spray, itself ragged and never still: four taps near by,
+// one from further off, and no close-up map.
+float leaf_shadow(vec3 p, vec3 n) {
+    if (u_sm.x <= 0.0) return 1.0;
+    float k = 1.0 + 2.0 * (1.0 - clamp(dot(n, u_sun), 0.0, 1.0));
+    vec4 c = u_lvp0 * vec4(p + n * u_sm.y * k, 1.0);
+    float vis;
+    if (max(abs(c.x), abs(c.y)) < 0.98) {
+        vec3 s = c.xyz * 0.5 + 0.5;
+        s.z = clamp(s.z, 0.0, 1.0) - 0.00002;
+        float r = 1.9 * u_sm.w;
+        vis = 0.25 * (texture(u_sm0, vec3(s.xy + vec2(-0.7, -0.3) * r, s.z))
+            + texture(u_sm0, vec3(s.xy + vec2(0.7, 0.3) * r, s.z))
+            + texture(u_sm0, vec3(s.xy + vec2(-0.3, 0.7) * r, s.z))
+            + texture(u_sm0, vec3(s.xy + vec2(0.3, -0.7) * r, s.z)));
+    } else {
+        c = u_lvp1 * vec4(p + n * u_sm.z * k, 1.0);
+        float e = max(abs(c.x), abs(c.y));
+        if (e >= 1.0) return 1.0;
+        vec3 s = c.xyz * 0.5 + 0.5;
+        vis = mix(texture(u_sm1, vec3(s.xy, clamp(s.z, 0.0, 1.0) - 0.00003)), 1.0, smoothstep(0.85, 1.0, e));
+    }
+    return mix(1.0, vis, u_sm.x);
+}
 // How much of a leaf's colour is blossom: pink, paler than it is green.
 float blossom(vec3 c) {
     return smoothstep(0.08, 0.16, (min(c.r, c.b) - c.g) / max(c.r, 1.0e-4)) * step(0.05, c.g);
