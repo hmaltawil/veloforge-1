@@ -11,7 +11,7 @@ use super::math::*;
 use super::mesh::MAT_FABRIC;
 use super::mesh::{
     hued, rnd, rough, tinted, Crown, Mesh, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_MATT, MAT_PAPER,
-    SPRAY, SPRAY_EDGE, VERTEX_STRIDE,
+    SPRAY, SPRAY_CORNER, SPRAY_EDGE, VERTEX_STRIDE,
 };
 
 // ---- trees ------------------------------------------------------------------
@@ -63,8 +63,10 @@ impl Mesh {
         for k in 0..n {
             self.mat = SPRAY;
             self.push(c, lit, col);
-            self.mat = SPRAY + SPRAY_EDGE;
-            for (p, nn) in [rim(k), rim(k + 1)] {
+            for j in [k, k + 1] {
+                // Which corner it is, for its place in the picture of sprays.
+                self.mat = SPRAY + SPRAY_EDGE + SPRAY_CORNER * (j % n) as f32;
+                let (p, nn) = rim(j);
                 self.push(p, nn, col);
             }
         }

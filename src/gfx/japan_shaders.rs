@@ -124,17 +124,21 @@ float leaf_shadow(vec3 p, vec3 n) {
 float blossom(vec3 c) {
     return smoothstep(0.08, 0.16, (min(c.r, c.b) - c.g) / max(c.r, 1.0e-4)) * step(0.05, c.g);
 }
+#ifdef SPRAY_TILE
 // Sprays of leaf or blossom, finer than the mesh, read from a picture of
 // them made once (`spray_values`, `SPRAY_TILE` metres across): how light each
-// is, and which way it faces. `gn` is the way the triangle itself faces.
-#ifdef SPRAY_TILE
+// is, and which way it faces.
 uniform sampler2D u_spray;
+vec4 spray_at(vec2 uv) {
+    vec4 t = texture(u_spray, uv);
+    return vec4(t.r, (t.gba - 0.5) * vec3(1.1, 0.8, 1.1));
+}
+// The same on a clump, by where it is; `gn` is the way the triangle faces.
 vec4 sprays(vec3 p, vec3 gn) {
     vec2 w = world_xz(p);
     vec3 a = abs(gn);
     vec2 uv = a.y > a.x && a.y > a.z ? w : (a.x > a.z ? vec2(w.y, p.y) : vec2(w.x, p.y));
-    vec4 t = texture(u_spray, uv / SPRAY_TILE);
-    return vec4(t.r, (t.gba - 0.5) * vec3(1.1, 0.8, 1.1));
+    return spray_at(uv / SPRAY_TILE);
 }
 #endif
 // Blossom lets the light through: bright on the sunny side, glowing pink
@@ -156,10 +160,55 @@ vec3 blossom_light(vec3 col, vec3 n, vec3 view, float vis, vec3 lamp) {
 // A spray's light, worked out at its corners: what its colour is multiplied
 // by, and how much more sun it gets for each step it turns towards the sun.
 out vec4 v_leaf;
+// Its place in the picture of sprays: fixed to the card, so the wind moves
+// the spray and never the shape it is cut to. Each card (told by its colour)
+// and each tree (`tree`) has a piece of its own.
+out vec2 v_spray;
+vec2 spray_place(float mat, vec3 col, float tree, float size) {
+    vec2 at = vec2(hash12(col.rg * 977.0 + tree), hash12(col.gb * 1361.0 + tree));
+    float corner = floor((mat - 5.55) * 10.0);
+    if (corner < 0.0) return at;
+    float a = 6.2832 * (corner / 5.0 + at.x);
+    return at + vec2(cos(a), sin(a)) * 0.075 * size / SPRAY_TILE;
+}
+// How much sun reaches a corner, over a disc 1.3 m across that faces the sun:
+// read at one point, a corner slipping in and out of a twig's shadow in the
+// wind would switch the light of its whole side of the card. From a little
+// nearer the sun, so that its own card is never what shades it.
+float soft_shadow(vec3 p, vec3 n) {
+    if (u_sm.x <= 0.0) return 1.0;
+    float k = 1.0 + 2.0 * (1.0 - clamp(dot(n, u_sun), 0.0, 1.0));
+    p += u_sun * 0.35;
+    vec3 side = normalize(cross(u_sun, vec3(0.31, 0.2, 0.93)));
+    vec3 up = cross(side, u_sun);
+    vec3 a = (u_lvp0 * vec4(p + n * u_sm.y * k, 1.0)).xyz;
+    vec3 b = (u_lvp1 * vec4(p + n * u_sm.z * k, 1.0)).xyz;
+    // From the near shadow map to the far one, and from that to none.
+    float far = smoothstep(0.75, 0.93, max(abs(a.x), abs(a.y)));
+    float out_ = smoothstep(0.8, 0.97, max(abs(b.x), abs(b.y)));
+    if (far >= 1.0 && out_ >= 1.0) return 1.0;
+    float near_sum = 0.0;
+    float far_sum = 0.0;
+    for (int i = 0; i < 12; i++) {
+        float t = float(i) * 2.39996;
+        float r = 0.65 * sqrt((float(i) + 0.5) / 12.0);
+        vec4 o = vec4((side * cos(t) + up * sin(t)) * r, 0.0);
+        if (far < 1.0) {
+            vec3 q = (a + (u_lvp0 * o).xyz) * 0.5 + 0.5;
+            near_sum += textureLod(u_sm0, vec3(q.xy, clamp(q.z, 0.0, 1.0) - 0.00002), 0.0);
+        }
+        if (far > 0.0) {
+            vec3 q = (b + (u_lvp1 * o).xyz) * 0.5 + 0.5;
+            far_sum += textureLod(u_sm1, vec3(q.xy, clamp(q.z, 0.0, 1.0) - 0.00003), 0.0);
+        }
+    }
+    float vis = mix(near_sum / 12.0, mix(far_sum / 12.0, 1.0, out_), far);
+    return mix(1.0, vis, u_sm.x);
+}
 void leaf_out(vec3 p, vec3 n, vec3 col) {
     vec3 view = normalize(u_cam - p);
     vec3 lamp = lamp_light(p, n);
-    float vis = leaf_shadow(p, n) * cloud_shadow(p);
+    float vis = soft_shadow(p, n) * cloud_shadow(p);
     float bloom = blossom(col);
     vec3 one = vec3(1.0);
     v_leaf.rgb = mix(foliage(one, n, view, vis, ambient(n), lamp),

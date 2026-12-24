@@ -1364,7 +1364,12 @@ void main() {
 #endif
 #ifdef LEAF_OUT
     v_leaf = vec4(0.0);
-    if (a_mat > 5.3 && a_mat < 6.5) leaf_out(v_pos, n, v_col);
+    v_spray = vec2(0.0);
+    if (a_mat > 5.3 && a_mat < 6.5) {
+        v_mat = min(a_mat, 5.6);
+        v_spray = spray_place(a_mat, a_col, ph, i_scale.x);
+        leaf_out(v_pos, n, v_col);
+    }
 #endif
     gl_Position = u_vp * vec4(v_pos, 1.0);
 }
@@ -1382,6 +1387,7 @@ in float v_mat;
 in float v_h;
 #ifdef JAPAN
 in vec4 v_leaf;
+in vec2 v_spray;
 #endif
 #ifdef LOD_FADE
 in vec2 v_lod;
@@ -1402,11 +1408,10 @@ void main() {
         // is then never lit.
         float near = 1.0 - smoothstep(45.0, 130.0, length(v_pos - u_cam));
         bloom = blossom(v_col);
-        vec3 gn = normalize(cross(dFdx(v_pos), dFdy(v_pos)) + vec3(0.0, 1.0e-9, 0.0));
-        vec4 spray = sprays(v_pos, gn);
-        float s = mix(0.5, spray.x, near);
-        col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
         if (v_mat > 5.3) {
+            vec4 spray = spray_at(v_spray);
+            float s = mix(0.5, spray.x, near);
+            col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
             // A spray's card, cut to the shape of what grows on it, by how
             // far out from its middle it is (see `SPRAY`); its light worked
             // out at its corners (`leaf_out`), all but the finest turns.
@@ -1416,6 +1421,10 @@ void main() {
             frag = out_col(apply_fog(col * light, v_pos));
             return;
         }
+        vec3 gn = normalize(cross(dFdx(v_pos), dFdy(v_pos)) + vec3(0.0, 1.0e-9, 0.0));
+        vec4 spray = sprays(v_pos, gn);
+        float s = mix(0.5, spray.x, near);
+        col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
         n = normalize(n + spray.yzw * near);
         // Ragged where a clump turns away from you: sprays against the sky,
         // not the straight edge of a triangle.

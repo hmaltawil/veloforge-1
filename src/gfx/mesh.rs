@@ -24,6 +24,8 @@ pub const MAT_LEAF: f32 = 5.0;
 /// shader can cut its outline ragged.
 pub const SPRAY: f32 = 5.4;
 pub const SPRAY_EDGE: f32 = 0.2;
+/// What each of a card's five corners adds to that, round from the first.
+pub const SPRAY_CORNER: f32 = 0.1;
 /// Cloth: matt, with a soft sheen.
 pub const MAT_FABRIC: f32 = 7.0;
 /// Chimney smoke, which the object shader moves (see `OBJECT_VS`).

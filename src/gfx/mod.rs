@@ -3807,6 +3807,7 @@ impl GlState {
         // The leaves are lit at their corners.
         let leaves = [
             ja,
+            &spray,
             NOISE,
             LIGHT,
             hv,
