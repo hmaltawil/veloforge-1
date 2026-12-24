@@ -401,42 +401,7 @@ impl App {
         if self.store.settings.view_3d {
             self.sky_menu(ui);
         }
-        let workout = self.ride.mode == Mode::Workout && !self.ride.segs.is_empty();
-        if !self.store.settings.view_3d || workout {
-            let series = &mut self.store.settings.ride_series;
-            let config = egui::containers::menu::MenuConfig::new()
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-            let (_, menu) = egui::containers::menu::MenuButton::new("Chart ▾")
-                .config(config)
-                .ui(ui, |ui| {
-                    let power = ui
-                        .checkbox(
-                            &mut series.power,
-                            RichText::new("Power (W)").color(theme::measure::POWER),
-                        )
-                        .changed();
-                    let heart_rate = ui
-                        .checkbox(
-                            &mut series.heart_rate,
-                            RichText::new("Heart rate (bpm)").color(theme::measure::HEART),
-                        )
-                        .changed();
-                    let cadence = ui
-                        .checkbox(
-                            &mut series.cadence,
-                            RichText::new("Cadence (rpm)").color(theme::measure::CADENCE),
-                        )
-                        .changed();
-                    let target = workout
-                        && ui
-                            .checkbox(&mut series.target, "Power target (W)")
-                            .changed();
-                    power || heart_rate || cadence || target
-                });
-            if menu.is_some_and(|m| m.inner) {
-                self.mark_dirty();
-            }
-        }
+        self.chart_menu(ui);
         let (icon, tip) = if self.store.settings.ride_sounds {
             (Icon::Sound, "Mute the sounds of the ride (M)")
         } else {
@@ -444,6 +409,43 @@ impl App {
         };
         if icon_button(ui, icon, "", None).on_hover_text(tip).clicked() {
             self.mute_ride();
+        }
+    }
+
+    /// Which lines the ride's charts show.
+    fn chart_menu(&mut self, ui: &mut egui::Ui) {
+        let workout = self.ride.mode == Mode::Workout && !self.ride.segs.is_empty();
+        // The 3D view has a chart of the ride only in a workout.
+        if self.store.settings.view_3d && !workout {
+            return;
+        }
+        let series = &mut self.store.settings.ride_series;
+        let mut lines = vec![
+            (&mut series.power, "Power (W)", theme::measure::POWER),
+            (
+                &mut series.heart_rate,
+                "Heart rate (bpm)",
+                theme::measure::HEART,
+            ),
+            (
+                &mut series.cadence,
+                "Cadence (rpm)",
+                theme::measure::CADENCE,
+            ),
+        ];
+        if workout {
+            lines.push((&mut series.target, "Power target (W)", theme::TEXT));
+        }
+        let menu_w = 58.0 + 2.0 * ui.spacing().button_padding.x;
+        let menu = fixed_check_menu(ui, menu_w, "Chart", |ui| {
+            let mut changed = false;
+            for (on, name, colour) in lines {
+                changed |= ui.checkbox(on, RichText::new(name).color(colour)).changed();
+            }
+            changed
+        });
+        if menu.inner == Some(true) {
+            self.mark_dirty();
         }
     }
 
@@ -708,8 +710,10 @@ impl App {
         );
         let dashboard_steps = (!view_3d)
             .then(|| {
+                // Narrower on a small window, to leave the numbers their room.
+                let w = (board.width() * 0.2).clamp(172.0, 226.0);
                 self.workout_steps_rect(Rect::from_min_max(
-                    Pos2::new(board.right() - 238.0, board.top() + 12.0),
+                    Pos2::new(board.right() - 12.0 - w, board.top() + 12.0),
                     board.right_bottom() - Vec2::splat(12.0),
                 ))
             })
@@ -1274,15 +1278,25 @@ impl App {
                 })
                 .collect()
         };
-        let sub = |rect: Rect, text: String, c: Color32| {
-            painter.text(
-                rect.right_top() + Vec2::new(-12.0, 8.0),
-                Align2::RIGHT_TOP,
-                text,
-                FontId::proportional(13.0),
-                c,
-            );
+        // A note at the top right of a tile, beside its caption: the first
+        // of the wordings, fullest first, that there is room for.
+        let sub = |rect: Rect, caption: &str, wordings: &[String], c: Color32| {
+            let caption = painter
+                .layout_no_wrap(caption.to_owned(), theme::medium(10.5), c)
+                .size()
+                .x;
+            let room = rect.width() - 16.0 - caption - 8.0 - 12.0;
+            let note = wordings
+                .iter()
+                .map(|t| painter.layout_no_wrap(t.clone(), FontId::proportional(13.0), c))
+                .find(|g| g.size().x <= room);
+            if let Some(note) = note {
+                let at = rect.right_top() + Vec2::new(-12.0 - note.size().x, 8.0);
+                painter.galley(at, note, c);
+            }
         };
+        // "Z3" of "Z3 Tempo".
+        let short = |zone: &str| zone.split(' ').next().unwrap_or(zone).to_string();
         let dash = || theme::NO_VALUE.to_string();
         let grey = Color32::from_gray(150);
 
@@ -1303,13 +1317,12 @@ impl App {
             theme::measure::POWER,
         );
         if let Some(p) = power {
+            let zone = charts::zone_name(p / ftp);
+            let per_kg = format!("{:.1} W/kg", p / s.rider_kg.max(1.0));
             sub(
                 tiles[0],
-                format!(
-                    "{} · {:.1} W/kg",
-                    charts::zone_name(p / ftp),
-                    p / s.rider_kg.max(1.0)
-                ),
+                "POWER · 3 s",
+                &[format!("{zone} · {per_kg}"), zone.to_string(), short(zone)],
                 pcol,
             );
         }
@@ -1325,11 +1338,24 @@ impl App {
             // Its zone in the note, as the power tile's; or, while a low
             // cadence eases it, what the trainer asks for instead.
             if let Some(e) = self.ride.eased_watts(ftp) {
-                sub(tiles[1], format!("eased to {e:.0} · spin up"), theme::WARN);
+                sub(
+                    tiles[1],
+                    "TARGET",
+                    &[
+                        format!("eased to {e:.0} · spin up"),
+                        format!("eased to {e:.0}"),
+                        format!("→ {e:.0}"),
+                    ],
+                    theme::WARN,
+                );
             } else {
                 sub(
                     tiles[1],
-                    format!("{:.0}% FTP", t / ftp * 100.0),
+                    "TARGET",
+                    &[
+                        format!("{:.0}% FTP", t / ftp * 100.0),
+                        format!("{:.0}%", t / ftp * 100.0),
+                    ],
                     charts::zone_color(t / ftp),
                 );
             }
@@ -1364,11 +1390,16 @@ impl App {
                 let live = fresh(&self.metrics.cadence);
                 sub(
                     tiles[2],
-                    format!("target {t:.0} rpm"),
+                    "CADENCE",
+                    &[
+                        format!("target {t:.0} rpm"),
+                        format!("target {t:.0}"),
+                        format!("→ {t:.0}"),
+                    ],
                     charts::cadence_colour(live, t),
                 );
             } else if let Some(src) = self.source_name(&self.metrics.cadence) {
-                sub(tiles[2], src, grey);
+                sub(tiles[2], "CADENCE", &[src], grey);
             }
         } else {
             tile(
@@ -1405,7 +1436,12 @@ impl App {
             };
             sub(
                 tiles[3],
-                format!("{} · {share}", charts::HR_ZONE_NAMES[z]),
+                "HEART RATE",
+                &[
+                    format!("{} · {share}", charts::HR_ZONE_NAMES[z]),
+                    charts::HR_ZONE_NAMES[z].to_string(),
+                    short(charts::HR_ZONE_NAMES[z]),
+                ],
                 hr_col,
             );
         }
@@ -1725,7 +1761,12 @@ impl App {
         );
         // Before the start the hint above says so.
         if self.practice() && self.ride.state != ride::State::Ready {
-            sub(tiles[0], "Practice, not saved".into(), theme::WARN);
+            sub(
+                tiles[0],
+                "TIME",
+                &["Practice, not saved".into(), "Not saved".into()],
+                theme::WARN,
+            );
         }
         tile(
             painter,
@@ -1742,7 +1783,8 @@ impl App {
         );
         if let Some((title, value, unit, col)) = self.companion_status() {
             let who = title.split(' ').next().unwrap_or("").to_lowercase();
-            sub(tiles[1], format!("{who} {value} {unit}"), col);
+            let gap = format!("{value} {unit}");
+            sub(tiles[1], "DIST", &[format!("{who} {gap}"), gap], col);
         }
         if cadence_tile {
             tile(
@@ -1798,17 +1840,27 @@ impl App {
             "W",
             theme::measure::POWER,
         );
+        // On a narrow tile the caption gives the units, to leave the numbers
+        // the room.
+        let narrow = tiles[5].width() < 150.0;
         tile(
             painter,
             tiles[5],
-            "AVG HR / ENERGY",
+            match avg_hr {
+                Some(_) if narrow => "AVG BPM · KJ",
+                _ => "AVG HR / ENERGY",
+            },
             // Without heart rate, the energy alone; dashes before any.
             &match avg_hr {
                 Some(h) => format!("{h:.0} · {kj:.0}"),
                 None if p.is_empty() => dash(),
                 None => format!("{kj:.0}"),
             },
-            if avg_hr.is_some() { "bpm · kJ" } else { "kJ" },
+            match avg_hr {
+                Some(_) if narrow => "",
+                Some(_) => "bpm · kJ",
+                None => "kJ",
+            },
             theme::measure::HEART,
         );
 

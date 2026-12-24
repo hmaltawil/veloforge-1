@@ -208,7 +208,7 @@ pub fn workout_profile(
     }
     if series.power && !samples.is_empty() && ftp > 0.0 {
         let actual: Vec<_> = samples.iter().map(|s| (s.elapsed, s.power)).collect();
-        let step = (actual.len() / 600).max(1);
+        let step = thinning(actual.len());
         // "Skip step" jumps the workout clock: the line breaks there rather
         // than joining across the time skipped.
         for run in power_runs(&actual) {
@@ -228,11 +228,12 @@ pub fn workout_profile(
         }
     }
     if let Some(axis) = sensor_axis {
+        let step = thinning(samples.len());
         for (color, read) in axis.traces() {
             for run in samples.chunk_by(|a, b| b.elapsed - a.elapsed < 1.5) {
                 draw_trace(
                     &painter,
-                    run.iter()
+                    thinned(run, step)
                         .map(|s| read(s).map(|v| Pos2::new(x(s.elapsed), axis.y(plot, v)))),
                     Stroke::new(1.8, color),
                 );
@@ -250,6 +251,19 @@ pub fn workout_profile(
             Stroke::new(2.0, Color32::WHITE),
         );
     }
+}
+
+/// Every how many seconds a whole ride's line has a point: a chart shows no
+/// more than some 600 of them, and each one costs time in every frame.
+fn thinning(samples: usize) -> usize {
+    (samples / 600).max(1)
+}
+
+/// Every `step`th sample, and the last one, so the line reaches where the
+/// ride is now.
+fn thinned(run: &[Sample], step: usize) -> impl Iterator<Item = &Sample> {
+    let last = run.last().filter(|_| !(run.len() - 1).is_multiple_of(step));
+    run.iter().step_by(step).chain(last)
 }
 
 fn valid_hr(hr: Option<f32>) -> Option<f32> {
@@ -307,24 +321,23 @@ impl RideSensorAxis {
     }
 
     fn draw(&self, painter: &Painter, plot: Rect) {
-        let label = match (self.heart_rate, self.cadence) {
-            (true, true) => "bpm / rpm",
-            (true, false) => "bpm",
-            _ => "rpm",
-        };
         let color = match (self.heart_rate, self.cadence) {
             (true, true) => theme::TEXT_DIM,
             (true, false) => theme::measure::HEART,
             _ => theme::measure::CADENCE,
         };
         let font = FontId::proportional(10.0);
-        painter.text(
-            plot.right_top() + eframe::egui::vec2(4.0, 0.0),
-            Align2::LEFT_TOP,
-            label,
-            font.clone(),
-            color,
-        );
+        // One above the other: side by side they are wider than the margin.
+        let units = [
+            (self.heart_rate, "bpm", theme::measure::HEART),
+            (self.cadence, "rpm", theme::measure::CADENCE),
+        ];
+        let mut at = plot.right_top() + eframe::egui::vec2(4.0, 0.0);
+        for (_, unit, color) in units.into_iter().filter(|u| u.0) {
+            at.y = painter
+                .text(at, Align2::LEFT_TOP, unit, font.clone(), color)
+                .bottom();
+        }
         for value in [self.max * 0.5, 0.0] {
             painter.text(
                 Pos2::new(plot.right() + 4.0, self.y(plot, value)),
@@ -1620,6 +1633,29 @@ mod tests {
         sample.hr = Some(0.0);
         sample.cadence = None;
         assert!(ride_sensor_axis(&[sample], series).is_none());
+    }
+
+    #[test]
+    fn a_long_ride_is_thinned_and_reaches_the_last_second() {
+        let ride: Vec<Sample> = (0..7000)
+            .map(|i| Sample {
+                time: chrono::DateTime::UNIX_EPOCH,
+                elapsed: i as f32,
+                power: 200.0,
+                cadence: Some(90.0),
+                hr: Some(140.0),
+                speed: 8.0,
+                distance: 0.0,
+                ele: 0.0,
+            })
+            .collect();
+        let drawn: Vec<f32> = thinned(&ride, thinning(ride.len()))
+            .map(|s| s.elapsed)
+            .collect();
+        assert!((600..=700).contains(&drawn.len()), "{}", drawn.len());
+        assert_eq!(drawn.last(), Some(&6999.0));
+        // A short one keeps every second, the last only once.
+        assert_eq!(thinned(&ride[..50], thinning(50)).count(), 50);
     }
 
     #[test]
