@@ -6428,7 +6428,8 @@ impl GlState {
                 );
                 p.i1(gl, "u_height", UNIT_HEIGHT as i32);
                 p.v3(gl, "u_hmap", self.height_map);
-                p.f1(gl, "u_water", f.water);
+                // (By the sea, none on the sand.)
+                p.f1(gl, "u_water", f.water + if f.sea { 2.4 } else { 0.0 });
                 p.f1(gl, "u_snow", f.snow);
                 p.f1(gl, "u_gust", f.look.wind);
                 gl.enable(glow::RASTERIZER_DISCARD);

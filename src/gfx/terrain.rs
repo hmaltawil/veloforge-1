@@ -6,6 +6,7 @@ use super::coast::{self, Coast};
 use super::fields;
 use super::flora::{Cover, Palette, Spot};
 use super::mountains;
+use super::riviera;
 use super::wonders::{self, Wonder};
 use crate::route::{Route, STEP};
 use crate::scenery::{Buildings, LandShape, Planting, Water};
@@ -33,7 +34,7 @@ pub struct Tile {
 pub const INSTANCE_STRIDE: usize = 9;
 
 /// Kinds of scattered object, indexing [`TerrainData::instances`].
-pub const KINDS: usize = 41;
+pub const KINDS: usize = 46;
 pub const PINE: usize = 0;
 pub const BROADLEAF: usize = 1;
 pub const ROCK: usize = 2;
@@ -75,6 +76,11 @@ pub const VILLA_WIDE: usize = 37;
 pub const VILLA_SMALL: usize = 38;
 pub const CHURCH: usize = 39;
 pub const STREET_LAMP: usize = 40;
+pub const PAVEMENT: usize = 41;
+pub const ORANGE_TREE: usize = 42;
+pub const SEA_BENCH: usize = 43;
+pub const SCOOTER: usize = 44;
+pub const STALL: usize = 45;
 
 /// How the renderer treats a kind of scattered object.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,7 +123,7 @@ pub struct ObjectKind {
 /// new kind is a number, an entry here, and where it is placed (in
 /// `RouteGeo::scatter` or alongside it); the renderer draws it from this.
 pub const OBJECTS: [ObjectKind; KINDS] = {
-    use super::{buildings, fields, japanese, mesh, otherworld, riviera};
+    use super::{buildings, fields, japanese, mesh, otherworld};
     const fn kind(group: Group, reach: Reach, model: fn() -> mesh::Mesh) -> ObjectKind {
         ObjectKind {
             group,
@@ -205,6 +211,31 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
         kind(Group::Building, BUILT, || riviera::villa(2)),
         kind(Group::Building, Reach::Scaled(19.0), riviera::church),
         kind(Group::Building, Reach::Scaled(4.3), riviera::street_lamp),
+        ObjectKind {
+            group: Group::Still,
+            reach: Reach::Fixed(3.8),
+            model: riviera::pavement,
+            draw_to: Some(420.0),
+        },
+        kind(Group::Building, Reach::Scaled(3.7), riviera::orange_tree),
+        ObjectKind {
+            group: Group::Still,
+            reach: Reach::Fixed(1.2),
+            model: riviera::sea_bench,
+            draw_to: Some(260.0),
+        },
+        ObjectKind {
+            group: Group::Still,
+            reach: Reach::Fixed(1.2),
+            model: riviera::scooter,
+            draw_to: Some(260.0),
+        },
+        ObjectKind {
+            group: Group::Still,
+            reach: Reach::Fixed(2.7),
+            model: riviera::stall,
+            draw_to: Some(420.0),
+        },
     ]
 };
 
@@ -2285,6 +2316,104 @@ impl RouteGeo {
                 }
             }
         }
+        // Across the road, the villages' street: a raised pavement with its
+        // kerb and bollards, and along it orange trees, lamps, benches
+        // facing the sea, scooters and a market stall or two.
+        const PAINTS: [[f32; 3]; 5] = [
+            [0.5, 0.04, 0.03],
+            [0.32, 0.55, 0.5],
+            [0.7, 0.66, 0.55],
+            [0.06, 0.2, 0.42],
+            [0.72, 0.42, 0.04],
+        ];
+        let land = -sea;
+        let kerb = 6.0;
+        for (n, &mid) in self.coast.villages.iter().enumerate() {
+            if !near_window(mid, coast::VILLAGE + 20.0) {
+                continue;
+            }
+            // Which way +x runs so that +z faces the houses.
+            let along = |d: f64| {
+                let h = route.at(d).heading;
+                // (+x in world east and north, turned a quarter left of +z.)
+                let (east, north) = (land * h.cos(), -land * h.sin());
+                east.atan2(-north)
+            };
+            let pieces = (2.0 * coast::VILLAGE / piece) as i64;
+            for k in 0..pieces {
+                let d0 = mid - coast::VILLAGE + piece * k as f64;
+                let (a, b) = (beside(d0, land, kerb), beside(d0 + piece, land, kerb));
+                let (cx, cz) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+                if !inside(cx, cz) || self.nearest(cx, cz).dist < kerb - 0.6 {
+                    continue;
+                }
+                let (rx, rz) = rel(cx, cz);
+                let y = route.at(d0 + piece / 2.0).ele as f32 - 0.25;
+                let long = ((b.0 - a.0).hypot(b.1 - a.1) / piece) as f32;
+                let turn = along(d0 + piece / 2.0) as f32;
+                out[PAVEMENT].extend_from_slice(&[
+                    rx,
+                    y,
+                    rz,
+                    turn,
+                    long * 1.004,
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                ]);
+            }
+            for k in -18..=18i64 {
+                let mut rng = Rng(hash2(k, n as i64, s + 727));
+                let at = mid + 5.0 * k as f64;
+                let (kind, lateral) = match k.rem_euclid(8) {
+                    0 | 2 | 4 | 6 => (ORANGE_TREE, 7.3),
+                    1 => (STREET_LAMP, 6.9),
+                    3 => (SEA_BENCH, 7.4),
+                    5 => (SCOOTER, 7.2),
+                    _ => (STALL, 7.75),
+                };
+                let y = route.at(at).ele as f32 - 0.25 + riviera::PAVEMENT_TOP;
+                let copies = if kind == SCOOTER { 3 } else { 1 };
+                for c in 0..copies {
+                    let (x, z) = beside(at + 1.0 * (c as f64 - 1.0), land, lateral);
+                    if !inside(x, z)
+                        || self.nearest(x, z).dist < 6.6
+                        || !clear(x, z, if kind == STALL { 1.5 } else { 0.4 })
+                    {
+                        continue;
+                    }
+                    let (rx, rz) = rel(x, z);
+                    // Scooters stand side by side, noses to the road.
+                    let turn = along(at)
+                        + match kind {
+                            SCOOTER => std::f64::consts::FRAC_PI_2 + 0.25 + 0.12 * rng.next(),
+                            _ => 0.0,
+                        };
+                    let paint = if kind == SCOOTER || kind == STALL {
+                        PAINTS[(rng.next() * 5.0) as usize % 5]
+                    } else {
+                        [1.0; 3]
+                    };
+                    let size = if kind == ORANGE_TREE {
+                        0.9 + 0.2 * rng.next() as f32
+                    } else {
+                        1.0
+                    };
+                    out[kind].extend_from_slice(&[
+                        rx,
+                        y,
+                        rz,
+                        turn as f32,
+                        size,
+                        size,
+                        paint[0],
+                        paint[1],
+                        paint[2],
+                    ]);
+                }
+            }
+        }
         // Parasols where there is sand: by every village, and on some of
         // the other beaches.
         const CLOTHS: [[f32; 3]; 4] = [
@@ -2314,11 +2443,13 @@ impl RouteGeo {
                 let steep = (ground(x + 2.0, z) - ground(x - 2.0, z))
                     .hypot(ground(x, z + 2.0) - ground(x, z - 2.0))
                     / 4.0;
-                if skip || h > level + 2.7 || steep > 0.14 || !inside(x, z) {
+                if skip || h > level + 2.5 || steep > 0.14 || !inside(x, z) {
                     continue;
                 }
                 let (rx, rz) = rel(x, z);
-                let turn = -route.at(d).heading + 0.5 * (rng.next() - 0.5);
+                // The loungers' feet (-z) towards the sea.
+                let h0 = route.at(d).heading;
+                let turn = (-sea * h0.cos()).atan2(-sea * h0.sin()) + 0.2 * (rng.next() - 0.5);
                 let shade = 0.85 + 0.3 * rng.next() as f32;
                 let c = cloth.map(|c| c * shade);
                 out[PARASOL].extend_from_slice(&[
@@ -3997,6 +4128,11 @@ mod tests {
             (VILLA_SMALL, || riviera::villa(2), Group::Building),
             (CHURCH, riviera::church, Group::Building),
             (STREET_LAMP, riviera::street_lamp, Group::Building),
+            (PAVEMENT, riviera::pavement, Group::Still),
+            (ORANGE_TREE, riviera::orange_tree, Group::Building),
+            (SEA_BENCH, riviera::sea_bench, Group::Still),
+            (SCOOTER, riviera::scooter, Group::Still),
+            (STALL, riviera::stall, Group::Still),
         ];
         for (k, model, group) in kinds {
             assert!(
@@ -4209,7 +4345,7 @@ mod tests {
         // (Buildings stand on levelled ground of their own, and the coast's
         // parapet and parasols have a test of their own.)
         let kinds = (0..KINDS)
-            .filter(|&k| !is(k, Group::Building) && k != PARAPET && k != PARASOL)
+            .filter(|&k| !is(k, Group::Building) && !(PARAPET..KINDS).contains(&k))
             .map(|k| {
                 let (sunk, foot): (f64, Foot) = match k {
                     _ if is(k, Group::Tree) => (0.2, |i| TREE_FOOT * i[4] as f64),
@@ -4273,7 +4409,7 @@ mod tests {
         let level = g.water_level.unwrap();
         assert!(g.coast.villages.len() >= 3);
         let mut parasols = 0;
-        for &mid in g.coast.villages.iter().take(3) {
+        for &mid in &g.coast.villages {
             let p = r.at(mid);
             let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
             let ground = drawn(&w);
@@ -4288,9 +4424,31 @@ mod tests {
                 assert!(over < 0.05, "a parapet {over:.2} m over the ground");
                 assert!(g.nearest(x, z).dist > 6.0);
             }
+            // Lamps stand on the ground over the sea, across the road on the
+            // pavement.
             for i in w.instances[STREET_LAMP].chunks(INSTANCE_STRIDE) {
                 let (x, z) = at(i);
-                assert!((i[1] as f64 - ground(x, z)).abs() < 0.1);
+                let near = g.nearest(x, z);
+                let foot = if near.side == g.water_side {
+                    ground(x, z)
+                } else {
+                    r.at(near.d).ele - 0.25 + riviera::PAVEMENT_TOP as f64
+                };
+                assert!((i[1] as f64 - foot).abs() < 0.1);
+            }
+            // The villages' pavement: no ground comes up through it, and it
+            // does not stand over the ground.
+            assert!(w.instances[PAVEMENT].len() / INSTANCE_STRIDE > 40);
+            for i in w.instances[PAVEMENT].chunks(INSTANCE_STRIDE) {
+                let (sin, cos) = (i[3] as f64).sin_cos();
+                let (x, z) = at(i);
+                for out in [0.4, 1.6, 3.0] {
+                    let up = ground(x + sin * out, z - cos * out) - i[1] as f64;
+                    assert!(
+                        up < riviera::PAVEMENT_TOP as f64 && up > -1.2,
+                        "ground {up:.2} m over a pavement's foot"
+                    );
+                }
             }
             // The parasols are on dry sand.
             for i in w.instances[PARASOL].chunks(INSTANCE_STRIDE) {

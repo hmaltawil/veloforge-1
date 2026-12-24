@@ -14,6 +14,7 @@ pub const MAT_STONE: f32 = 0.25;
 /// The coast's painted walls, roof tiles and louvred shutters: like its rock,
 /// given their texture by the object shader.
 pub const MAT_TILES: f32 = 0.15;
+pub const MAT_FLAGS: f32 = 0.22;
 pub const MAT_PLASTER: f32 = 0.35;
 /// A round tower's paint: weathered as the plaster is, but sound.
 pub const MAT_PAINTED: f32 = 0.32;

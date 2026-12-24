@@ -10,8 +10,9 @@
 use super::buildings::{self, Side};
 use super::math::*;
 use super::mesh::{
-    hued, rnd, rough, tinted, Crown, Mesh, MAT_FABRIC, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_LOUVRE,
-    MAT_MATT, MAT_PAINTED, MAT_PLASTER, MAT_STONE, MAT_TILES, MAT_WINDOW, VERTEX_STRIDE,
+    hued, rnd, rough, tinted, Crown, Mesh, MAT_FABRIC, MAT_FLAGS, MAT_GLOSS, MAT_LAMP, MAT_LEAF,
+    MAT_LOUVRE, MAT_MATT, MAT_PAINTED, MAT_PLASTER, MAT_STONE, MAT_TILES, MAT_WINDOW,
+    VERTEX_STRIDE,
 };
 use super::otherworld::{noise3, sheet};
 use std::f32::consts::TAU;
@@ -376,6 +377,13 @@ pub fn oleander() -> Mesh {
         }
     }
     m
+}
+
+/// The corners of each triangle of a mesh's vertices.
+fn faces(v: &[f32]) -> Vec<[V3; 3]> {
+    v.chunks(3 * VERTEX_STRIDE)
+        .map(|t| std::array::from_fn(|i| std::array::from_fn(|c| t[i * VERTEX_STRIDE + c])))
+        .collect()
 }
 
 /// Up to `n` spots on the outside of the triangles `faces`, spread evenly
@@ -1233,6 +1241,322 @@ pub fn church() -> Mesh {
     m
 }
 
+/// A piece of the villages' raised pavement along the road, `WALL_PIECE`
+/// long: its kerb of pale granite at z = 0, a bollard, and its flagstones
+/// behind (+z), `PAVEMENT` wide. y = 0 is the road's edge.
+pub fn pavement() -> Mesh {
+    let mut m = Mesh::default();
+    let half = super::fields::WALL_PIECE / 2.0;
+    let granite = [0.5, 0.48, 0.44];
+    let top = PAVEMENT_TOP;
+    m.cuboid(
+        [-half, -1.2, 0.05],
+        [half, top - 0.03, 0.3],
+        scale(granite, 0.45),
+    );
+    for k in 0..3 {
+        let x0 = -half + half * 2.0 / 3.0 * k as f32;
+        let (a, b) = (x0 + 0.012, x0 + half * 2.0 / 3.0 - 0.012);
+        let c = scale(granite, 0.86 + 0.28 * rnd(501, k, 1));
+        // Its face, a worn edge, and its top.
+        m.quad(
+            [a, top - 0.05, 0.0],
+            [b, top - 0.05, 0.0],
+            [b, -0.4, 0.0],
+            [a, -0.4, 0.0],
+            c,
+        );
+        m.quad(
+            [a, top, 0.05],
+            [b, top, 0.05],
+            [b, top - 0.05, 0.0],
+            [a, top - 0.05, 0.0],
+            scale(c, 1.12),
+        );
+        m.quad(
+            [a, top, 0.32],
+            [b, top, 0.32],
+            [b, top, 0.05],
+            [a, top, 0.05],
+            c,
+        );
+    }
+    m.mat = MAT_FLAGS;
+    let y = top - 0.004;
+    m.cuboid([-half, -1.2, 0.3], [half, y, PAVEMENT], [0.42, 0.36, 0.28]);
+    m.mat = MAT_MATT;
+    let iron = [0.03, 0.045, 0.045];
+    m.tube([0.0, top, 0.55], [0.0, top + 0.1, 0.55], 0.1, 0.08, 7, iron);
+    m.tube(
+        [0.0, top + 0.1, 0.55],
+        [0.0, top + 0.72, 0.55],
+        0.055,
+        0.05,
+        7,
+        iron,
+    );
+    m.tube(
+        [0.0, top + 0.72, 0.55],
+        [0.0, top + 0.78, 0.55],
+        0.075,
+        0.075,
+        7,
+        iron,
+    );
+    m.tube(
+        [0.0, top + 0.78, 0.55],
+        [0.0, top + 0.88, 0.55],
+        0.06,
+        0.015,
+        7,
+        iron,
+    );
+    m
+}
+
+/// How high the villages' pavement stands over the road's edge, and how
+/// wide it is (m).
+pub const PAVEMENT_TOP: f32 = 0.16;
+pub const PAVEMENT: f32 = 3.2;
+
+/// A clipped orange tree in fruit, in a square stone planter.
+pub fn orange_tree() -> Mesh {
+    let mut m = Mesh::default();
+    let stone = [0.52, 0.46, 0.36];
+    m.cuboid([-0.5, -0.1, -0.5], [0.5, 0.5, 0.5], stone);
+    m.cuboid([-0.56, 0.5, -0.56], [0.56, 0.6, 0.56], scale(stone, 1.15));
+    m.cuboid([-0.44, 0.6, -0.44], [0.44, 0.61, 0.44], [0.07, 0.05, 0.03]);
+    m.sweep(
+        &[
+            ([0.0, 0.55, 0.0], 0.07),
+            ([0.02, 1.2, 0.01], 0.055),
+            ([0.0, 1.95, 0.0], 0.05),
+        ],
+        6,
+        rough(OLIVE_BARK, 511),
+    );
+    let c = [0.0, 2.65, 0.0];
+    let whole = Crown { c, r: 0.95 };
+    m.mat = MAT_LEAF;
+    let from = m.v.len();
+    m.leaf_mass(
+        c,
+        [0.72, 0.7, 0.72],
+        11,
+        (0.34, 0.44),
+        (0.72, 0.95),
+        [0.045, 0.115, 0.03],
+        513,
+        whole,
+        (4, 6),
+    );
+    for v in m.v[from..].chunks_mut(VERTEX_STRIDE) {
+        for c in &mut v[6..9] {
+            *c = c.abs();
+        }
+    }
+    let leaves = faces(&m.v[from..]);
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for (k, &(p, _)) in outside(&leaves, 90, 517).iter().enumerate() {
+        let k = k as u32;
+        if k.is_multiple_of(4) {
+            m.mat = MAT_MATT;
+            let col = scale([0.72, 0.25, 0.015], 0.85 + 0.3 * rnd(519, k, 1));
+            m.ellipsoid_in(p, axes, [0.062; 3], 4, 6, col);
+            m.mat = MAT_LEAF;
+        } else {
+            tuft(&mut m, p, 0.13, 4, [0.05, 0.13, 0.03], 1.0, 520 + k);
+        }
+    }
+    m.mat = MAT_MATT;
+    m
+}
+
+/// A bench of slats on iron legs, its seat towards -z.
+pub fn sea_bench() -> Mesh {
+    let mut m = Mesh::default();
+    let wood = [0.3, 0.17, 0.08];
+    let iron = [0.03, 0.045, 0.045];
+    for (y, z) in [(0.44f32, -0.22f32), (0.45, -0.07), (0.45, 0.08)] {
+        m.cuboid([-0.95, y, z - 0.06], [0.95, y + 0.04, z + 0.06], wood);
+    }
+    for (y, z) in [(0.58f32, 0.2f32), (0.74, 0.24), (0.9, 0.28)] {
+        m.cuboid([-0.95, y, z], [0.95, y + 0.12, z + 0.035], wood);
+    }
+    for x in [-0.8f32, 0.8] {
+        m.cuboid([x - 0.03, 0.0, -0.26], [x + 0.03, 0.44, -0.2], iron);
+        m.cuboid([x - 0.03, 0.0, 0.18], [x + 0.03, 1.0, 0.24], iron);
+        m.cuboid([x - 0.03, 0.62, -0.26], [x + 0.03, 0.66, 0.22], iron);
+        m.cuboid([x - 0.03, 0.44, -0.26], [x + 0.03, 0.64, -0.22], iron);
+    }
+    m
+}
+
+/// A motor scooter on its stand, facing +x. Its bodywork takes the tint.
+pub fn scooter() -> Mesh {
+    let mut m = Mesh::default();
+    let paint = tinted([1.0; 3]);
+    let black = [0.025, 0.025, 0.028];
+    let chrome = [0.5, 0.5, 0.52];
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for x in [-0.6f32, 0.62] {
+        m.tube([x, 0.22, -0.05], [x, 0.22, 0.05], 0.22, 0.22, 14, black);
+        for s in [-1.0f32, 1.0] {
+            m.disc([x, 0.22, 0.052 * s], 0.22, [0.0, 0.0, s], 14, black);
+            m.disc([x, 0.22, 0.056 * s], 0.12, [0.0, 0.0, s], 10, chrome);
+        }
+    }
+    m.mat = MAT_GLOSS;
+    // The tail over the back wheel, the footboard, the leg shield.
+    m.ellipsoid_in([-0.52, 0.48, 0.0], axes, [0.42, 0.23, 0.2], 7, 12, paint);
+    m.cuboid([-0.3, 0.24, -0.16], [0.3, 0.3, 0.16], paint);
+    for (z0, z1) in [(-0.23f32, 0.0f32), (0.0, 0.23)] {
+        let bow = |z: f32, y: f32| {
+            [
+                0.28 + 0.22 * (y - 0.27) + if z == 0.0 { 0.08 } else { 0.0 },
+                y,
+                z,
+            ]
+        };
+        m.quad(
+            bow(z0, 0.27),
+            bow(z1, 0.27),
+            bow(z1, 0.92),
+            bow(z0, 0.92),
+            paint,
+        );
+    }
+    m.ellipsoid_in([0.62, 0.42, 0.0], axes, [0.25, 0.1, 0.1], 5, 9, paint);
+    m.ellipsoid_in([0.46, 1.02, 0.0], axes, [0.15, 0.1, 0.12], 5, 9, paint);
+    m.mat = MAT_MATT;
+    m.tube([0.62, 0.24, 0.0], [0.44, 1.0, 0.0], 0.035, 0.035, 6, chrome);
+    m.tube([0.4, 1.04, -0.32], [0.4, 1.04, 0.32], 0.02, 0.02, 5, black);
+    m.disc(
+        [0.6, 1.03, 0.0],
+        0.075,
+        [1.0, 0.0, 0.0],
+        10,
+        [0.7, 0.68, 0.6],
+    );
+    m.ellipsoid_in(
+        [-0.38, 0.75, 0.0],
+        axes,
+        [0.36, 0.07, 0.14],
+        5,
+        10,
+        [0.11, 0.06, 0.035],
+    );
+    m.tube(
+        [-0.05, 0.24, 0.0],
+        [-0.12, 0.0, 0.16],
+        0.015,
+        0.015,
+        4,
+        black,
+    );
+    m.tube(
+        [-0.05, 0.24, 0.0],
+        [-0.12, 0.0, -0.16],
+        0.015,
+        0.015,
+        4,
+        black,
+    );
+    m
+}
+
+/// A market stall: crates of fruit on a sloping counter, facing -z, under
+/// a striped awning that takes the tint.
+pub fn stall() -> Mesh {
+    let mut m = Mesh::default();
+    let wood = [0.33, 0.2, 0.1];
+    for x in [-1.25f32, 1.25] {
+        for (z, h) in [(-0.62f32, 2.05f32), (0.62, 2.45)] {
+            m.cuboid([x - 0.035, 0.0, z - 0.035], [x + 0.035, h, z + 0.035], wood);
+        }
+    }
+    // The counter, with a cloth down its front.
+    m.quad(
+        [-1.2, 0.7, -0.6],
+        [-1.2, 0.98, 0.35],
+        [1.2, 0.98, 0.35],
+        [1.2, 0.7, -0.6],
+        wood,
+    );
+    m.mat = MAT_FABRIC;
+    m.quad(
+        [1.2, 0.05, -0.61],
+        [-1.2, 0.05, -0.61],
+        [-1.2, 0.7, -0.61],
+        [1.2, 0.7, -0.61],
+        [0.1, 0.2, 0.13],
+    );
+    for x in [-1.2f32, 1.2] {
+        m.quad(
+            [x, 0.05, -0.6],
+            [x, 0.05, 0.35],
+            [x, 0.98, 0.35],
+            [x, 0.7, -0.6],
+            [0.09, 0.18, 0.12],
+        );
+    }
+    let n = 8;
+    for k in 0..n {
+        let x = |k: usize| -1.4 + 2.8 * k as f32 / n as f32;
+        let (a, b) = (x(k), x(k + 1));
+        let col = if k % 2 == 0 {
+            tinted([1.0; 3])
+        } else {
+            [0.74, 0.71, 0.64]
+        };
+        m.quad(
+            [a, 2.05, -0.95],
+            [a, 2.5, 0.75],
+            [b, 2.5, 0.75],
+            [b, 2.05, -0.95],
+            col,
+        );
+        m.quad(
+            [b, 1.83, -0.95],
+            [a, 1.83, -0.95],
+            [a, 2.05, -0.95],
+            [b, 2.05, -0.95],
+            scale(col, 0.9),
+        );
+    }
+    m.mat = MAT_MATT;
+    let fruit = [
+        [0.72, 0.26, 0.02],
+        [0.7, 0.55, 0.05],
+        [0.5, 0.03, 0.02],
+        [0.17, 0.3, 0.04],
+        [0.32, 0.04, 0.12],
+        [0.62, 0.05, 0.02],
+        [0.68, 0.4, 0.1],
+        [0.12, 0.26, 0.04],
+    ];
+    for (k, col) in fruit.into_iter().enumerate() {
+        let (i, j) = ((k % 4) as f32, (k / 4) as f32);
+        let (x, z) = (-0.88 + 0.587 * i, -0.36 + 0.46 * j);
+        let y = 0.77 + 0.135 * j;
+        m.cuboid(
+            [x - 0.27, y, z - 0.2],
+            [x + 0.27, y + 0.14, z + 0.2],
+            [0.42, 0.29, 0.15],
+        );
+        for f in 0..12u32 {
+            let p = [
+                x - 0.18 + 0.12 * (f % 4) as f32,
+                y + 0.15 + 0.03 * rnd(531, f, k as u32),
+                z - 0.12 + 0.12 * (f / 4) as f32,
+            ];
+            let c = scale(col, 0.8 + 0.4 * rnd(533, f, k as u32));
+            m.boulder(p, [0.075; 3], 3, 5, c, 535 + f);
+        }
+    }
+    m
+}
+
 /// A street lamp of the village's front: a green iron post, a warm globe.
 pub fn street_lamp() -> Mesh {
     let mut m = Mesh::default();
@@ -1745,45 +2069,7 @@ pub fn stack(shape: u32, detail: bool) -> Mesh {
     sheet(&mut m, (nu, nv), true, false, at, |_, _, p, n| {
         rock_colour(p, n, seed, top)
     });
-    // Pines that found a hold on the top.
-    if shape != 0 {
-        for k in 0..if shape == 1 { 5 } else { 4 } {
-            let q = |n: u32| rnd(seed + 9, k, n);
-            let (a, r) = (q(1) * TAU, wide * 0.42 * q(2).sqrt());
-            let h = 4.0 + 3.0 * q(3);
-            let foot = [a.cos() * r + lean, top * 0.97, a.sin() * r];
-            small_pine(&mut m, foot, h, detail, seed + 20 + k);
-        }
-    }
     m
-}
-
-/// A pine for the top of a stack, `h` high: a stem and two flat clouds.
-fn small_pine(m: &mut Mesh, foot: V3, h: f32, detail: bool, seed: u32) {
-    let crown = add(foot, [0.12 * h, 0.8 * h, 0.04 * h]);
-    m.mat = MAT_MATT;
-    m.tube(foot, crown, 0.035 * h, 0.018 * h, 4, PINE_BARK);
-    m.mat = MAT_LEAF;
-    let (rings, segs) = if detail { (4, 8) } else { (2, 5) };
-    m.boulder(
-        crown,
-        [0.42 * h, 0.15 * h, 0.4 * h],
-        rings,
-        segs,
-        [0.05, 0.095, 0.03],
-        seed,
-    );
-    if detail {
-        m.boulder(
-            add(crown, [-0.2 * h, -0.13 * h, 0.12 * h]),
-            [0.24 * h, 0.1 * h, 0.24 * h],
-            3,
-            6,
-            [0.045, 0.085, 0.028],
-            seed + 1,
-        );
-    }
-    m.mat = MAT_MATT;
 }
 
 /// A great arch of limestone, its feet in the sea 38 m apart.

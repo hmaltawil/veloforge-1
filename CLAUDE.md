@@ -214,7 +214,7 @@ the Release workflow run and look again a few minutes later.
   Japan scenery's trees, farmhouse, shrine gate, lantern and pagoda)
 - `src/gfx/coast.rs`, `riviera.rs`: the Coast scenery. `coast.rs` lays out
   its shore for the whole route (capes, islets, villages) and moves its
-  boats; `riviera.rs` is its models (villas, church, palms, umbrella pines,
+  boats; `riviera.rs` is its models (villas, street, church, palms, pines,
   lighthouse, sea stacks, arch, boats), their plaster, tiles, shutters and
   stone textured by `OBJECT_FS` (`MAT_PLASTER` and the rest in `mesh.rs`).
   Its villages are paved where the land's forest is below nought. Its great things are placed by

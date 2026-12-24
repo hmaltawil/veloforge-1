@@ -103,6 +103,18 @@ float fbm3_hash(vec2 p) {
 // World (east, north) coordinates of a render-space point.
 vec2 world_xz(vec3 p) { return vec2(p.x + u_origin.x, -p.z + u_origin.y); }
 
+// Worn flagstones with weeds in the joints, from three sizes of noise.
+vec3 flagstones(vec2 w, float big, float mid, float fine, float dcam) {
+    vec2 q = mat2(0.86, 0.5, -0.5, 0.86) * w / vec2(0.95, 0.62);
+    q.x += 0.5 * mod(floor(q.y), 2.0) + 0.22 * hash12(vec2(floor(q.y), 4.0));
+    vec2 e = (0.5 - abs(fract(q) - 0.5)) * vec2(0.95, 0.62);
+    float close = 1.0 - smoothstep(25.0, 90.0, dcam);
+    float joint = (1.0 - smoothstep(0.02, 0.06, min(e.x, e.y) + 0.03 * (fine - 0.5))) * close;
+    vec3 flag = mix(vec3(0.47, 0.4, 0.3), vec3(0.36, 0.31, 0.25), big);
+    flag *= (0.72 + 0.4 * mid + 0.16 * fine) * (1.0 + 0.34 * (hash12(floor(q)) - 0.5) * close);
+    return mix(flag, vec3(0.13, 0.13, 0.06), joint * 0.75);
+}
+
 // Meadow colour from the large-scale noise `n1`: lush, pale and dry patches.
 vec3 grass_albedo(float n1) {
     vec3 g = mix(u_grass0, u_grass1, n1);
@@ -714,14 +726,7 @@ void main() {
         // in the joints, giving way raggedly to the grass.
         float paved = smoothstep(0.32, 0.5, -v_forest + 0.45 * (n2 - 0.5));
         if (paved > 0.0) {
-            vec2 q = mat2(0.86, 0.5, -0.5, 0.86) * w / vec2(0.95, 0.62);
-            q.x += 0.5 * mod(floor(q.y), 2.0) + 0.22 * hash12(vec2(floor(q.y), 4.0));
-            vec2 e = (0.5 - abs(fract(q) - 0.5)) * vec2(0.95, 0.62);
-            float close = 1.0 - smoothstep(25.0, 90.0, dcam);
-            float joint = (1.0 - smoothstep(0.02, 0.06, min(e.x, e.y) + 0.03 * (n4 - 0.5))) * close;
-            vec3 flag = mix(vec3(0.47, 0.4, 0.3), vec3(0.36, 0.31, 0.25), n1);
-            flag *= (0.72 + 0.4 * n2 + 0.16 * n4) * (1.0 + 0.34 * (hash12(floor(q)) - 0.5) * close);
-            col = mix(col, mix(flag, vec3(0.13, 0.13, 0.06), joint * 0.75), paved);
+            col = mix(col, flagstones(w, n1, n2, n4, dcam), paved);
         }
     }
     // Rock on steep slopes, in tilted layers.
@@ -788,7 +793,7 @@ void main() {
     }
     // Sand and mud at the waterline; wide pale beaches by the sea.
     if (u_beach != 0) {
-        float beach = (1.0 - smoothstep(1.5, 3.5, v_pos.y - u_water + n1 * 1.5)) * smoothstep(0.75, 0.9, n.y);
+        float beach = (1.0 - smoothstep(2.6, 3.7, v_pos.y - u_water + n1 - 0.5)) * smoothstep(0.75, 0.9, n.y);
         float ripples = 0.9 + 0.1 * sin(dot(w, vec2(0.9, 0.5)) * 3.0 + n2 * 6.0) * near;
         col = mix(col, vec3(0.66, 0.55, 0.38) * (0.88 + 0.22 * n3) * ripples, beach);
         // Wet sand where the waves reach.
@@ -1285,7 +1290,7 @@ void main() {
 }
 "#;
 
-/// Materials (`a_mat`): 0 matt, 0.15 roof tiles, 0.25 rock, 0.32 a tower's paint, 0.35 plaster, 0.45 shutters, 1 window (lit at night), 1.25 paper screen
+/// Materials (`a_mat`): 0 matt, 0.15 roof tiles, 0.22 flagstones, 0.25 rock, 0.32 a tower's paint, 0.35 plaster, 0.45 shutters, 1 window (lit at night), 1.25 paper screen
 /// (lit at night, matt by day), 2 lamp, 2.9 a bike's lacquered paint,
 /// 3 glossy, 3.25 polished metal,
 /// 4 reflector, 5 leaves, 7 fabric, 8 smoke.
@@ -1369,6 +1374,9 @@ void main() {
                 col *= 1.0 + detail * ((own - 0.5) * 0.6 + 0.3 * ridge - 0.12 - 0.4 * (1.0 - lip));
                 n = normalize(n - vec3(t.x, 0.0, t.y) * sin(u * 6.2832) * 0.55 * detail);
             }
+        } else if (v_mat < 0.24) {
+            // The villages' raised pavement, flagged as the ground is.
+            col = flagstones(w, vnoise(w * 0.05), vnoise(w * 0.7), vnoise(w * 7.0), dcam);
         } else if (v_mat < 0.3) {
             // Limestone: beds a metre or two thick with dark joints between
             // them, broken by cracks, rough close to.
