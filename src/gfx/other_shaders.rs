@@ -143,6 +143,22 @@ vec4 planet(vec3 d) {
 }
 "#;
 
+/// Its meadows in flower (after `GROUND_MAP`), for the ground and for the
+/// blades that stand on it.
+pub const OTHER_BLOOM: &str = r#"
+// The drifts of flowers where the ground's slow noise is `n1` and its patches
+// `patchy`: their colour, and how thick they stand. They follow the land's own
+// contours, as its agate does: coral, gold, white and violet in turn, in swathes.
+vec4 bloom(float n1, float patchy) {
+    vec3 c = mix(vec3(0.62, 0.1, 0.13), vec3(0.72, 0.36, 0.05), smoothstep(0.37, 0.43, n1));
+    c = mix(c, vec3(0.66, 0.36, 0.36), smoothstep(0.46, 0.51, n1));
+    c = mix(c, vec3(0.31, 0.13, 0.62), smoothstep(0.54, 0.59, n1));
+    c = mix(c, vec3(0.6, 0.09, 0.32), smoothstep(0.64, 0.7, n1));
+    float swathe = 0.62 + 0.38 * smoothstep(0.1, 0.3, abs(fract(n1 * 17.0) - 0.5));
+    return vec4(c, smoothstep(0.47, 0.57, patchy) * swathe);
+}
+"#;
+
 /// The sky (after `NOISE`, `LIGHT` and `OTHER`).
 pub const OTHER_SKY_FS: &str = r#"
 uniform mat4 u_inv_vp;
@@ -190,6 +206,8 @@ void main() {
     vec3 c = sky_color(d);
     if (d.y > 0.0) {
         float rise = smoothstep(0.0, 0.22, d.y);
+        // Above the haze its blue comes through sooner than ours would.
+        c = mix(c, u_sky_top * 1.15 + vec3(0.02, 0.07, 0.1), smoothstep(0.05, 0.42, d.y) * 0.62 * (1.0 - u_night) * (1.0 - u_clouds));
         if (u_stars > 0.0) {
             // A nebula right across the sky, rose and blue-green, dark
             // lanes of dust through it.
@@ -216,6 +234,33 @@ void main() {
                 glow += mix(vec3(0.08, 0.75, 0.42), vec3(0.42, 0.14, 0.75), float(i) / 5.0) * line * rays * (1.0 - 0.13 * float(i));
             }
             c += glow * 0.05 * u_stars * smoothstep(0.03, 0.3, d.y) * smoothstep(1.0, 0.45, d.y);
+        }
+        if (u_night < 0.5) {
+            // A halo round the sun, as in air full of ice: red within, blue
+            // without, brightest at its top and sides.
+            float toward = dot(d, u_sun);
+            if (toward > 0.888 && toward < 0.957) {
+                float x = (acos(toward) - 0.384) / 0.03;
+                vec3 arc = exp(-vec3(x + 0.55, x, x - 0.6) * vec3(x + 0.55, x, x - 0.6) * vec3(3.0, 2.4, 1.6));
+                float side = abs(d.y - u_sun.y) < 0.2 ? exp(-pow((d.y - u_sun.y) * 16.0, 2.0)) : 0.0;
+                c += arc * u_sun_col * (0.1 + 0.4 * side) * (1.0 - u_clouds) * rise;
+            }
+        } else if (u_stars > 0.0) {
+            // Now and then a shooting star.
+            float nth = floor(u_time / 7.0);
+            float go = fract(u_time / 7.0) * 7.0;
+            if (go < 1.1) {
+                vec2 r = vec2(hash12(vec2(nth, 3.1)), hash12(vec2(nth, 8.7)));
+                float az = atan(u_planet.x, -u_planet.z) - 1.9 + 1.7 * r.x;
+                vec3 from = normalize(vec3(sin(az), 0.55 + 0.4 * r.y, -cos(az)));
+                vec3 way = normalize(cross(from, vec3(0.3 - 0.6 * r.y, 1.0, 0.2)));
+                vec3 at = d - from * dot(d, from);
+                float along = dot(at, way);
+                float across = length(at - way * along);
+                float head = go * 0.42;
+                float tail = smoothstep(head - 0.24, head, along) * step(along, head) * step(0.0, dot(d, from));
+                c += vec3(0.75, 0.95, 1.0) * tail * tail * smoothstep(0.0032 * tail + 0.0004, 0.0, across) * 1.7 * smoothstep(1.1, 0.7, go) * u_stars;
+            }
         }
         c += u_disk * smoothstep(0.99975, 0.99988, dot(d, u_sun)) * (1.0 - u_night);
         vec4 m = moon(d, normalize(vec3(-0.77, 0.47, 0.43)), 0.034, vec3(0.62, 0.78, 0.8));
@@ -280,8 +325,10 @@ void main() {
     float near = 1.0 - smoothstep(10.0, 90.0, dcam);
     vec3 gm;
     bool mapped = ground_map(v_pos, gm);
-    float n1 = mapped ? gm.r : fbm(w * 0.012);
-    float coarse = mapped ? gm.g : fbm3(w * 0.11);
+    if (!mapped) gm = vec3(fbm(w * 0.012), fbm3(w * 0.11), fbm3(w * 0.021 + 9.0));
+    float n1 = gm.r;
+    float patchy = gm.b;
+    float coarse = gm.g;
     float n2 = detail > 0.0
         ? mix(0.5, (coarse * 0.875 + fbm_fine(w * 0.11)) / 0.96875, 0.4 + 0.6 * detail)
         : mix(0.5, coarse, 0.4);
@@ -294,9 +341,13 @@ void main() {
     float px = max(fwidth(ring), 1.0e-4);
     float open_land = 1.0 - smoothstep(0.15, 0.6, v_forest);
     float inlay = (1.0 - smoothstep(0.045, 0.045 + max(px, 0.02), band)) * min(0.09 / px, 1.0);
-    float some = smoothstep(0.42, 0.6, mapped ? gm.b : fbm3(w * 0.021 + 9.0));
+    float some = smoothstep(0.42, 0.6, patchy);
     vec3 mineral = mix(vec3(0.42, 0.33, 0.3), vec3(0.26, 0.24, 0.33), n2) * (0.75 + 0.5 * n3);
     col = mix(col, mineral, inlay * (0.25 + 0.6 * some));
+    // Drifts of flowers, flecked close by with the leaves between them.
+    vec4 fl4 = bloom(n1, patchy);
+    fl4.a *= open_land * smoothstep(0.6, 1.8, v_pos.y - u_water);
+    col = mix(col, fl4.rgb * (0.6 + 0.45 * n2 + 0.3 * n4), fl4.a * mix(0.62, smoothstep(0.32, 0.68, 0.5 * (n3 + n4)) * 0.85, near));
     // Under the trees: dark mould, mauve and rust.
     vec3 mould = mix(vec3(0.03, 0.045, 0.06), vec3(0.11, 0.045, 0.075), n2) * (0.75 + 0.5 * n3);
     col = mix(col, mould, smoothstep(0.15, 0.6, v_forest));
@@ -305,7 +356,6 @@ void main() {
     if (rock > 0.0) {
         float soft = smoothstep(200.0, 900.0, dcam);
         // (The ground's own slow noises, read already, bend the layers.)
-        float patchy = mapped ? gm.b : fbm3(w * 0.021 + 9.0);
         vec3 stone = stone_layers(v_pos.y * 0.21 + n1 * 3.6 + patchy * 1.4, soft);
         float fl = length(n.xz);
         vec2 t = fl > 1e-3 ? vec2(-n.z, n.x) / fl : vec2(1.0, 0.0);
@@ -334,6 +384,8 @@ void main() {
         float vein = (1.0 - smoothstep(0.0, 0.03 + px, band)) * min(0.05 / px, 1.0);
         float wander = 0.25 + 0.75 * pow(0.5 + 0.5 * sin(u_time * 0.45 + w.x * 0.021 + w.y * 0.017 + n1 * 31.0), 3.0);
         vec3 hue = mix(GLOW, mix(vec3(0.5, 0.2, 0.95), EMBER, step(0.62, coarse)), smoothstep(0.5, 0.75, n1));
+        // The flowers keep a little of the day.
+        lit += fl4.rgb * fl4.a * (1.0 - rock) * u_life * 0.12;
         lit += hue * vein * wander * u_life * 0.5 * (1.0 - rock) * (1.0 - below) * (0.35 + 0.65 * some);
         // Motes of light in the mould under the trees (lost in daylight).
         if (near > 0.0 && u_life > 0.15) {
@@ -445,8 +497,17 @@ void main() {
     }
     vec2 w = world_xz(v_pos);
     vec3 gm;
-    float n1 = ground_map(v_pos, gm) ? gm.r : fbm(w * 0.012);
+    if (!ground_map(v_pos, gm)) gm = vec3(fbm(w * 0.012), 0.5, fbm3(w * 0.021 + 9.0));
+    float n1 = gm.r;
     vec3 verge = grass_albedo(n1) * (0.72 + 0.4 * g + 0.2 * fine);
+    if (a > 3.6) {
+        // Flowers down to the kerb where the meadow is in flower, and pale
+        // grit washed out from between the stones.
+        vec4 b = bloom(n1, gm.b);
+        float fleck = vnoise(vec2(u, v) * 6.0);
+        verge = mix(verge, b.rgb * (0.7 + 0.5 * fine), b.a * smoothstep(0.3, 0.75, fleck) * 0.8 * smoothstep(3.9, 4.6, a));
+        verge = mix(verge, vec3(0.3, 0.26, 0.27) * (0.7 + 0.5 * fine), smoothstep(0.35, 0.7, 0.5 * (fleck + g) + 0.35 - (a - 3.6) * 0.75) * 0.7);
+    }
     col = mix(col, verge, smoothstep(3.6 + 0.3 * g, 4.05, a));
     float paved = 1.0 - smoothstep(3.0, 3.2, a);
     col *= 1.0 - 0.3 * u_wet * (1.0 - smoothstep(3.6, 4.2, a));
@@ -561,7 +622,34 @@ out vec4 frag;
 void main() {
     vec3 c;
     float a;
-    if (v_mat > 10.5) {
+    if (v_mat > 11.5) {
+        // A jelly: clear but for its edges, its ribs, its heart and what
+        // trails from it, all alight.
+        vec3 n = normalize(v_nrm);
+        vec3 view = normalize(u_cam - v_pos);
+        float rim = pow(1.0 - abs(dot(n, view)), 2.2);
+        float t = v_col.r;
+        float ph = u_time * 1.15;
+        vec2 w = world_xz(v_pos);
+        // Each bloom of them its own colour.
+        vec3 hue = mix(vec3(0.2, 0.75, 0.95), vec3(0.95, 0.35, 0.75), smoothstep(0.35, 0.65, vnoise(w * 0.006 + 3.0)));
+        vec3 day = u_sun_col * 0.5 + ambient(vec3(0.0, 1.0, 0.0));
+        if (v_col.b < 0.5) {
+            float rib = pow(abs(cos(v_col.g * 3.14159265 * 12.0)), 24.0) * smoothstep(0.1, 0.5, t);
+            float hem = smoothstep(0.86, 1.0, t);
+            float beat = 0.6 + 0.4 * sin(ph - t * 2.0);
+            c = mix(vec3(0.75, 0.8, 0.95), hue, 0.45) * day * 0.7 + hue * (rib + hem + 0.6 * rim) * beat * (0.25 + 1.6 * u_life);
+            a = 0.09 + 0.62 * rim + 0.4 * rib + 0.4 * hem;
+        } else if (v_col.b < 1.5) {
+            c = mix(EMBER, hue, 0.35) * (0.3 * day + 0.5 + 2.2 * u_life) * (0.75 + 0.25 * sin(ph));
+            a = 0.2 + 0.4 * rim;
+        } else {
+            float run = pow(0.5 + 0.5 * sin(ph * 1.6 - t * 9.0), 4.0);
+            c = mix(vec3(0.8, 0.8, 0.95), hue, 0.6) * (day * 0.5 + u_life * (0.35 + 1.5 * run));
+            a = 0.6 * (2.0 - t) * (0.55 + 0.45 * abs(v_col.g * 2.0 - 1.0));
+        }
+        a *= smoothstep(3.0, 9.0, length(v_pos - u_cam)) * (1.0 - clamp(fog_amount(v_pos), 0.0, 1.0));
+    } else if (v_mat > 10.5) {
         // Falling water: threads of it running down, breaking up into
         // mist towards the foot.
         float t = v_col.r;

@@ -29,6 +29,8 @@ pub const MAT_CRYSTAL: f32 = 2.25;
 pub const MAT_GLOSS: f32 = 3.0;
 pub const MAT_REFLECTOR: f32 = 4.0;
 pub const MAT_LEAF: f32 = 5.0;
+/// Otherworld's hanging leaf, thin enough that light comes through all of it.
+pub const MAT_VEIL_LEAF: f32 = 5.5;
 /// Cloth: matt, with a soft sheen.
 pub const MAT_FABRIC: f32 = 7.0;
 /// Chimney smoke, which the object shader moves (see `OBJECT_VS`).
@@ -37,6 +39,8 @@ pub const MAT_SMOKE: f32 = 8.0;
 /// ring, and falling water.
 pub const MAT_FILM: f32 = 10.0;
 pub const MAT_FALL: f32 = 11.0;
+/// The jellies of its air, which swim (see `OBJECT_VS`).
+pub const MAT_JELLY: f32 = 12.0;
 
 /// A place and three unit directions: forward, up and right.
 #[derive(Debug, Clone, Copy)]
