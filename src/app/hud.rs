@@ -13,8 +13,8 @@ const RADIUS: f32 = 14.0;
 /// Height of the strip with the map and the profile.
 const STRIP_H: f32 = 98.0;
 
-/// The size of the frame rate counter.
-const FPS_SIZE: Vec2 = Vec2::new(186.0, 46.0);
+/// The height of the frame rate counter.
+const FPS_H: f32 = 46.0;
 
 /// What the workout itself says, in the banner in the middle.
 pub(super) const NOTE: Color32 = Color32::from_rgb(255, 214, 130);
@@ -310,34 +310,16 @@ impl App {
                 Vec2::new(w, h),
             )
         });
-        // The frame rate counter, beside the panel on the left: level with
-        // the controls, or under them where they leave no room. On a narrow
-        // window it goes under the panel (over its foot on one too short
-        // for both).
+        // The frame rate counter, under the panel on the right and as wide
+        // (over its foot on a window too short for both).
         let fps = self.store.settings.show_fps.then(|| {
-            let x = left.right() + 8.0;
-            let beside = |y: f32| Rect::from_min_size(Pos2::new(x, y), FPS_SIZE);
-            let clear = |r: &Rect| {
-                let taken = [Some(controls), Some(right), banner];
-                !taken
-                    .into_iter()
-                    .flatten()
-                    .any(|t| t.intersects(r.expand(6.0)))
-            };
-            let spots = [top, controls.bottom() + 8.0].map(beside);
-            if let Some(r) = spots.into_iter().find(clear) {
-                return r;
-            }
-            let y = (left.bottom() + 8.0).min(strip_top - 8.0 - FPS_SIZE.y);
-            Rect::from_min_size(Pos2::new(left.left(), y), FPS_SIZE)
+            let y = (right.bottom() + 8.0).min(strip_top - 8.0 - FPS_H);
+            Rect::from_min_size(Pos2::new(right.left(), y), Vec2::new(PANEL_W, FPS_H))
         });
         let warning = self
             .trainer_message()
             .map(|_| Self::banner_rect(view, true));
-        let steps_top = fps
-            .filter(|r| r.left() < left.right())
-            .map_or(left.bottom(), |r| r.bottom().max(left.bottom()))
-            + 8.0;
+        let steps_top = left.bottom() + 8.0;
         let mut steps_bottom = strip_top - 8.0;
         for r in [banner, warning].into_iter().flatten() {
             if r.right() > left.left() && r.left() < left.right() && r.bottom() > steps_top {
@@ -418,7 +400,7 @@ impl App {
         let Some(m) = self.frame_rate.shown else {
             return;
         };
-        let x = r.left() + 12.0;
+        let x = r.left() + PAD;
         painter.text(
             Pos2::new(x, r.center().y),
             Align2::LEFT_CENTER,

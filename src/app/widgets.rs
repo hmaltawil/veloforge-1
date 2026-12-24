@@ -667,6 +667,18 @@ pub(super) fn power_zone_color(z: usize) -> Color32 {
 /// Time in power and heart rate zones as labelled bars, filling the width
 /// they are given.
 pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
+    // The bars of both lists start past the longest name of either.
+    let name_w = POWER_ZONE_NAMES
+        .iter()
+        .chain(&charts::HR_ZONE_NAMES)
+        .map(|name| {
+            ui.painter()
+                .layout_no_wrap(name.to_string(), theme::regular(13.0), theme::TEXT)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max)
+        + 12.0;
     let rows = |ui: &mut egui::Ui,
                 title: &str,
                 secs: &[f32],
@@ -686,7 +698,7 @@ pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
             let (row, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
             let p = ui.painter();
-            let (name_w, value_w) = (104.0, 104.0);
+            let value_w = 104.0;
             p.text(
                 Pos2::new(row.left(), row.center().y),
                 Align2::LEFT_CENTER,
