@@ -1216,6 +1216,19 @@ void main() {
         ap = a_nrm + vec3(1.2 * t * t, 6.0 * t, 0.5 * t) + a_pos * size;
         an = normalize(a_pos);
     }
+#ifdef OTHERWORLD
+    // The jellies of its air (material 12): the bell closes and opens, the
+    // stroke running on down the frills and tendrils, which trail behind.
+    if (a_mat > 11.5) {
+        float t = u_obj_time * 1.15 + i_scale.x * 40.0;
+        float down = max(-a_pos.y, 0.0);
+        float stroke = sin(t - 1.2 * (1.0 - a_pos.y));
+        ap.xz *= 1.0 + 0.11 * stroke * (1.0 - smoothstep(0.55, 1.0, a_pos.y)) * exp(-down * 0.7);
+        ap.y *= 1.0 - 0.06 * sin(t);
+        ap.x += 0.17 * down * sin(t * 0.5 - down * 1.5 + a_pos.z * 1.2);
+        ap.z += 0.17 * down * cos(t * 0.43 - down * 1.3 + a_pos.x * 1.2);
+    }
+#endif
     float c = cos(i_pos_rot.w);
     float s = sin(i_pos_rot.w);
     vec3 p = vec3(ap.x * i_scale.x, ap.y * i_scale.y, ap.z * i_scale.x);
@@ -1273,7 +1286,15 @@ void main() {
     vec3 n = normalize(v_nrm);
     vec3 view = normalize(u_cam - v_pos);
     vec3 col = v_col;
+#ifdef OTHERWORLD
+    // Curtains of hanging leaf let the light through to one another: a
+    // quick look at the shadows does for them.
+    float vis = v_mat > 5.25 && v_mat < 5.75
+        ? 0.7 + 0.3 * sun_shadow_fast(v_pos)
+        : sun_vis(v_pos, n);
+#else
     float vis = sun_vis(v_pos, n);
+#endif
     vec3 lamp = lamp_light(v_pos, n);
     vec3 lit;
 #ifdef OTHERWORLD
@@ -1289,6 +1310,15 @@ void main() {
             grain = mix(0.5, vnoise(fc * vec2(0.5, 1.1)) * 0.55 + vnoise(fc * vec2(2.7, 4.1)) * 0.45, detail);
         }
         col *= 0.7 + 0.6 * grain;
+        if (dcam < 60.0) {
+            // Close by, the fine beds it was laid down in, and pits.
+            float by = 1.0 - smoothstep(25.0, 60.0, dcam);
+            vec2 fc = abs(n.x) > abs(n.z) ? vec2(v_pos.z, v_pos.y) : vec2(v_pos.x, v_pos.y);
+            float beds = vnoise(vec2(fc.x * 0.7, v_pos.y * 7.0 + 1.5 * grain));
+            float pits = vnoise(fc * vec2(9.0, 13.0));
+            col *= mix(1.0, (0.62 + 0.55 * beds) * (0.75 + 0.4 * pits), by);
+            grain = mix(grain, 0.5 * grain + 0.5 * beds, by);
+        }
         float moss = smoothstep(0.55, 0.8, n.y + (grain - 0.5) * 0.3);
         col = mix(col, grass_albedo(vnoise(w * 0.03)) * (0.75 + 0.5 * grain), moss);
         n = normalize(n + (vec3(grain, 0.5, vnoise(v_pos.zy * 1.3)) - 0.5) * 0.35 * detail);
@@ -1678,6 +1708,14 @@ void main() {
     t_base = vec4(base, seen && size > 0.01 ? size : 0.0);
     t_turn = vec4(cos(turn), sin(turn), sway, rnd);
     t_blade = vec4(grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd), 0.0);
+#ifdef OTHERWORLD
+    // In its drifts of flowers the blades carry petals: most, not all.
+    if (ground_map(vec3(xz.x, 0.0, xz.y), gm)) {
+        vec4 b = bloom(gm.r, gm.b);
+        b.a *= smoothstep(0.12, 0.3, fract(rnd * 5.13)) * (1.0 - 0.7 * smoothstep(0.2, 0.7, g.z));
+        t_blade = vec4(mix(t_blade.rgb, b.rgb * (0.7 + 0.6 * rnd), b.a), b.a);
+    }
+#endif
 }
 "#;
 
@@ -1734,12 +1772,16 @@ void main() {
     if (a_col.r < -1.5) {
         // Flower heads: the kind is chosen per tuft.
 #ifdef OTHERWORLD
-        v_col = rnd < 0.4 ? vec3(0.7, 0.55, 0.42) : (rnd < 0.7 ? vec3(0.62, 0.16, 0.34) : vec3(0.3, 0.6, 0.62));
+        v_col = i_blade.a > 0.3 ? blade * 1.15 : rnd < 0.4 ? vec3(0.7, 0.55, 0.42) : (rnd < 0.7 ? vec3(0.62, 0.16, 0.34) : vec3(0.3, 0.6, 0.62));
 #else
         v_col = rnd < 0.3 ? vec3(0.6, 0.59, 0.55) : (rnd < 0.58 ? vec3(0.62, 0.43, 0.03) : (rnd < 0.82 ? vec3(0.33, 0.16, 0.5) : vec3(0.55, 0.05, 0.035)));
 #endif
     } else if (a_col.r < 0.0) {
         // Darker at the root, sunlit at the tip.
+#ifdef OTHERWORLD
+        // (Petals only above the leaves.)
+        blade = mix(blade, vec3(0.02, 0.13, 0.115), i_blade.a * (1.0 - smoothstep(0.3, 0.62, a_pos.y)));
+#endif
         v_col = blade * (-a_col) * mix(0.55, 1.12, a_pos.y);
     } else {
         v_col = a_col;
@@ -1851,31 +1893,33 @@ vec3 mirrored(vec3 sky, vec3 r, float dist) {
     vec4 step_ = u_mirror_vp * vec4(normalize(r), 0.0);
     float t = 3.0 + dist * 0.04;
     float last = 0.0;
-    for (int i = 0; i < 18; i++) {
+    for (int i = 0; i < 15; i++) {
         vec4 q = from + step_ * t;
         if (q.w <= 0.1) return sky;
         vec3 s = q.xyz / q.w * 0.5 + 0.5;
         if (s.x < 0.0 || s.x > 1.0 || s.y > 1.0) return sky;
         float z = texture(u_depth, s.xy).r;
-        if (z < s.z) {
+        // (What stands nearer than the water here only hides what it mirrors.)
+        if (z < s.z && z > gl_FragCoord.z) {
             // Between the last stride and this one: closer in.
             float lo = last, hi = t;
+            vec3 hit = s;
+            float ray = q.w;
             for (int k = 0; k < 5; k++) {
                 float mid = 0.5 * (lo + hi);
                 q = from + step_ * mid;
                 s = q.xyz / q.w * 0.5 + 0.5;
                 z = texture(u_depth, s.xy).r;
-                if (z < s.z) hi = mid; else lo = mid;
+                if (z < s.z) { hi = mid; hit = s; ray = q.w; } else lo = mid;
             }
             // Something far in front of the ray only hides it.
-            float seen = length(behind(s.xy) - u_cam);
-            float ray = q.w;
+            float seen = length(behind(hit.xy) - u_cam);
             if (ray - seen > 0.12 * ray + (hi - lo) * 2.0 + 4.0) return sky;
-            float edge = smoothstep(0.0, 0.08, s.x) * smoothstep(1.0, 0.92, s.x) * smoothstep(1.0, 0.9, s.y);
-            return mix(sky, texture(u_scene, s.xy).rgb, edge * 0.92);
+            float edge = smoothstep(0.0, 0.08, hit.x) * smoothstep(1.0, 0.92, hit.x) * smoothstep(1.0, 0.9, hit.y);
+            return mix(sky, texture(u_scene, hit.xy).rgb, edge * 0.92);
         }
         last = t;
-        t *= 1.42;
+        t *= 1.5;
     }
     return sky;
 }
@@ -1900,7 +1944,7 @@ void main() {
 #ifdef OTHERWORLD
     // Still, heavy water: a mirror for what hangs over it.
     n = normalize(vec3(n.x * 0.34, n.y, n.z * 0.34));
-    vec3 deep = vec3(0.006, 0.075, 0.085);
+    vec3 deep = vec3(0.006, 0.105, 0.12);
 #else
     vec3 deep = mix(vec3(0.008, 0.045, 0.055), vec3(0.004, 0.035, 0.07), u_sea);
 #endif
