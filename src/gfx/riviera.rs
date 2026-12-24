@@ -305,6 +305,16 @@ pub fn palm() -> Mesh {
 /// An oleander: an upright, rounded evergreen bush covered in flowers,
 /// which take the instance's tint.
 pub fn oleander() -> Mesh {
+    flowering_bush(false)
+}
+
+/// The same bush from `OLEANDER_FAR_FROM` on: the same flowers, each one
+/// triangle as big as its five petals, without the narrow leaves between.
+pub fn oleander_far() -> Mesh {
+    flowering_bush(true)
+}
+
+fn flowering_bush(far: bool) -> Mesh {
     let mut m = Mesh {
         mat: MAT_LEAF,
         ..Default::default()
@@ -353,6 +363,17 @@ pub fn oleander() -> Mesh {
             let (c, s) = ((a + spin).cos() * w, (a + spin).sin() * w);
             add(p, add(add(scale(side, c), scale(up, s)), scale(d, lift)))
         };
+        if far {
+            if k % 3 != 0 {
+                let w = 1.27 * (0.021 + 0.011 * q(2));
+                let n = norm(add(d, [0.0, 0.3, 0.0]));
+                let col = tinted([0.93 * (0.85 + 0.3 * q(3)); 3]);
+                for i in 0..3 {
+                    m.push(out(i as f32 * TAU / 3.0, w, 0.01), n, col);
+                }
+            }
+            continue;
+        }
         if k % 3 == 0 {
             // A spray of narrow leaves, breaking the bush's outline.
             for i in 0..3 {
@@ -577,6 +598,24 @@ fn tiled_roof(m: &mut Mesh, (hx, hz): (f32, f32), y: f32, rise: f32) {
 /// The painted houses, in three shapes: a tall one, a wide one with a
 /// loggia, and a small one with a terrace. Their walls take the tint.
 pub fn villa(shape: u32) -> Mesh {
+    house(shape, false)
+}
+
+/// The same house as seen from `HOUSE_FAR_FROM` on, of little over half the
+/// triangles: what stands out by less than a pixel from there is drawn flat
+/// on the wall, and flowers are fewer and bigger.
+pub fn villa_far(shape: u32) -> Mesh {
+    house(shape, true)
+}
+
+/// How far away houses, the front's orange trees, its stalls and oleanders
+/// are drawn as their far models: where the two look the same.
+pub const HOUSE_FAR_FROM: f32 = 85.0;
+pub const ORANGE_FAR_FROM: f32 = 60.0;
+pub const STALL_FAR_FROM: f32 = 60.0;
+pub const OLEANDER_FAR_FROM: f32 = 70.0;
+
+fn house(shape: u32, far: bool) -> Mesh {
     let mut m = Mesh::default();
     let (hx, hz, storeys) = match shape {
         0 => (3.6, 3.4, 3),
@@ -661,7 +700,7 @@ pub fn villa(shape: u32) -> Mesh {
                 // One in seven has its shutters closed against the sun.
                 let n = k + f * 2 + side as usize * 3;
                 let light = if n % 7 == 4 { None } else { Some(n % 3 != 1) };
-                pane(&mut m, side, u, v, d, light, shutters);
+                pane(&mut m, side, u, v, d, light, shutters, far);
             }
         }
     }
@@ -705,7 +744,7 @@ pub fn villa(shape: u32) -> Mesh {
                 iron,
             );
         }
-        blooms(m, [u, y + 0.75, hz + 1.12], w * 0.92, 0.34, 9, seed);
+        blooms(m, [u, y + 0.75, hz + 1.12], w * 0.92, 0.34, 9, seed, far);
     };
     match shape {
         0 => {
@@ -737,7 +776,11 @@ pub fn villa(shape: u32) -> Mesh {
                 let x = (hx - 0.1) * (2.0 * k as f32 / posts as f32 - 1.0);
                 let w = if k % 11 == 0 { 0.12 } else { 0.055 };
                 let (z0, z1) = (out - 0.1 - w, out - 0.1 + w);
-                m.block(Side::Front, x - w, x + w, rail, rail + 0.62, z0, z1, trim);
+                if far {
+                    m.panel(Side::Front, x - w, x + w, rail, rail + 0.62, z1, trim);
+                } else {
+                    m.block(Side::Front, x - w, x + w, rail, rail + 0.62, z0, z1, trim);
+                }
             }
             m.mat = MAT_STONE;
             m.block(
@@ -761,8 +804,8 @@ pub fn villa(shape: u32) -> Mesh {
                 out + 0.06,
                 [0.42, 0.22, 0.13],
             );
-            flowerpot(&mut m, -hx + 1.0, hz + 0.2, 1);
-            flowerpot(&mut m, hx - 1.0, hz + 0.2, 2);
+            flowerpot(&mut m, -hx + 1.0, hz + 0.2, 1, far);
+            flowerpot(&mut m, hx - 1.0, hz + 0.2, 2, far);
             m.mat = MAT_PLASTER;
             for x in [-hx + 0.2, -hx / 3.0, hx / 3.0, hx - 0.2] {
                 m.block(Side::Front, x - 0.2, x + 0.2, y0, y1, out - 0.4, out, paint);
@@ -790,19 +833,27 @@ pub fn villa(shape: u32) -> Mesh {
                     m.block(Side::Front, x - 0.26, x + 0.26, y, y + h, z0, z1, trim);
                 }
             }
-            blooms(&mut m, [-hx + 0.6, 2.7, out + 0.1], 1.2, 0.6, 26, 353);
-            blooms(&mut m, [-hx + 0.2, 1.6, out + 0.12], 0.35, 1.3, 16, 354);
+            blooms(&mut m, [-hx + 0.6, 2.7, out + 0.1], 1.2, 0.6, 26, 353, far);
+            blooms(
+                &mut m,
+                [-hx + 0.2, 1.6, out + 0.12],
+                0.35,
+                1.3,
+                16,
+                354,
+                far,
+            );
         }
         _ => {
             balcony(&mut m, 2.05, storey + 0.05, 0.95, 355);
             // A bench and pots by the door, and washing out to dry.
             m.bench(Side::Front, 2.05, hz);
-            flowerpot(&mut m, 0.95, hz + 0.1, 3);
-            flowerpot(&mut m, -0.95, hz + 0.1, 4);
+            flowerpot(&mut m, 0.95, hz + 0.1, 3, far);
+            flowerpot(&mut m, -0.95, hz + 0.1, 4, far);
             washing(&mut m, 4.6, hx, 1.7);
             // Bougainvillea climbing the corner and over the door.
-            blooms(&mut m, [-hx + 0.5, 1.5, hz + 0.18], 0.6, 1.5, 26, 356);
-            blooms(&mut m, [-hx + 1.7, 2.95, hz + 0.2], 1.7, 0.4, 22, 357);
+            blooms(&mut m, [-hx + 0.5, 1.5, hz + 0.18], 0.6, 1.5, 26, 356, far);
+            blooms(&mut m, [-hx + 1.7, 2.95, hz + 0.2], 1.7, 0.4, 22, 357, far);
         }
     }
     // A chimney with a tiled cap.
@@ -820,11 +871,46 @@ pub fn villa(shape: u32) -> Mesh {
 
 /// A window with louvred shutters, its stone surround and its sill: fewer
 /// triangles than the farmhouses' (a village has hundreds). `light` is
-/// whether it is lit after dark, or none with its shutters closed.
-fn pane(m: &mut Mesh, side: Side, u: f32, v: f32, d: f32, light: Option<bool>, shutters: V3) {
+/// whether it is lit after dark, or none with its shutters closed; `far`,
+/// as seen from far off, flat on the wall.
+#[allow(clippy::too_many_arguments)]
+fn pane(
+    m: &mut Mesh,
+    side: Side,
+    u: f32,
+    v: f32,
+    d: f32,
+    light: Option<bool>,
+    shutters: V3,
+    far: bool,
+) {
     let (w, h) = (0.45, 1.35);
     let trim = [0.68, 0.65, 0.58];
     let (a, b) = (u - w - 0.1, u + w + 0.1);
+    if far {
+        m.panel(side, a, b, v - 0.16, v + h + 0.17, d + 0.05, trim);
+        let part = |m: &mut Mesh, mat: f32, x0: f32, x1: f32, out: f32, col: V3| {
+            m.mat = mat;
+            m.panel(side, x0, x1, v, v + h, d + out, col);
+            m.mat = MAT_MATT;
+        };
+        let leaf = scale(shutters, 0.95);
+        let Some(lit) = light else {
+            part(m, MAT_LOUVRE, u - w, u + w, 0.12, leaf);
+            return;
+        };
+        let glass = if lit { MAT_WINDOW } else { MAT_GLOSS };
+        part(m, glass, u - w, u + w, 0.12, buildings::GLASS);
+        m.panel(side, u - 0.03, u + 0.03, v, v + h, d + 0.15, trim);
+        for y in [v + 0.45, v + 0.9] {
+            m.panel(side, u - w, u + w, y - 0.018, y + 0.018, d + 0.14, trim);
+        }
+        for s in [-1.0f32, 1.0] {
+            let c = u + s * (w + 0.36);
+            part(m, MAT_LOUVRE, c - 0.24, c + 0.24, 0.12, leaf);
+        }
+        return;
+    }
     m.panel(side, a, b, v - 0.1, v + h + 0.1, d + 0.04, trim);
     // The sill, and a lintel that throws a little shade.
     m.block(
@@ -1028,8 +1114,10 @@ fn washing(m: &mut Mesh, y: f32, d: f32, half: f32) {
 }
 
 /// A spill of bougainvillea: `n` tufts of magenta and green about `c`,
-/// `w` and `h` either way, close against what is behind it.
-fn blooms(m: &mut Mesh, c: V3, w: f32, h: f32, n: u32, seed: u32) {
+/// `w` and `h` either way, close against what is behind it (`far`: see
+/// [`tuft`]).
+#[allow(clippy::too_many_arguments)]
+fn blooms(m: &mut Mesh, c: V3, w: f32, h: f32, n: u32, seed: u32, far: bool) {
     for k in 0..n {
         let q = |i: u32| rnd(seed, k, i);
         let p = [
@@ -1038,16 +1126,19 @@ fn blooms(m: &mut Mesh, c: V3, w: f32, h: f32, n: u32, seed: u32) {
             c[2] + 0.12 * (q(4) - 0.5),
         ];
         let col = scale([0.56, 0.05, 0.26], 0.75 + 0.5 * q(7));
-        tuft(m, p, 0.19 + 0.1 * q(5), 18, col, 0.3, seed + k);
+        tuft(m, p, 0.19 + 0.1 * q(5), 18, col, 0.3, seed + k, far);
     }
 }
 
 /// A loose ball of `n` small leaves and flowers `r` across the middle, a
-/// `green` part of them leaves and the rest `col`.
-fn tuft(m: &mut Mesh, c: V3, r: f32, n: u32, col: V3, green: f32, seed: u32) {
+/// `green` part of them leaves and the rest `col`. `far`, from far off, a
+/// third of the same leaves, each as big as three.
+#[allow(clippy::too_many_arguments)]
+fn tuft(m: &mut Mesh, c: V3, r: f32, n: u32, col: V3, green: f32, seed: u32, far: bool) {
     let was = m.mat;
     m.mat = MAT_LEAF;
-    for k in 0..n {
+    let (step, grown) = if far { (3, 1.7) } else { (1, 1.0) };
+    for k in (0..n).skip(step / 2).step_by(step) {
         let q = |i: u32| rnd(seed + 7000, k, i);
         let y = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
         let a = k as f32 * 2.399_963 + q(1);
@@ -1057,7 +1148,7 @@ fn tuft(m: &mut Mesh, c: V3, r: f32, n: u32, col: V3, green: f32, seed: u32) {
         // Lying across the ball, tipped every way.
         let side = norm(add(cross(d, [0.3, 0.9, 0.2]), scale(d, 0.8 * (q(3) - 0.5))));
         let up = norm(add(cross(side, d), scale(d, 0.8 * (q(4) - 0.5))));
-        let l = r * (0.42 + 0.25 * q(5));
+        let l = grown * r * (0.42 + 0.25 * q(5));
         let t = if q(6) < green {
             scale([0.06, 0.13, 0.035], 0.7 + 0.7 * q(7))
         } else {
@@ -1072,7 +1163,7 @@ fn tuft(m: &mut Mesh, c: V3, r: f32, n: u32, col: V3, green: f32, seed: u32) {
 }
 
 /// A clay pot of geraniums at `u` along the front and `d` out.
-fn flowerpot(m: &mut Mesh, u: f32, d: f32, seed: u32) {
+fn flowerpot(m: &mut Mesh, u: f32, d: f32, seed: u32, far: bool) {
     let z = d + 0.4;
     m.tube([u, 0.0, z], [u, 0.4, z], 0.17, 0.25, 9, [0.45, 0.2, 0.11]);
     m.tube([u, 0.38, z], [u, 0.47, z], 0.29, 0.29, 9, [0.5, 0.24, 0.14]);
@@ -1084,7 +1175,7 @@ fn flowerpot(m: &mut Mesh, u: f32, d: f32, seed: u32) {
             0.62 + 0.09 * k as f32,
             z + 0.12 * a.sin(),
         ];
-        tuft(m, c, 0.24, 26, [0.55, 0.05, 0.04], 0.72, seed * 5 + k);
+        tuft(m, c, 0.24, 26, [0.55, 0.05, 0.04], 0.72, seed * 5 + k, far);
     }
 }
 
@@ -1321,6 +1412,16 @@ pub const PAVEMENT: f32 = 3.2;
 
 /// A clipped orange tree in fruit, in a square stone planter.
 pub fn orange_tree() -> Mesh {
+    orange(false)
+}
+
+/// The same tree from `ORANGE_FAR_FROM` on: the same leaves and fruit, each
+/// of fewer triangles.
+pub fn orange_tree_far() -> Mesh {
+    orange(true)
+}
+
+fn orange(far: bool) -> Mesh {
     let mut m = Mesh::default();
     let stone = [0.52, 0.46, 0.36];
     m.cuboid([-0.5, -0.1, -0.5], [0.5, 0.5, 0.5], stone);
@@ -1362,10 +1463,11 @@ pub fn orange_tree() -> Mesh {
         if k.is_multiple_of(4) {
             m.mat = MAT_MATT;
             let col = scale([0.72, 0.25, 0.015], 0.85 + 0.3 * rnd(519, k, 1));
-            m.ellipsoid_in(p, axes, [0.062; 3], 4, 6, col);
+            let (rings, round) = if far { (2, 3) } else { (4, 6) };
+            m.ellipsoid_in(p, axes, [0.062; 3], rings, round, col);
             m.mat = MAT_LEAF;
         } else {
-            tuft(&mut m, p, 0.13, 4, [0.05, 0.13, 0.03], 1.0, 520 + k);
+            tuft(&mut m, p, 0.13, 4, [0.05, 0.13, 0.03], 1.0, 520 + k, far);
         }
     }
     m.mat = MAT_MATT;
@@ -1468,6 +1570,15 @@ pub fn scooter() -> Mesh {
 /// A market stall: crates of fruit on a sloping counter, facing -z, under
 /// a striped awning that takes the tint.
 pub fn stall() -> Mesh {
+    fruit_stall(false)
+}
+
+/// The same stall from `STALL_FAR_FROM` on, its fruit a heap in each crate.
+pub fn stall_far() -> Mesh {
+    fruit_stall(true)
+}
+
+fn fruit_stall(far: bool) -> Mesh {
     let mut m = Mesh::default();
     let wood = [0.33, 0.2, 0.1];
     for x in [-1.25f32, 1.25] {
@@ -1544,6 +1655,14 @@ pub fn stall() -> Mesh {
             [x + 0.27, y + 0.14, z + 0.2],
             [0.42, 0.29, 0.15],
         );
+        if far {
+            m.cuboid(
+                [x - 0.25, y + 0.1, z - 0.18],
+                [x + 0.25, y + 0.2, z + 0.18],
+                scale(col, 0.85),
+            );
+            continue;
+        }
         for f in 0..12u32 {
             let p = [
                 x - 0.18 + 0.12 * (f % 4) as f32,
@@ -1992,7 +2111,7 @@ pub fn lighthouse() -> Mesh {
     for side in [Side::Front, Side::Back] {
         for (k, u) in [-3.6f32, -1.3, 1.3, 3.6].into_iter().enumerate() {
             let light = if k == 3 { None } else { Some(true) };
-            pane(&mut house, side, u, 1.15, 2.6, light, blue);
+            pane(&mut house, side, u, 1.15, 2.6, light, blue, false);
         }
         house.bench(side, 0.0, 2.6);
     }

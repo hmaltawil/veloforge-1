@@ -2669,6 +2669,18 @@ fn weld<const N: usize>(v: &[f32]) -> (Vec<f32>, Vec<u32>) {
     (unique, indices)
 }
 
+/// Drop the triangles with two corners in one place, which draw nothing:
+/// round things have them at both ends (a quarter of a tree's).
+fn drop_flat(indices: &mut Vec<u32>) {
+    let mut kept = Vec::with_capacity(indices.len());
+    for t in indices.as_chunks::<3>().0 {
+        if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] {
+            kept.extend_from_slice(t);
+        }
+    }
+    *indices = kept;
+}
+
 // The first `KINDS` objects are the scattered kinds in `terrain`
 // (`terrain::OBJECTS`), then the renderer's own below.
 /// How far a retaining wall reaches below the road's edge at most.
@@ -2775,8 +2787,17 @@ const TREE_COUNT: usize = terrain::count_in(&[Group::Tree]);
 const TREE_FADES: [usize; TREE_COUNT] = run(KINDS + 6);
 /// Trees out of view whose shadow falls into it: drawn only into the shadows.
 const TREE_SHADOWS: [usize; TREE_COUNT] = run(KINDS + 6 + TREE_COUNT);
-/// Pieces of dry-stone wall far off, as the far wall (`WALL_FAR_FROM`).
-const OBJ_WALL_FAR: usize = KINDS + 6 + 2 * TREE_COUNT;
+/// Objects far off, as their far models (in the order of
+/// `terrain::FAR_MODELS`).
+const OBJ_FARS: [usize; terrain::FAR_MODELS.len()] = run(KINDS + 6 + 2 * TREE_COUNT);
+/// Those of `OBJ_FARS` that sway in the wind (bushes), or those that do not.
+fn far_objects(sway: bool) -> Vec<usize> {
+    let bush = |m: usize| terrain::is(terrain::FAR_MODELS[m].kind, Group::Bush);
+    (0..OBJ_FARS.len())
+        .filter(|&m| bush(m) == sway)
+        .map(|m| OBJ_FARS[m])
+        .collect()
+}
 /// Every tree object casting shadows: the trees, then fading, then
 /// shadow-only ones.
 const TREE_CASTERS: [usize; 3 * TREE_COUNT] = {
@@ -2806,11 +2827,6 @@ fn tree_mesh(t: usize) -> mesh::Mesh {
 }
 /// Bushes, swaying with the trees.
 const BUSHES: [usize; terrain::count_in(&[Group::Bush])] = terrain::kinds_in(&[Group::Bush]);
-/// The farm buildings and houses.
-const BUILDINGS: [usize; terrain::count_in(&[Group::Building])] =
-    terrain::kinds_in(&[Group::Building]);
-/// Small things standing still: rocks, bales, walls.
-const STILL: [usize; terrain::count_in(&[Group::Still])] = terrain::kinds_in(&[Group::Still]);
 /// Everything standing still, buildings and small things, in kind order.
 const STANDING: [usize; terrain::count_in(&[Group::Building, Group::Still])] =
     terrain::kinds_in(&[Group::Building, Group::Still]);
@@ -3440,8 +3456,8 @@ impl GlState {
             ]);
             meshes.extend((0..TREE_COUNT).map(tree_mesh));
             meshes.extend((0..TREE_COUNT).map(tree_mesh));
-            meshes.push(fields::stone_wall_far());
-            debug_assert_eq!(meshes.len(), OBJ_WALL_FAR + 1);
+            debug_assert_eq!(meshes.len(), OBJ_FARS[0]);
+            meshes.extend(terrain::FAR_MODELS.iter().map(|m| (m.model)()));
             for (i, m) in meshes.iter().enumerate() {
                 // Trees changing level carry how far they are through it.
                 let fading = TREE_FADES.contains(&i);
@@ -3531,7 +3547,8 @@ impl GlState {
         instance: &[(i32, i32)],
     ) -> Result<Buffers, String> {
         unsafe {
-            let (unique, indices) = weld::<{ mesh::VERTEX_STRIDE }>(&m.v);
+            let (unique, mut indices) = weld::<{ mesh::VERTEX_STRIDE }>(&m.v);
+            drop_flat(&mut indices);
             let mut b = Self::buffers(
                 gl,
                 &[(3, 0), (3, 3), (3, 6), (1, 9)],
@@ -3970,7 +3987,7 @@ impl GlState {
         let mut near: [Vec<f32>; KINDS] = std::array::from_fn(|_| Vec::new());
         let mut near_fade: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut far: [Vec<f32>; 2] = Default::default();
-        let mut far_wall: Vec<f32> = Vec::new();
+        let mut far_model: [Vec<f32>; OBJ_FARS.len()] = Default::default();
         let mut card: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut shadow_card: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut shadow_mesh: [Vec<f32>; TREE_COUNT] = Default::default();
@@ -4031,6 +4048,7 @@ impl GlState {
             let object = &terrain::OBJECTS[kind];
             let small = matches!(object.group, Group::Bush | Group::Still);
             let building = object.group == Group::Building;
+            let far_kind = terrain::FAR_MODELS.iter().position(|m| m.kind == kind);
             for inst in list.as_chunks::<INSTANCE_STRIDE>().0 {
                 let rel = sub([inst[0], inst[1], inst[2]], f.cam);
                 let dist = len(rel);
@@ -4049,15 +4067,16 @@ impl GlState {
                     terrain::Reach::Fixed(r) => r,
                 };
                 let foot = [inst[0], inst[1], inst[2]];
-                // Walls far off as the far wall, each piece at a distance of
-                // its own so they change one at a time.
-                let wall_far = kind == terrain::WALL && {
+                // Far off as the far model, if it has one, each at a distance
+                // of its own so they change one at a time.
+                let far_as = far_kind.filter(|&m| {
                     let key = (
                         ((inst[0] as f64 + f.origin.0) * 10.0).round() as i64,
                         ((f.origin.1 - inst[2] as f64) * 10.0).round() as i64,
                     );
-                    dist > fields::WALL_FAR_FROM + (unit_hash(key) - 0.5) * 2.0 * LOD_JITTER
-                };
+                    let shift = (unit_hash(key) - 0.5) * 2.0 * LOD_JITTER;
+                    dist > terrain::FAR_MODELS[m].from + shift
+                });
                 if !in_view([inst[0], inst[1] + 0.5 * r, inst[2]], r) {
                     // Out of view, only its shadow can show: close by, and
                     // only if it falls into view.
@@ -4078,17 +4097,17 @@ impl GlState {
                             shadow_card[t].extend_from_slice(inst);
                             shadow_card[t].extend_from_slice(&[1.0, 0.0]);
                         }
-                        None if wall_far => far_wall.extend_from_slice(inst),
-                        // The few houses and rocks as they are.
-                        None => near[kind].extend_from_slice(inst),
+                        None => match far_as {
+                            Some(m) => far_model[m].extend_from_slice(inst),
+                            None => near[kind].extend_from_slice(inst),
+                        },
                     }
                     continue;
                 }
                 let Some(t) = tree else {
-                    if wall_far {
-                        far_wall.extend_from_slice(inst);
-                    } else {
-                        near[kind].extend_from_slice(inst);
+                    match far_as {
+                        Some(m) => far_model[m].extend_from_slice(inst),
+                        None => near[kind].extend_from_slice(inst),
                     }
                     continue;
                 };
@@ -4182,11 +4201,9 @@ impl GlState {
         let near_vp = f.light_vp[0];
         let r_unit = 1.0 / CASCADES[0].1;
         // How tall and wide what casts a shadow is, for those split into
-        // the two runs: trees carry theirs, a piece of wall is 1.15 m tall
-        // and reaches `WALL_PIECE` / 2 along the wall.
-        type Size = fn(&[f32]) -> (f32, f32);
-        let tree_size: Size = |inst| (inst[5] * 1.15, inst[4]);
-        let wall_size: Size = |inst| (1.15 * inst[5], 0.5 * fields::WALL_PIECE * inst[4]);
+        // the two runs, for one of size 1.
+        type Size = (f32, f32);
+        let tree_size: Size = (1.15, 1.0);
         let order = |list: &mut Vec<f32>, stride: usize, split: Option<Size>| -> [i32; 2] {
             let mut order: Vec<(bool, f32, usize)> = list
                 .chunks_exact(stride)
@@ -4194,9 +4211,8 @@ impl GlState {
                 .map(|(i, inst)| {
                     let foot = [inst[0], inst[1], inst[2]];
                     let rel = sub(foot, f.cam);
-                    let far = split.is_some_and(|size| {
-                        let (h, r) = size(inst);
-                        !casts_into(&near_vp, foot, h, r, r_unit)
+                    let far = split.is_some_and(|(h, r)| {
+                        !casts_into(&near_vp, foot, h * inst[5], r * inst[4], r_unit)
                     });
                     (far, dot(rel, rel), i)
                 })
@@ -4214,17 +4230,19 @@ impl GlState {
         for (kind, list) in near.iter_mut().enumerate() {
             let split = if TREES.contains(&kind) {
                 Some(tree_size)
-            } else if kind == terrain::WALL {
-                Some(wall_size)
             } else {
-                None
+                let far = terrain::FAR_MODELS.iter().find(|m| m.kind == kind);
+                far.map(|m| m.size)
             };
             shadowed[kind] = order(list, INSTANCE_STRIDE, split);
         }
         for list in far.iter_mut() {
             order(list, INSTANCE_STRIDE, None);
         }
-        let far_wall_shadowed = order(&mut far_wall, INSTANCE_STRIDE, Some(wall_size));
+        let far_shadowed: [[i32; 2]; OBJ_FARS.len()] = std::array::from_fn(|m| {
+            let size = terrain::FAR_MODELS[m].size;
+            order(&mut far_model[m], INSTANCE_STRIDE, Some(size))
+        });
         let fade_shadowed: Vec<[i32; 2]> = near_fade
             .iter_mut()
             .map(|list| order(list, FADE_STRIDE, Some(tree_size)))
@@ -4262,13 +4280,10 @@ impl GlState {
                 &far[1],
                 INSTANCE_STRIDE,
             );
-            Self::set_instances(
-                gl,
-                &mut self.objects[OBJ_WALL_FAR],
-                &far_wall,
-                INSTANCE_STRIDE,
-            );
-            self.objects[OBJ_WALL_FAR].shadowed = far_wall_shadowed;
+            for (m, &obj) in OBJ_FARS.iter().enumerate() {
+                Self::set_instances(gl, &mut self.objects[obj], &far_model[m], INSTANCE_STRIDE);
+                self.objects[obj].shadowed = far_shadowed[m];
+            }
         }
     }
 
@@ -5601,7 +5616,8 @@ impl GlState {
                 // both: the shapes are alike, so it hardly shows. Only the
                 // trees whose shadow can fall into this cascade.
                 self.draw_shadowed(gl, &TREE_CASTERS, k);
-                self.draw_instanced(gl, &BUSHES);
+                self.draw_shadowed(gl, &BUSHES, k);
+                self.draw_shadowed(gl, &far_objects(true), k);
                 if k == 1 {
                     self.draw_instanced(gl, &[OBJ_PINE_FAR, OBJ_BROAD_FAR]);
                     // Cards cast their shadow turned towards the sun.
@@ -5622,17 +5638,12 @@ impl GlState {
                 let p = self.programs.get_mut("sh_object").unwrap();
                 gl.use_program(Some(p.id));
                 p.f1(gl, "u_wind", 0.0);
-                // Walls only where their shadow can fall into this cascade:
-                // the close-up one has few of the many in view.
-                for kind in STILL {
-                    if kind != terrain::WALL {
-                        self.draw_instanced(gl, &[kind]);
-                    }
-                }
-                self.draw_shadowed(gl, &[terrain::WALL, OBJ_WALL_FAR], k);
+                // Walls and the like only where their shadow can fall into
+                // this cascade: the close-up one has few of the many in view.
+                self.draw_shadowed(gl, &STANDING, k);
+                self.draw_shadowed(gl, &far_objects(false), k);
                 self.draw_instanced(gl, &[OBJ_POST, OBJ_PLANK]);
                 self.draw_instanced(gl, &[OBJ_LOOSE]);
-                self.draw_instanced(gl, &BUILDINGS);
                 if f.otherworld {
                     // The near models only: the far ones stand further off
                     // than shadows are drawn.
@@ -6363,13 +6374,20 @@ impl GlState {
 
             // Objects first: the ground hidden behind them then fails the
             // depth test and is not worked out at all. Trees and bushes sway
-            // in the wind; everything else stands still.
+            // in the wind; everything else stands still, and goes first: a
+            // village's houses hide the many trees behind them.
             self.common(gl, "object", f);
             let p = self.programs.get_mut("object").unwrap();
             p.f1(gl, "u_obj_time", f.time);
+            p.f1(gl, "u_wind", 0.0);
+            self.draw_instanced(gl, &STANDING);
+            self.draw_instanced(gl, &far_objects(false));
+            self.draw_instanced(gl, &[OBJ_POST, OBJ_REFLECTOR, OBJ_PLANK, OBJ_LOOSE]);
+            let p = self.programs.get_mut("object").unwrap();
             p.f1(gl, "u_wind", f.look.wind);
             self.draw_instanced(gl, &TREES);
             self.draw_instanced(gl, &BUSHES);
+            self.draw_instanced(gl, &far_objects(true));
             self.draw_instanced(gl, &[OBJ_PINE_FAR, OBJ_BROAD_FAR]);
             // Trees changing level: each level in its share of the pixels.
             self.common(gl, "object_fade", f);
@@ -6395,11 +6413,6 @@ impl GlState {
             let p = self.programs.get_mut("object").unwrap();
             gl.use_program(Some(p.id));
             p.f1(gl, "u_wind", 0.0);
-            self.draw_instanced(gl, &STANDING);
-            self.draw_instanced(
-                gl,
-                &[OBJ_WALL_FAR, OBJ_POST, OBJ_REFLECTOR, OBJ_PLANK, OBJ_LOOSE],
-            );
             let solid = self.wonders[..wonders::SOLID]
                 .iter()
                 .chain(&self.wonders[wonders::OTHERS..wonders::BEAMS]);
@@ -7257,6 +7270,10 @@ mod tests {
                 .flat_map(|&i| unique[i as usize * s..(i as usize + 1) * s].to_vec())
                 .collect();
             assert_eq!(again, m.v);
+            // What draws nothing left out, and only that.
+            let mut drawn = indices.clone();
+            drop_flat(&mut drawn);
+            assert!(drawn.len() * 2 > indices.len());
             before += m.v.len() / s;
             after += unique.len() / s;
         }

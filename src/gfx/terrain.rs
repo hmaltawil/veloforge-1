@@ -239,6 +239,81 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
     ]
 };
 
+/// A kind drawn as a simpler model from far off, where the two look the
+/// same. The renderer also draws these into the close-up shadows only where
+/// their own shadow can fall into them.
+pub struct FarModel {
+    pub kind: usize,
+    /// From how far off it is drawn.
+    pub from: f32,
+    pub model: fn() -> super::mesh::Mesh,
+    /// How tall it is and how far it reaches from its foot, for an instance
+    /// of size 1.
+    pub size: (f32, f32),
+}
+
+pub const FAR_MODELS: [FarModel; 7] = {
+    use super::fields;
+    const HOUSE: (f32, f32) = (11.6, 9.0);
+    const fn far(
+        kind: usize,
+        from: f32,
+        model: fn() -> super::mesh::Mesh,
+        size: (f32, f32),
+    ) -> FarModel {
+        FarModel {
+            kind,
+            from,
+            model,
+            size,
+        }
+    }
+    [
+        far(
+            WALL,
+            fields::WALL_FAR_FROM,
+            fields::stone_wall_far,
+            (1.15, 0.5 * fields::WALL_PIECE),
+        ),
+        far(
+            OLEANDER,
+            riviera::OLEANDER_FAR_FROM,
+            riviera::oleander_far,
+            (1.3, 1.0),
+        ),
+        far(
+            VILLA_TALL,
+            riviera::HOUSE_FAR_FROM,
+            || riviera::villa_far(0),
+            HOUSE,
+        ),
+        far(
+            VILLA_WIDE,
+            riviera::HOUSE_FAR_FROM,
+            || riviera::villa_far(1),
+            HOUSE,
+        ),
+        far(
+            VILLA_SMALL,
+            riviera::HOUSE_FAR_FROM,
+            || riviera::villa_far(2),
+            HOUSE,
+        ),
+        far(
+            ORANGE_TREE,
+            riviera::ORANGE_FAR_FROM,
+            riviera::orange_tree_far,
+            (3.9, 1.3),
+        ),
+        far(
+            STALL,
+            riviera::STALL_FAR_FROM,
+            riviera::stall_far,
+            (2.7, 1.9),
+        ),
+    ]
+};
+
 /// Whether kind `k` is in group `g`.
 pub fn is(k: usize, g: Group) -> bool {
     OBJECTS[k].group == g
@@ -4397,6 +4472,30 @@ mod tests {
         }
         assert!(checked > 1000, "{checked}");
         assert!(on_slopes > 50, "{on_slopes} on slopes");
+    }
+
+    #[test]
+    fn far_models_are_the_same_size_and_far_lighter() {
+        use crate::gfx::mesh::{Mesh, VERTEX_STRIDE};
+        for f in &FAR_MODELS {
+            let (near, far) = ((OBJECTS[f.kind].model)(), (f.model)());
+            let (a, b) = (near.vertex_count() / 3, far.vertex_count() / 3);
+            println!("kind {}: {a} triangles, {b} far off", f.kind);
+            assert!(b * 5 < a * 3, "kind {}: {b} of {a} triangles", f.kind);
+            // As tall and wide as each other, and no more than it says
+            // (within the metre the renderer allows).
+            let size = |m: &Mesh| {
+                m.v.chunks(VERTEX_STRIDE).fold([0.0f32; 2], |[h, r], v| {
+                    [h.max(v[1]), r.max(v[0].hypot(v[2]))]
+                })
+            };
+            let (n, r) = (size(&near), size(&far));
+            println!("  {n:?} {r:?}");
+            for (k, most) in [f.size.0, f.size.1].into_iter().enumerate() {
+                assert!((n[k] - r[k]).abs() < 0.15, "kind {}: {n:?} {r:?}", f.kind);
+                assert!(n[k].max(r[k]) < most + 0.5, "kind {}: {n:?} {r:?}", f.kind);
+            }
+        }
     }
 
     #[test]
