@@ -793,9 +793,9 @@ const OTHERWORLD: Spec = Spec {
     buildings: Buildings::None,
     planting: Planting::Otherworld,
     look: Look {
-        // Violet-blue overhead, down to rose and pale gold.
-        sky_top: [14, 44, 158],
-        sky_horizon: [255, 188, 150],
+        // Deep blue overhead, down to pale gold and rose.
+        sky_top: [8, 58, 176],
+        sky_horizon: [255, 200, 172],
         sun: [1.24, 1.02, 0.78],
         fog: 0.00034,
         // Blue-green moss, and mauve where it is dry.
