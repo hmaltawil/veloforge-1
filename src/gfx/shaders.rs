@@ -127,6 +127,17 @@ bool ground_map(vec3 p, out vec3 g) {
     g = texture(u_ground, world_xz(p) / GROUND_MAP_WORLD).rgb;
     return true;
 }
+// The high pastures' flowers grow in drifts, each mostly of one colour
+// (buttercups, bellflowers, daisies, alpine roses): the colour of the
+// drift at `w` (world), and how thickly it flowers (from the ground map's
+// patches, `patches`).
+vec4 flower_drift(vec2 w, float patches) {
+    float k = vnoise(w * 0.017 + 40.0) + 0.35 * (vnoise(w * 0.09) - 0.5);
+    vec3 c = mix(vec3(0.3, 0.17, 0.52), vec3(0.64, 0.62, 0.55), smoothstep(0.28, 0.4, k));
+    c = mix(c, vec3(0.68, 0.46, 0.03), smoothstep(0.44, 0.56, k));
+    c = mix(c, vec3(0.58, 0.13, 0.26), smoothstep(0.66, 0.78, k));
+    return vec4(c, smoothstep(0.4, 0.66, patches));
+}
 // The finest two octaves of `fbm(q)`, which `ground_map` leaves out:
 // fbm(q) = (fbm3(q) * 0.875 + fbm_fine(q)) / 0.96875.
 float fbm_fine(vec2 q) {
@@ -599,6 +610,19 @@ float mountain_ribs(vec2 w, float y, vec2 t) {
     float b = vnoise(vec2(w.x * 0.012, y)) * 0.6 + vnoise(vec2(w.x * 0.028, y * 1.9) + 7.3) * 0.4;
     return mix(a, b, t.x * t.x);
 }
+// The Alpine ranges' pale limestone at `w`, `y` high, on a face whose way
+// across is `t`: beds of paler and yellower rock lying level through the
+// whole wall, dark cracks and water streaks down it.
+vec3 limestone(vec2 w, float y, vec2 t, float ribs) {
+    float bed = vnoise(vec2(y * 0.022 + 0.0011 * (w.x + w.y), 4.5)) * 0.6
+        + vnoise(vec2(y * 0.041 + 0.002 * (w.x - w.y), 9.5)) * 0.4;
+    float tone = vnoise(w * 0.0021 + 5.0);
+    vec3 c = mix(vec3(0.2, 0.19, 0.185), vec3(0.4, 0.34, 0.265), 0.65 * bed + 0.35 * tone);
+    float streak = mix(vnoise(vec2(w.y * 0.045, y * 0.004 + 2.0)),
+                       vnoise(vec2(w.x * 0.045, y * 0.004 + 2.0)), t.x * t.x);
+    streak = smoothstep(0.55, 0.85, streak);
+    return c * (0.3 + 0.95 * ribs) * (1.0 - 0.4 * streak);
+}
 "#;
 
 pub const TERRAIN_FS: &str = r#"
@@ -654,10 +678,18 @@ void main() {
             grass = mix(grass, fcol, smoothstep(0.17, 0.07, length(ff)) * near * patchy);
         }
     }
+    if (u_snowy != 0 && detail > 0.0) {
+        // The pastures' drifts of flowers: heads close by, and further off
+        // the tint they give the grass between them.
+        vec4 drift = flower_drift(w, mapped ? gm.b : fbm3(w * 0.021 + 9.0));
+        float open_land = 1.0 - smoothstep(0.12, 0.35, v_forest);
+        float thick = drift.a * open_land * smoothstep(6.0, 9.0, v_dist);
+        grass += drift.rgb * thick * detail * mix(0.05, 0.16, smoothstep(15.0, 60.0, dcam));
+    }
     // Meadows seen from far off duller, as in the distance they are (not
     // lime through the haze).
-    float far_off = smoothstep(600.0, 2000.0, dcam);
-    grass = mix(grass, far_meadow(grass), far_off);
+    float far_off = u_snowy != 0 ? smoothstep(250.0, 900.0, dcam) : smoothstep(600.0, 2000.0, dcam);
+    grass = mix(grass, far_meadow(grass), smoothstep(600.0, 2000.0, dcam));
     vec3 col = grass;
     // How much of here is the open water of a flooded paddy.
     float paddy = 0.0;
@@ -714,7 +746,16 @@ void main() {
     float ribs = 0.5;
     vec3 rib_dir = vec3(0.0);
     if (u_snowy != 0) {
-        rock = max(rock, smoothstep(u_snow - 220.0, u_snow - 90.0, v_pos.y + n1 * 70.0) * 0.85);
+        // Far off, bare where the ranges beyond are (`mountains::vertex`).
+        float up = 0.12 * smoothstep(u_snow - 1000.0, u_snow - 600.0, v_pos.y);
+        rock = mix(rock, smoothstep(0.76 + up, 0.56 + 0.83 * up, n.y), far_off);
+        // Above the trees the turf is short and tawny, with pale scree
+        // where it steepens under the walls.
+        float high = smoothstep(u_snow - 760.0, u_snow - 480.0, v_pos.y + n1 * 160.0);
+        vec3 turf = vec3(0.17, 0.165, 0.055) * (0.72 + 0.5 * n2);
+        col = mix(col, turf, high * 0.55 * (1.0 - smoothstep(0.15, 0.55, v_forest)));
+        float scree = high * smoothstep(0.93, 0.8, n.y + (n2 - 0.5) * 0.12);
+        col = mix(col, vec3(0.36, 0.34, 0.31) * (0.65 + 0.6 * n3), scree * 0.85);
     }
     if (rock > 0.0) {
         // Layers about 2 m apart: from a few hundred metres off finer than a
@@ -751,11 +792,19 @@ void main() {
             grain = mix(grain, 0.42 + 0.3 * ribs, far_off);
         }
         vec3 rockc = mix(vec3(0.2, 0.185, 0.165), vec3(0.1, 0.098, 0.097), strata) * (0.75 + 0.5 * grain);
+        if (u_snowy != 0) {
+            rockc = mix(vec3(0.44, 0.4, 0.35), vec3(0.25, 0.24, 0.23), strata) * (0.7 + 0.6 * grain);
+            if (far_off > 0.0) {
+                float fl = length(n.xz);
+                vec2 t = fl > 1e-3 ? vec2(-n.z, n.x) / fl : vec2(1.0, 0.0);
+                rockc = mix(rockc, limestone(w, v_pos.y, t, ribs), far_off);
+            }
+        }
         col = mix(col, rockc, rock);
     }
     float gloss = 0.0;
     if (u_snowy != 0) {
-        float snow = smoothstep(u_snow - 15.0, u_snow + 25.0, v_pos.y + n1 * 90.0) * smoothstep(0.5, 0.75, n.y);
+        float snow = smoothstep(u_snow - 15.0, u_snow + 25.0, v_pos.y + n1 * 90.0) * smoothstep(0.66, 0.86, n.y + (ribs - 0.5) * 0.12);
         col = mix(col, vec3(0.86, 0.89, 0.95), snow);
         gloss = snow;
     }
@@ -775,7 +824,7 @@ void main() {
     col = mix(col, col * vec3(0.5, 0.75, 0.8), below);
     col *= 1.0 - 0.22 * u_wet;
 
-    vec3 nb = normalize(n + vec3(n2 - 0.5, 0.0, n3 - 0.5) * 0.45 * detail + rib_dir * (ribs - 0.5) * 1.2 * rock);
+    vec3 nb = normalize(n + vec3(n2 - 0.5, 0.0, n3 - 0.5) * 0.45 * detail + rib_dir * (ribs - 0.5) * (u_snowy != 0 ? 2.0 : 1.2) * rock);
     float ao = 1.0 - 0.5 * smoothstep(0.3, 0.8, v_forest);
     float vis = sun_vis(v_pos, n);
     vec3 lit = shade(col, nb, ao, vis) + col * lamp_light(v_pos, n);
@@ -1579,10 +1628,11 @@ uniform float u_snow;
 uniform float u_gust;
 uniform vec2 u_shift;   // the terrain window's origin, modulo the patch
 uniform vec2 u_lap;     // ... and in whole patches
+uniform float u_drifts;  // 1: flowers in drifts (the high pastures)
 uniform float u_outer;  // 0: the dense patch; 1: the sparse grass around and under it
 out vec4 t_base;   // the tuft's foot, and its size (0: not drawn)
 out vec4 t_turn;   // cosine and sine of its angle, its bend in the wind, random
-out vec4 t_blade;  // the colour of its blades
+out vec4 t_blade;  // the colour of its blades (1 after it: of their tips, in flower)
 
 vec4 ground(vec2 xz) {
     vec2 g = vec2(xz.x + u_hmap.x, u_hmap.x - xz.y) / u_hmap.y;
@@ -1647,7 +1697,7 @@ void main() {
     float turn = i_seed.z + again * 6.2832;
     vec2 w = vec2(xz.x + u_origin.x, -xz.y + u_origin.y);
     // The meadow's colour noise, from the ground map where there is one.
-    vec3 gm;
+    vec3 gm = vec3(0.0);
     float n1 = ground_map(vec3(xz.x, 0.0, xz.y), gm) ? gm.r : fbm(w * 0.012);
     // Only a few tips show through the snow.
     size *= 1.0 - 0.93 * smoothstep(u_snow - 45.0, u_snow - 5.0, g.x + n1 * 90.0);
@@ -1677,7 +1727,17 @@ void main() {
         && inside(r2, r3, 1.0, base, r);
     t_base = vec4(base, seen && size > 0.01 ? size : 0.0);
     t_turn = vec4(cos(turn), sin(turn), sway, rnd);
-    t_blade = vec4(grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd), 0.0);
+    vec3 blade = grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd);
+    float flowering = 0.0;
+    if (u_drifts > 0.5) {
+        // Tufts in flower, more of them where a drift is thick.
+        vec4 drift = flower_drift(w, gm.b);
+        if (g.y > 7.5 && fract(rnd * 13.7) < drift.a * 0.42) {
+            blade = drift.rgb * (0.8 + 0.3 * rnd);
+            flowering = 1.0;
+        }
+    }
+    t_blade = vec4(blade, flowering);
 }
 "#;
 
@@ -1695,6 +1755,7 @@ in vec3 a_col;
 in vec4 i_base;   // from the tuft pass (`GRASS_TUFT_VS`)
 in vec4 i_turn;
 in vec4 i_blade;
+uniform vec3 u_grass1;
 uniform mat4 u_vp;
 out vec3 v_col;
 out vec3 v_pos;
@@ -1731,6 +1792,8 @@ void main() {
     v_h = a_pos.y;
     float rnd = i_turn.w;
     vec3 blade = i_blade.rgb;
+    // In flower: green stems, the flowers' colour at their tops.
+    if (i_blade.w > 0.5) blade = mix(u_grass1, blade, smoothstep(0.4, 0.72, a_pos.y));
     if (a_col.r < -1.5) {
         // Flower heads: the kind is chosen per tuft.
 #ifdef OTHERWORLD
@@ -1993,6 +2056,7 @@ in vec3 v_pos;
 in vec3 v_nrm;
 in vec4 v_mat;
 in float v_beyond;
+uniform int u_snowy;     // the Alpine ranges
 out vec4 frag;
 // Haze as on the land (`apply_fog`) at the distant land's edge, where the
 // two meet; beyond it the low haze thins (the ranges stand above it) and
@@ -2023,6 +2087,10 @@ void main() {
     float rock = clamp(v_mat.z + (ribs - 0.5) * 0.3, 0.0, 1.0);
     // Rock: paler and darker faces across a range, a little banded.
     vec3 stone = mix(vec3(0.2, 0.185, 0.165), vec3(0.11, 0.105, 0.1), patchy) * (0.85 + 0.3 * ribs);
+    if (u_snowy != 0) {
+        stone = limestone(w, v_pos.y, t, ribs);
+        n = normalize(n + vec3(t.x, 0.0, t.y) * (ribs - 0.5) * 0.9 * face);
+    }
     vec3 col = mix(far_meadow(grass_albedo(patchy)), stone, rock);
     col = mix(col, vec3(0.025, 0.05, 0.022) * (0.8 + 0.4 * patchy), forest);
     col = mix(col, vec3(0.86, 0.89, 0.95), snow);

@@ -536,7 +536,7 @@ impl Mesh {
 
     /// One whorl of conifer branches: a cone with a ragged, drooping rim.
     #[allow(clippy::too_many_arguments)]
-    fn whorl(
+    pub(super) fn whorl(
         &mut self,
         y0: f32,
         y1: f32,

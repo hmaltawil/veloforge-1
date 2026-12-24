@@ -14,7 +14,7 @@ pub const FOUNDATION: f32 = 3.5;
 
 /// A side of a building, seen from outside.
 #[derive(Clone, Copy, PartialEq)]
-enum Side {
+pub(super) enum Side {
     /// The long sides: +z (front, towards the road) and -z.
     Front,
     Back,
@@ -37,7 +37,16 @@ fn at(side: Side, u: f32, v: f32, d: f32) -> V3 {
 impl Mesh {
     /// A flat rectangle on a wall, facing out.
     #[allow(clippy::too_many_arguments)]
-    fn panel(&mut self, side: Side, u0: f32, u1: f32, v0: f32, v1: f32, d: f32, col: V3) {
+    pub(super) fn panel(
+        &mut self,
+        side: Side,
+        u0: f32,
+        u1: f32,
+        v0: f32,
+        v1: f32,
+        d: f32,
+        col: V3,
+    ) {
         self.quad(
             at(side, u0, v0, d),
             at(side, u1, v0, d),
@@ -51,7 +60,7 @@ impl Mesh {
     /// frame, glass (lit at night when `lit`), a cross of glazing bars, a
     /// sill and, when given their colour, shutters.
     #[allow(clippy::too_many_arguments)]
-    fn window(
+    pub(super) fn window(
         &mut self,
         side: Side,
         u: f32,
@@ -113,7 +122,16 @@ impl Mesh {
     /// A door centred at `u`, `w` wide and `h` high, with its frame, a
     /// step in front and, if `canopy`, a little roof over it.
     #[allow(clippy::too_many_arguments)]
-    fn door(&mut self, side: Side, u: f32, w: f32, h: f32, d: f32, col: V3, canopy: bool) {
+    pub(super) fn door(
+        &mut self,
+        side: Side,
+        u: f32,
+        w: f32,
+        h: f32,
+        d: f32,
+        col: V3,
+        canopy: bool,
+    ) {
         let (a, b) = (u - w / 2.0, u + w / 2.0);
         self.panel(side, a - 0.1, b + 0.1, 0.0, h + 0.1, d + 0.04, FRAME);
         self.panel(side, a, b, 0.0, h, d + 0.07, col);
@@ -151,7 +169,17 @@ impl Mesh {
     /// A box standing out from a wall: `u0..u1` along it, `v0..v1` up,
     /// `d0..d1` out from the building's centre.
     #[allow(clippy::too_many_arguments)]
-    fn block(&mut self, side: Side, u0: f32, u1: f32, v0: f32, v1: f32, d0: f32, d1: f32, col: V3) {
+    pub(super) fn block(
+        &mut self,
+        side: Side,
+        u0: f32,
+        u1: f32,
+        v0: f32,
+        v1: f32,
+        d0: f32,
+        d1: f32,
+        col: V3,
+    ) {
         let (p, q) = (at(side, u0, v0, d0), at(side, u1, v1, d1));
         self.cuboid(
             [p[0].min(q[0]), p[1], p[2].min(q[2])],
@@ -161,7 +189,7 @@ impl Mesh {
     }
 
     /// A box of flowers under a window centred at `u`, its top at `v`.
-    fn flower_box(&mut self, side: Side, u: f32, w: f32, v: f32, d: f32, seed: u32) {
+    pub(super) fn flower_box(&mut self, side: Side, u: f32, w: f32, v: f32, d: f32, seed: u32) {
         let (a, b) = (u - w / 2.0 - 0.1, u + w / 2.0 + 0.1);
         self.block(side, a, b, v - 0.3, v, d, d + 0.32, [0.3, 0.17, 0.08]);
         self.block(
@@ -200,7 +228,7 @@ impl Mesh {
     }
 
     /// A wooden bench against a wall, centred at `u`.
-    fn bench(&mut self, side: Side, u: f32, d: f32) {
+    pub(super) fn bench(&mut self, side: Side, u: f32, d: f32) {
         let wood = [0.33, 0.2, 0.1];
         self.block(side, u - 0.8, u + 0.8, 0.42, 0.5, d + 0.12, d + 0.55, wood);
         self.block(side, u - 0.8, u + 0.8, 0.6, 0.95, d + 0.1, d + 0.17, wood);
@@ -253,7 +281,7 @@ impl Mesh {
     }
 
     /// A lamp on a bracket, lit after dark.
-    fn lamp(&mut self, side: Side, u: f32, v: f32, d: f32) {
+    pub(super) fn lamp(&mut self, side: Side, u: f32, v: f32, d: f32) {
         self.block(
             side,
             u - 0.04,
@@ -495,7 +523,7 @@ impl Mesh {
     /// up to the ridge at `ridge`, the roof overhanging by `over`, with
     /// thickness, fascia boards and a ridge cap. The roof takes the tint.
     #[allow(clippy::too_many_arguments)]
-    fn gabled(
+    pub(super) fn gabled(
         &mut self,
         len: f32,
         dep: f32,
@@ -616,7 +644,7 @@ impl Mesh {
     }
 
     /// A chimney through the roof at (x, z), up to `top`.
-    fn chimney(&mut self, x: f32, z: f32, from: f32, top: f32) {
+    pub(super) fn chimney(&mut self, x: f32, z: f32, from: f32, top: f32) {
         self.smoke([x, top + 0.3, z]);
         self.mat = MAT_MATT;
         let w = 0.32;
