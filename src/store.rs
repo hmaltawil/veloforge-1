@@ -44,6 +44,8 @@ pub struct Settings {
     pub view_3d: bool,
     /// Series shown in the live Ride charts.
     pub ride_series: crate::charts::RideSeries,
+    /// Series shown in the chart of a ride in History.
+    pub history_series: crate::charts::RideSeries,
     /// How big the screens' text and controls are (1 is as designed).
     pub ui_scale: f32,
     /// Show the trainer's wheel speed rather than virtual speed.
@@ -246,6 +248,7 @@ impl Default for Settings {
             auto_connect: Vec::new(),
             view_3d: true,
             ride_series: Default::default(),
+            history_series: Default::default(),
             ui_scale: 1.0,
             trainer_speed: true,
             drafting: true,

@@ -863,6 +863,38 @@ pub(super) fn fixed_check_menu<R>(
     menu_with(ui, w, label, config, add)
 }
 
+/// The menu of the lines a ride's chart shows, with the workout's target if
+/// there is one; says whether the choice changed.
+pub(super) fn series_menu(
+    ui: &mut egui::Ui,
+    series: &mut charts::RideSeries,
+    target: bool,
+) -> bool {
+    let before = *series;
+    let w = 58.0 + 2.0 * ui.spacing().button_padding.x;
+    fixed_check_menu(ui, w, "Chart", |ui| {
+        for (on, name, colour) in [
+            (&mut series.power, "Power (W)", theme::measure::POWER),
+            (
+                &mut series.heart_rate,
+                "Heart rate (bpm)",
+                theme::measure::HEART,
+            ),
+            (
+                &mut series.cadence,
+                "Cadence (rpm)",
+                theme::measure::CADENCE,
+            ),
+        ] {
+            ui.checkbox(on, RichText::new(name).color(colour));
+        }
+        if target {
+            ui.checkbox(&mut series.target, "Power target (W)");
+        }
+    });
+    *series != before
+}
+
 fn menu_with<R>(
     ui: &mut egui::Ui,
     w: f32,

@@ -116,7 +116,7 @@ pub fn grade_color(grade: f32) -> Color32 {
     Color32::from_rgb(f(0), f(1), f(2))
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct RideSeries {
     pub power: bool,
@@ -891,17 +891,19 @@ pub struct TargetBlock {
 }
 
 /// Whole-ride chart: elevation (shaded) or, for a workout, its target steps
-/// (coloured by zone), with power (white, 30 s average over a faint raw
-/// trace) and heart rate (red, right axis).
+/// (coloured by zone), with the lines `series` asks for: power (30 s average
+/// over a faint raw trace, left axis), heart rate and cadence (right axis).
 ///
 /// `hover`: the pointer, if over the chart; the label gives that moment's
 /// time, power, heart rate, cadence and target.
+#[allow(clippy::too_many_arguments)]
 pub fn ride_chart(
     painter: &Painter,
     rect: Rect,
     samples: &[crate::ride::Sample],
     ftp: f32,
     targets: Option<&[TargetBlock]>,
+    series: RideSeries,
     bg: Color32,
     hover: Option<Pos2>,
 ) {
@@ -976,19 +978,41 @@ pub fn ride_chart(
     }
     painter.add(Shape::mesh(mesh));
 
-    let yh = |h: f32| inner.bottom() - ((h - 50.0) / 150.0).clamp(0.0, 1.0) * inner.height();
+    // Heart rate on its own runs from 50 to 200 bpm; with cadence beside it
+    // the two share a scale from 0, where the pedals stand still.
+    // A file can hold a cadence of 0 all through, from no sensor at all.
+    let mut series = series;
+    series.cadence &= samples.iter().any(|s| s.cadence.is_some_and(|c| c > 0.0));
+    let sensors = ride_sensor_axis(samples, series);
+    let has_hr = sensors.as_ref().is_some_and(|a| a.heart_rate);
+    let has_cadence = sensors.as_ref().is_some_and(|a| a.cadence);
+    let (low, high) = match &sensors {
+        Some(a) if a.cadence => (0.0, a.max),
+        _ => (50.0, 200.0),
+    };
+    let ys = |v: f32| inner.bottom() - ((v - low) / (high - low)).clamp(0.0, 1.0) * inner.height();
     let grid = Color32::from_white_alpha(22);
     let label = |p: Pos2, a: Align2, t: String, c: Color32| {
         painter.text(p, a, t, FontId::proportional(11.0), c);
     };
-    power_axis(painter, inner, ftp, pmax, grid, &yp);
-    for h in [100.0, 150.0] {
-        label(
-            Pos2::new(inner.right() + 6.0, yh(h)),
-            Align2::LEFT_CENTER,
-            format!("{h:.0}"),
-            theme::measure::HEART,
-        );
+    if series.power || targets.is_some() {
+        power_axis(painter, inner, ftp, pmax, grid, &yp);
+    }
+    let scale_colour = match (has_hr, has_cadence) {
+        (true, true) => theme::TEXT_DIM,
+        (true, false) => theme::measure::HEART,
+        _ => theme::measure::CADENCE,
+    };
+    let marks = [50.0, 100.0, 150.0];
+    for v in marks.into_iter().filter(|v| *v > low && *v < high) {
+        if has_hr || has_cadence {
+            label(
+                Pos2::new(inner.right() + 6.0, ys(v)),
+                Align2::LEFT_CENTER,
+                format!("{v:.0}"),
+                scale_colour,
+            );
+        }
     }
     // Time axis every 10 or 30 minutes.
     let tick = if n > 3 * 3600 {
@@ -1011,11 +1035,6 @@ pub fn ride_chart(
             Color32::from_gray(150),
         );
     }
-    let raw: Vec<Pos2> = idx.iter().map(|&i| Pos2::new(x(i), yp(power[i]))).collect();
-    painter.add(Shape::line(
-        raw,
-        Stroke::new(1.0, crate::theme::measure::POWER.gamma_multiply(0.22)),
-    ));
     // 30 s rolling average.
     let mut avg = Vec::with_capacity(n);
     let mut sum = 0.0;
@@ -1026,58 +1045,46 @@ pub fn ride_chart(
         }
         avg.push(sum / (i + 1).min(30) as f32);
     }
-    let smooth: Vec<Pos2> = idx.iter().map(|&i| Pos2::new(x(i), yp(avg[i]))).collect();
-    painter.add(Shape::line(
-        smooth,
-        Stroke::new(1.8, crate::theme::measure::POWER),
-    ));
-    let mut seg: Vec<Pos2> = Vec::new();
-    for &i in &idx {
-        match samples[i].hr.filter(|h| *h > 0.0) {
-            Some(h) => seg.push(Pos2::new(x(i), yh(h))),
-            None => {
-                if seg.len() > 1 {
-                    painter.add(Shape::line(
-                        std::mem::take(&mut seg),
-                        Stroke::new(1.6, crate::theme::measure::HEART),
-                    ));
-                }
-                seg.clear();
-            }
+    if let Some(axis) = &sensors {
+        for (colour, read) in axis.traces() {
+            draw_trace(
+                painter,
+                idx.iter()
+                    .map(|&i| read(&samples[i]).map(|v| Pos2::new(x(i), ys(v)))),
+                Stroke::new(1.6, colour),
+            );
         }
     }
-    if seg.len() > 1 {
+    if series.power {
+        let raw: Vec<Pos2> = idx.iter().map(|&i| Pos2::new(x(i), yp(power[i]))).collect();
         painter.add(Shape::line(
-            seg,
-            Stroke::new(1.6, crate::theme::measure::HEART),
+            raw,
+            Stroke::new(1.0, crate::theme::measure::POWER.gamma_multiply(0.22)),
         ));
+        let smooth: Vec<Pos2> = idx.iter().map(|&i| Pos2::new(x(i), yp(avg[i]))).collect();
+        painter.add(Shape::line(smooth, Stroke::new(1.8, theme::measure::POWER)));
     }
-    label(
-        Pos2::new(rect.left() + 10.0, rect.top() + 6.0),
-        Align2::LEFT_TOP,
-        "Power (W, 30 s average)".into(),
-        crate::theme::measure::POWER,
-    );
-    label(
-        Pos2::new(rect.left() + 170.0, rect.top() + 6.0),
-        Align2::LEFT_TOP,
-        "Heart rate (bpm)".into(),
-        crate::theme::measure::HEART,
-    );
-    let (what, col) = if targets.is_some() {
+    let backdrop = if targets.is_some() {
         ("Workout target", Color32::from_gray(200))
     } else {
-        (
-            "Elevation",
-            crate::theme::measure::CLIMB.gamma_multiply(0.8),
-        )
+        ("Elevation", theme::measure::CLIMB.gamma_multiply(0.8))
     };
-    label(
-        Pos2::new(rect.left() + 285.0, rect.top() + 6.0),
-        Align2::LEFT_TOP,
-        what.into(),
-        col,
-    );
+    let mut at = rect.left_top() + eframe::egui::vec2(10.0, 6.0);
+    for (shown, (name, colour)) in [
+        (
+            series.power,
+            ("Power (W, 30 s average)", theme::measure::POWER),
+        ),
+        (has_hr, ("Heart rate (bpm)", theme::measure::HEART)),
+        (has_cadence, ("Cadence (rpm)", theme::measure::CADENCE)),
+        (true, backdrop),
+    ] {
+        if shown {
+            let font = FontId::proportional(11.0);
+            let r = painter.text(at, Align2::LEFT_TOP, name, font, colour);
+            at.x = r.right() + 14.0;
+        }
+    }
     // Under the pointer: that moment of the ride.
     let Some(at) = hover.filter(|p| rect.contains(*p)) else {
         return;
@@ -1087,28 +1094,27 @@ pub fn ride_chart(
     let px = x(i);
     hover_line(painter, px, inner.top(), inner.bottom());
     let s = &samples[i];
-    painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, crate::theme::measure::POWER);
-    let red = crate::theme::measure::HEART;
     let mut card = vec![(crate::workout::fmt_clock(i as f64), Color32::from_gray(210))];
-    // The bright line is the 30 s average, so it leads, in the power colour;
-    // the faint line's second-by-second figure follows, faint too.
-    card.push((
-        format!("Power {:.0} W (30 s average)", avg[i]),
-        crate::theme::measure::POWER,
-    ));
-    card.push((
-        format!("This second {:.0} W", s.power),
-        Color32::from_gray(170),
-    ));
-    if let Some(h) = s.hr.filter(|h| *h > 0.0) {
-        painter.circle_filled(Pos2::new(px, yh(h)), 4.0, red);
-        card.push((format!("Heart rate {h:.0} bpm"), red));
-    }
-    if let Some(c) = s.cadence.filter(|c| *c > 0.0) {
+    if series.power {
+        painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, theme::measure::POWER);
+        // The bright line is the 30 s average, so it leads, in the power
+        // colour; the faint line's second-by-second figure follows, faint too.
         card.push((
-            format!("Cadence {c:.0} rpm"),
-            crate::theme::measure::CADENCE,
+            format!("Power {:.0} W (30 s average)", avg[i]),
+            theme::measure::POWER,
         ));
+        card.push((
+            format!("This second {:.0} W", s.power),
+            Color32::from_gray(170),
+        ));
+    }
+    if let Some(h) = valid_hr(s.hr).filter(|_| series.heart_rate) {
+        painter.circle_filled(Pos2::new(px, ys(h)), 4.0, theme::measure::HEART);
+        card.push((format!("Heart rate {h:.0} bpm"), theme::measure::HEART));
+    }
+    if let Some(c) = valid_cadence(s).filter(|_| series.cadence) {
+        painter.circle_filled(Pos2::new(px, ys(c)), 4.0, theme::measure::CADENCE);
+        card.push((format!("Cadence {c:.0} rpm"), theme::measure::CADENCE));
     }
     if let Some(b) = targets
         .unwrap_or_default()

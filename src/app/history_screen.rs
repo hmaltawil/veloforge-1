@@ -467,6 +467,8 @@ impl App {
         });
         let waiting = self.strava_waits(&s.file);
         let mut upload = None;
+        let mut series = self.store.settings.history_series;
+        let mut series_changed = false;
         let wid = egui::Id::unique("ride-details");
         egui::Window::new(RichText::new(&s.name).strong())
             .id(wid)
@@ -505,15 +507,31 @@ impl App {
                                         Sense::hover(),
                                     );
                                     let targets = self.ride_targets(s, a);
+                                    // In the chart's corner, across from its legend.
+                                    let corner = Rect::from_min_max(
+                                        r.min + Vec2::new(0.0, 4.0),
+                                        r.right_top() + Vec2::new(-6.0, 32.0),
+                                    );
+                                    let mut menu = ui.new_child(
+                                        egui::UiBuilder::new()
+                                            .id_salt("chart-lines")
+                                            .max_rect(corner)
+                                            .layout(egui::Layout::right_to_left(
+                                                egui::Align::Center,
+                                            )),
+                                    );
                                     charts::ride_chart(
                                         ui.painter(),
                                         r,
                                         &a.samples,
                                         ftp,
-                                        targets.as_deref(),
+                                        targets.as_deref().filter(|_| series.target),
+                                        series,
                                         theme::WELL,
                                         resp.hover_pos(),
                                     );
+                                    series_changed |=
+                                        series_menu(&mut menu, &mut series, targets.is_some());
                                 });
                                 ui.columns(2, |cols| {
                                     inset_card(&mut cols[0], "Zones", |ui| zone_breakdown(ui, s));
@@ -589,6 +607,10 @@ impl App {
                         });
                     });
             });
+        if series_changed {
+            self.store.settings.history_series = series;
+            self.mark_dirty();
+        }
         if let Some(file) = upload {
             self.strava_upload(&file);
         }

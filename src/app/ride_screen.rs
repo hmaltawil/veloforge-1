@@ -425,32 +425,7 @@ impl App {
         if self.store.settings.view_3d && !workout {
             return;
         }
-        let series = &mut self.store.settings.ride_series;
-        let mut lines = vec![
-            (&mut series.power, "Power (W)", theme::measure::POWER),
-            (
-                &mut series.heart_rate,
-                "Heart rate (bpm)",
-                theme::measure::HEART,
-            ),
-            (
-                &mut series.cadence,
-                "Cadence (rpm)",
-                theme::measure::CADENCE,
-            ),
-        ];
-        if workout {
-            lines.push((&mut series.target, "Power target (W)", theme::TEXT));
-        }
-        let menu_w = 58.0 + 2.0 * ui.spacing().button_padding.x;
-        let menu = fixed_check_menu(ui, menu_w, "Chart", |ui| {
-            let mut changed = false;
-            for (on, name, colour) in lines {
-                changed |= ui.checkbox(on, RichText::new(name).color(colour)).changed();
-            }
-            changed
-        });
-        if menu.inner == Some(true) {
+        if series_menu(ui, &mut self.store.settings.ride_series, workout) {
             self.mark_dirty();
         }
     }
