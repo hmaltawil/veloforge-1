@@ -622,15 +622,16 @@ pub(super) fn islet(m: &mut Mesh, rx: f32, rz: f32, h: f32, seed: u32, fine: boo
     );
 }
 
-/// Trees at `spots` (x, z, height, kind: linden, pine, or birch turned
-/// gold), their feet at `y`.
+/// Trees at `spots` (x, z, height, kind: linden, pine, birch turned
+/// gold, or maple turned red), their feet at `y`.
 pub(super) fn trees(m: &mut Mesh, spots: &[(f32, f32, f32, usize)], y: f32, fine: bool) {
     let kinds = if fine {
-        [linden(), mesh::pine(), birch()]
+        [linden(), mesh::pine(), birch(), maple()]
     } else {
         [
             mesh::broadleaf_far(),
             mesh::pine_far(),
+            mesh::broadleaf_far(),
             mesh::broadleaf_far(),
         ]
     };
@@ -640,6 +641,7 @@ pub(super) fn trees(m: &mut Mesh, spots: &[(f32, f32, f32, usize)], y: f32, fine
         let tint = match (kind, fine) {
             (1, _) => [1.0; 3],
             (0, true) => [0.85 + 0.25 * b, 0.8 + 0.35 * b, 0.9],
+            (3, _) => scale([5.2, 0.75, 0.6], 0.75 + 0.3 * b),
             _ => scale(gold, 0.8 + 0.3 * b),
         };
         m.place(
@@ -1428,7 +1430,7 @@ mod tests {
             ("maple", maple(), 1100),
             ("oak", oak(), 1500),
             ("broadleaf", broadleaf(), 1100),
-            ("castle isle", lake_houses::castle_isle(true), 24000),
+            ("castle isle", lake_houses::castle_isle(true), 45000),
             ("castle isle far off", lake_houses::castle_isle(false), 8500),
             ("farmhouse", lake_houses::farmhouse(), 7000),
             ("town house", lake_houses::townhouse(), 7000),

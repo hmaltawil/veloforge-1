@@ -8,8 +8,8 @@ use super::buildings::{Side, Stuff, FOUNDATION};
 use super::lakeside::{islet, trees, GLASS, IRON, SHINGLE, STONE, TIMBER};
 use super::math::*;
 use super::mesh::{
-    rnd, tinted, Mesh, MAT_BOARDS, MAT_FABRIC, MAT_LOGS, MAT_MATT, MAT_PLASTER, MAT_RUBBLE,
-    MAT_SHINGLES, MAT_TILES, MAT_WINDOW,
+    rnd, tinted, Mesh, MAT_ASHLAR, MAT_BOARDS, MAT_FABRIC, MAT_GREAT_TILES, MAT_LEAF, MAT_LOGS,
+    MAT_MATT, MAT_PLASTER, MAT_RUBBLE, MAT_SHINGLES, MAT_TILES, MAT_WINDOW,
 };
 
 /// Larch boards gone honey and brown in the sun.
@@ -20,8 +20,8 @@ const TRIM: V3 = [0.74, 0.71, 0.64];
 const OAK: V3 = [0.16, 0.09, 0.05];
 /// The castle's walls, a little warmer than the rock it stands on, and the
 /// tiles of its towers.
-const WALLSTONE: V3 = [0.46, 0.42, 0.35];
-const TILE: V3 = [0.34, 0.12, 0.065];
+const WALLSTONE: V3 = [0.6, 0.53, 0.42];
+const TILE: V3 = [0.42, 0.14, 0.07];
 
 impl Mesh {
     /// A box on a wall (see `block`) of the material `mat`.
@@ -568,7 +568,7 @@ fn slit(m: &mut Mesh, c: V3, out: V3, w: f32, h: f32) {
 #[allow(clippy::too_many_arguments)]
 fn tower(m: &mut Mesh, [x, z]: [f32; 2], y0: f32, y1: f32, r: f32, cone: f32, n: usize, seed: u32) {
     let tone = 0.92 + 0.16 * rnd(701, seed, 0);
-    m.mat = MAT_RUBBLE;
+    m.mat = MAT_ASHLAR;
     // Splayed at its foot.
     m.prism(
         [x, z],
@@ -601,7 +601,7 @@ fn tower(m: &mut Mesh, [x, z]: [f32; 2], y0: f32, y1: f32, r: f32, cone: f32, n:
         0.1,
         scale(WALLSTONE, 0.7),
     );
-    m.mat = MAT_RUBBLE;
+    m.mat = MAT_ASHLAR;
     m.prism(
         [x, z],
         y1,
@@ -612,7 +612,7 @@ fn tower(m: &mut Mesh, [x, z]: [f32; 2], y0: f32, y1: f32, r: f32, cone: f32, n:
         0.1,
         scale(WALLSTONE, 1.06 * tone),
     );
-    m.mat = MAT_TILES;
+    m.mat = MAT_GREAT_TILES;
     let e = r * 1.36;
     m.prism(
         [x, z],
@@ -637,6 +637,19 @@ fn tower(m: &mut Mesh, [x, z]: [f32; 2], y0: f32, y1: f32, r: f32, cone: f32, n:
     m.mat = MAT_MATT;
     let tip = y1 + 1.45 + cone;
     m.tube([x, tip - 0.4, z], [x, tip + 2.3, z], 0.06, 0.04, 5, IRON);
+    // Bands of dressed stone round it.
+    for y in [y0 + 2.2, y0 + 0.52 * (y1 - y0)] {
+        m.prism(
+            [x, z],
+            y,
+            y + 0.4,
+            r * 1.05,
+            r * 1.05,
+            n,
+            0.1,
+            scale(WALLSTONE, 1.25),
+        );
+    }
     // Loopholes up it, and openings under the roof.
     for k in 0..6 {
         let a = 0.5 + k as f32 * TAU_F / 6.0;
@@ -647,6 +660,67 @@ fn tower(m: &mut Mesh, [x, z]: [f32; 2], y0: f32, y1: f32, r: f32, cone: f32, n:
             slit(m, at(r * 0.97, y0 + 0.62 * (y1 - y0)), out, 0.42, 1.3);
         }
     }
+}
+
+/// A dormer window in a roof, its sill at `c`, facing `s` along z, `w` wide.
+fn dormer(m: &mut Mesh, c: V3, s: f32, w: f32) {
+    let h = w / 2.0;
+    let front = c[2] + s * 0.5;
+    let back = c[2] - s * 2.2;
+    m.mat = MAT_BOARDS;
+    m.cuboid(
+        [c[0] - h, c[1] - 0.6, front.min(back)],
+        [c[0] + h, c[1] + 1.15, front.max(back)],
+        scale(BOARDS, 0.9),
+    );
+    m.facing(
+        vec![
+            [c[0] - h, c[1] + 1.15, front],
+            [c[0] + h, c[1] + 1.15, front],
+            [c[0], c[1] + 2.05, front],
+        ],
+        [0.0, 0.0, s],
+        scale(BOARDS, 0.9),
+    );
+    m.mat = MAT_GREAT_TILES;
+    for d in [-1.0f32, 1.0] {
+        let (x, y0, y1) = (c[0] + d * (h + 0.28), c[1] + 0.95, c[1] + 2.2);
+        let over = front + s * 0.3;
+        m.facing(
+            vec![
+                [x, y0, over],
+                [c[0], y1, over],
+                [c[0], y1, back],
+                [x, y0, back],
+            ],
+            [d, 1.0, 0.0],
+            scale(TILE, 0.95),
+        );
+    }
+    m.mat = MAT_MATT;
+    slit(m, [c[0], c[1] + 0.35, front], [0.0, 0.0, s], w * 0.4, 1.0);
+}
+
+/// Ivy on a wall from its foot at `c`, the wall facing `out`: leaves in
+/// clumps, thinning upwards, green below and turning red above.
+fn ivy(m: &mut Mesh, c: V3, out: V3, wide: f32, tall: f32, seed: u32) {
+    let side = [out[2], 0.0, -out[0]];
+    m.mat = MAT_LEAF;
+    for k in 0..34 {
+        let q = |i: u32| rnd(seed, k, i);
+        let v = q(1) * q(1).sqrt();
+        let u = (q(2) - 0.5) * wide * (1.0 - 0.65 * v);
+        let r = 0.42 + 0.4 * q(3);
+        let at = add(add(c, scale(side, u)), [0.0, v * tall, 0.0]);
+        let col = lerp(
+            [0.07, 0.14, 0.03],
+            [0.42, 0.07, 0.03],
+            (1.5 * v + 0.5 * q(4) - 0.3).clamp(0.0, 1.0),
+        );
+        let flat = [r * (side[0].abs() + 0.3), r, r * (side[2].abs() + 0.3)];
+        m.boulder(at, flat, 3, 6, col, seed * 50 + k);
+    }
+    m.mat = MAT_MATT;
 }
 
 const TAU_F: f32 = std::f32::consts::TAU;
@@ -682,7 +756,7 @@ pub fn castle_isle(fine: bool) -> Mesh {
     let n = if fine { 14 } else { 9 };
     // The curtain wall, battlemented, and the yard inside it.
     let (hx, hz, top) = (14.0f32, 10.0f32, y + 6.2);
-    m.mat = MAT_RUBBLE;
+    m.mat = MAT_ASHLAR;
     m.cuboid([-hx, 0.0, -hz], [hx, y + 0.3, hz], scale(WALLSTONE, 0.8));
     let t = 0.75;
     for (a, b) in [
@@ -731,7 +805,7 @@ pub fn castle_isle(fine: bool) -> Mesh {
     }
     // The gatehouse on +z: an arch with its doors, a boarded storey over
     // it, and a roof of its own.
-    m.mat = MAT_RUBBLE;
+    m.mat = MAT_ASHLAR;
     let gz = hz + 2.0;
     m.cuboid(
         [-3.4, 0.5, hz - 1.6],
@@ -782,7 +856,7 @@ pub fn castle_isle(fine: bool) -> Mesh {
         );
     }
     for s in [-1.0f32, 1.0] {
-        m.mat = MAT_RUBBLE;
+        m.mat = MAT_ASHLAR;
         m.cuboid(
             [s * 2.7 - 0.3, -2.0, gz],
             [s * 2.7 + 0.3, 1.2, 23.4],
@@ -795,7 +869,7 @@ pub fn castle_isle(fine: bool) -> Mesh {
     // The keep: square and tall, stepped out at the top, under a steep roof
     // hipped on all four sides.
     let (kx, kz, k, high) = (5.6f32, -3.4f32, 4.3f32, y + 19.5);
-    m.mat = MAT_RUBBLE;
+    m.mat = MAT_ASHLAR;
     m.cuboid(
         [kx - k, y - 1.0, kz - k],
         [kx + k, high, kz + k],
@@ -828,7 +902,7 @@ pub fn castle_isle(fine: bool) -> Mesh {
     ] {
         // Along x it ends in a short ridge.
         let ridge = |p: [f32; 2]| [kx + p[0] * 0.3, tip, kz];
-        m.mat = MAT_TILES;
+        m.mat = MAT_GREAT_TILES;
         m.facing(
             vec![
                 [kx + a[0], foot, kz + a[1]],
@@ -880,6 +954,74 @@ pub fn castle_isle(fine: bool) -> Mesh {
             slit(&mut m, at(u, 20.5, k + 0.55), out, 0.7, 1.0);
         }
     }
+    // Dressed stones up its corners, and bands between its floors.
+    for (sx, sz) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        for i in 0..18 {
+            let (a, b) = if i % 2 == 0 { (1.5, 0.8) } else { (0.8, 1.5) };
+            let yy = y + 0.6 + 1.05 * i as f32;
+            let (cx, cz) = (kx + sx * (k + 0.08), kz + sz * (k + 0.08));
+            let (ex, ez) = (cx - sx * a, cz - sz * b);
+            m.cuboid(
+                [cx.min(ex), yy, cz.min(ez)],
+                [cx.max(ex), yy + 0.92, cz.max(ez)],
+                scale(
+                    WALLSTONE,
+                    1.12 + 0.25 * rnd(719, i, (sx + 2.0 * sz + 4.0) as u32),
+                ),
+            );
+        }
+    }
+    for v in [6.6f32, 14.2] {
+        m.cuboid(
+            [kx - k - 0.2, y + v, kz - k - 0.2],
+            [kx + k + 0.2, y + v + 0.4, kz + k + 0.2],
+            scale(WALLSTONE, 1.3),
+        );
+    }
+    // A stair turret climbs one corner of it and looks out over its roof.
+    let (sx, sz) = (kx - k - 0.4, kz + k + 0.2);
+    m.mat = MAT_ASHLAR;
+    m.prism(
+        [sx, sz],
+        y + 5.0,
+        high + 5.4,
+        1.55,
+        1.55,
+        10,
+        0.2,
+        scale(WALLSTONE, 1.08),
+    );
+    m.mat = MAT_MATT;
+    m.prism(
+        [sx, sz],
+        high + 5.0,
+        high + 5.4,
+        1.55,
+        1.85,
+        10,
+        0.2,
+        scale(WALLSTONE, 1.3),
+    );
+    m.mat = MAT_GREAT_TILES;
+    m.prism([sx, sz], high + 5.4, high + 11.4, 2.2, 0.05, 10, 0.2, TILE);
+    m.mat = MAT_MATT;
+    m.tube(
+        [sx, high + 11.0, sz],
+        [sx, high + 14.2, sz],
+        0.06,
+        0.04,
+        5,
+        IRON,
+    );
+    pennant(&mut m, [sx, high + 13.2, sz], [0.6, 0.06, 0.05]);
+    for v in [10.0f32, 14.0, 18.0, 22.6] {
+        let out = [-0.6f32, 0.0, 0.8];
+        slit(&mut m, add([sx, y + v, sz], scale(out, 1.5)), out, 0.4, 1.2);
+    }
+    // Dormers in its roof.
+    for s in [-1.0f32, 1.0] {
+        dormer(&mut m, [kx, foot + 1.6, kz + s * (e - 1.0)], s, 1.6);
+    }
     // The hall beside it, plastered, with tall windows over the wall.
     let (x0, x1, zc, half) = (-11.0f32, 1.3f32, -4.2f32, 3.9f32);
     let eaves = y + 9.6;
@@ -916,27 +1058,136 @@ pub fn castle_isle(fine: bool) -> Mesh {
         }
     }
     slit(&mut m, [x0, y + 8.2, zc], [-1.0, 0.0, 0.0], 1.1, 2.4);
-    m.mat = MAT_RUBBLE;
+    m.mat = MAT_ASHLAR;
     m.cuboid(
         [-7.6, eaves, zc - 2.6],
         [-6.6, eaves + 5.0, zc - 1.6],
         WALLSTONE,
     );
     m.mat = MAT_MATT;
+    // Dormers along the hall's roof, a second chimney, and timbers in its
+    // plaster.
+    for x in [-8.6f32, -5.2, -1.8] {
+        dormer(&mut m, [x, eaves + 1.35, zc + half * 0.72], 1.0, 1.35);
+    }
+    m.mat = MAT_ASHLAR;
+    m.cuboid(
+        [-3.4, eaves, zc - 2.4],
+        [-2.4, eaves + 5.4, zc - 1.4],
+        WALLSTONE,
+    );
+    m.mat = MAT_MATT;
+    for s in [-1.0f32, 1.0] {
+        let z = zc + s * (half + 0.04);
+        for i in 0..9 {
+            let x = x0 + 0.15 + (x1 - x0 - 0.3) * i as f32 / 8.0;
+            m.cuboid(
+                [x - 0.14, y + 5.8, z - 0.06],
+                [x + 0.14, eaves, z + 0.06],
+                OAK,
+            );
+        }
+        for v in [y + 6.0, y + 9.3] {
+            m.cuboid([x0, v - 0.14, z - 0.07], [x1, v + 0.14, z + 0.07], OAK);
+        }
+    }
+    // Buttresses against the curtain wall, a band of dressed stone under its
+    // walk, and loopholes between them.
+    for s in [-1.0f32, 1.0] {
+        let z = s * (hz + 0.75);
+        for x in [-9.2f32, -5.6, 5.6, 9.2] {
+            for (v0, v1, d) in [(0.5f32, y + 2.4, 1.0f32), (y + 2.4, y + 4.3, 0.55)] {
+                let (a, b) = (z, z + s * d);
+                m.mat = MAT_ASHLAR;
+                m.cuboid(
+                    [x - 0.55, v0, a.min(b)],
+                    [x + 0.55, v1, a.max(b)],
+                    scale(WALLSTONE, 1.12),
+                );
+                m.mat = MAT_MATT;
+                m.cuboid(
+                    [x - 0.62, v1, (a - s * 0.02).min(b + s * 0.06)],
+                    [x + 0.62, v1 + 0.2, (a - s * 0.02).max(b + s * 0.06)],
+                    scale(WALLSTONE, 1.35),
+                );
+            }
+        }
+        m.cuboid(
+            [-hx, top - 0.35, (z - 0.02).min(z + s * 0.18)],
+            [hx, top, (z - 0.02).max(z + s * 0.18)],
+            scale(WALLSTONE, 1.3),
+        );
+        for x in [-7.4f32, 7.4] {
+            slit(&mut m, [x, y + 3.4, z], [0.0, 0.0, s], 0.4, 1.5);
+        }
+        let x = s * (hx + 0.75);
+        for z in [-5.0f32, 0.0, 5.0] {
+            slit(&mut m, [x, y + 3.4, z], [s, 0.0, 0.0], 0.4, 1.5);
+        }
+        m.cuboid(
+            [(x - 0.02).min(x + s * 0.18), top - 0.35, -hz],
+            [(x - 0.02).max(x + s * 0.18), top, hz],
+            scale(WALLSTONE, 1.3),
+        );
+    }
+    // Long banners either side of the gate.
+    m.mat = MAT_FABRIC;
+    for x in [-2.65f32, 2.65] {
+        for (w, col, d) in [
+            (0.5f32, [0.55, 0.05, 0.045], 0.1f32),
+            (0.16, [0.75, 0.55, 0.12], 0.13),
+        ] {
+            m.facing(
+                vec![
+                    [x - w, y + 6.9, gz + d],
+                    [x + w, y + 6.9, gz + d],
+                    [x + w, y + 4.2, gz + d],
+                    [x, y + 3.7, gz + d],
+                    [x - w, y + 4.2, gz + d],
+                ],
+                [0.0, 0.0, 1.0],
+                col,
+            );
+        }
+    }
+    m.mat = MAT_MATT;
+    // Ivy up the walls, turning red.
+    if fine {
+        for (i, (c, out, wide, tall)) in [
+            (
+                [-11.0f32, y - 0.4, hz + 0.8],
+                [0.0f32, 0.0, 1.0],
+                3.0f32,
+                5.6f32,
+            ),
+            ([11.2, y - 0.4, hz + 0.8], [0.0, 0.0, 1.0], 2.4, 4.4),
+            ([-hx - 0.8, y - 0.4, 3.0], [-1.0, 0.0, 0.0], 4.2, 5.8),
+            ([hx + 0.8, y - 0.4, -2.0], [1.0, 0.0, 0.0], 4.0, 5.2),
+            ([7.0, y - 0.4, -hz - 0.8], [0.0, 0.0, -1.0], 5.0, 5.5),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ivy(&mut m, c, out, wide, tall, 730 + i as u32);
+        }
+    }
     // Trees round the foot of the walls, gold and green, clear of the steps.
     let spots = [
         (-24.0f32, 4.0f32, 11.0f32, 0),
         (-21.5, -7.5, 12.5, 1),
-        (-25.5, -2.0, 9.0, 2),
+        (-25.5, -2.0, 8.5, 3),
+        (-19.5, -11.5, 9.0, 2),
         (-9.0, -15.8, 10.0, 0),
-        (1.0, -16.5, 9.0, 2),
+        (1.0, -16.5, 9.0, 3),
         (9.0, -15.5, 11.0, 1),
+        (15.5, -13.5, 8.5, 2),
         (20.5, -8.5, 11.5, 0),
         (24.0, 0.5, 10.0, 1),
-        (20.0, 8.0, 9.5, 2),
-        (-20.0, 11.0, 8.0, 0),
-        (-8.0, 15.4, 6.5, 2),
-        (9.0, 15.4, 6.0, 0),
+        (20.5, 5.0, 7.5, 3),
+        (19.5, 9.5, 8.5, 2),
+        (-20.0, 11.0, 8.0, 3),
+        (-8.5, 15.2, 6.0, 2),
+        (9.0, 15.2, 5.5, 0),
     ];
     trees(&mut m, &spots, 2.0, fine);
     m

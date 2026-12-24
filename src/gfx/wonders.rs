@@ -118,7 +118,7 @@ impl Wonder {
         } else if self.model == PINE_ISLE {
             Some((PINE_ISLE_FAR, 300.0))
         } else if self.model == CASTLE_ISLE {
-            Some((CASTLE_ISLE_FAR, 480.0))
+            Some((CASTLE_ISLE_FAR, 1600.0))
         } else if self.model == WOOD_ISLE {
             Some((WOOD_ISLE_FAR, 330.0))
         } else {

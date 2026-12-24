@@ -25,6 +25,21 @@ float bed_noise(vec2 w) {
     }
     return 0.75 * vnoise_hash(w * 0.0125 + 31.7) + 0.25 * vnoise_hash(w * 0.06 + 3.1);
 }
+#ifdef LAKESIDE
+// The wild flowers of the lake's meadows at `w`, in loose drifts: the
+// colour of a plant there (`own`, 0 to 1, picks among its neighbours'
+// kinds: scabious, yarrow, hawkbit, heather), and the share of the grass
+// that is flowers.
+vec4 wild_flowers(vec2 w, float own) {
+    float drift = smoothstep(0.45, 0.8, vnoise_hash(w * 0.05 + 17.0));
+    float kind = vnoise_hash(w * 0.08 + 53.0) + 0.3 * (own - 0.5);
+    vec3 c = kind < 0.36 ? vec3(0.27, 0.21, 0.42)
+           : kind < 0.5 ? vec3(0.56, 0.53, 0.45)
+           : kind < 0.64 ? vec3(0.6, 0.4, 0.05)
+           : vec3(0.4, 0.15, 0.27);
+    return vec4(c, 0.02 + 0.2 * drift);
+}
+#endif
 // How fit for flowers the land is: dry, well above the lake (`above`, in
 // metres) and not steep (`up`, the upward part of its slope).
 float flower_land(float above, float up) {

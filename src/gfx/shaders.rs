@@ -742,6 +742,31 @@ void main() {
         col = mix(col, crop, mask);
     }
 #ifdef JAPAN
+#ifdef LAKESIDE
+    // The meadow's flowers where none stand yet: a dab for each plant, and
+    // further off what they come to together, more of it the flatter you
+    // look over them.
+    if (u_standing > 0.5 || dcam < 220.0) {
+        vec4 wild = wild_flowers(w, hash12(floor(w * 2.1) + 3.3));
+        float fit = wild.a * smoothstep(6.5, 7.5, v_dist) * smoothstep(0.7, 0.85, n.y)
+            * smoothstep(1.0, 1.6, v_pos.y - u_water) * (1.0 - smoothstep(0.1, 0.4, abs(v_forest)))
+            * (1.0 - smoothstep(26.0, 34.0, v_dist) * float(u_fields != 0));
+        if (fit > 0.0) {
+            vec2 fw = fwidth(w * 2.1);
+            float px = max(fw.x, fw.y);
+            vec2 cell = floor(w * 2.1);
+            vec2 off = fract(w * 2.1) - 0.5
+                - (vec2(hash12(cell + 1.7), hash12(cell + 5.1)) - 0.5) * 0.5;
+            float dab = hash12(cell + 9.2) < 1.6 * fit
+                ? smoothstep(0.3, 0.16, length(off)) * (0.7 + 0.3 * hash12(cell + 2.9)) : 0.0;
+            float low = 1.0 - max(dot(normalize(u_cam - v_pos), n), 0.0);
+            float all = fit * (0.5 + 1.1 * low * low);
+            float shown = mix(dab, all, smoothstep(0.35, 1.0, px));
+            shown *= mix(1.0, smoothstep(12.0, 26.0, dcam), u_standing);
+            col = mix(col, wild.rgb * 0.95, clamp(shown, 0.0, 0.8));
+        }
+    }
+#endif
     // Beds of flowers beside the road, and the petals lying under the
     // cherries (how many: the forest's share, negative; see `terrain.rs`).
     if (v_dist < 31.0) {
@@ -1538,7 +1563,38 @@ vec3 house_stuff(vec2 t, vec3 col, vec3 view, float far, inout vec3 n) {
         float lichen = smoothstep(0.55, 0.8, broad + 0.25 * (h - 0.5) * k);
         return mix(col, vec3(0.13, 0.145, 0.07), lichen * 0.45);
     }
-    if (v_mat < 0.38) {
+    if (v_mat > 0.44) {
+        // Squared stone in courses, seen from across a lake: blocks each
+        // of their own shade, walls weathered in great patches, streaked
+        // by the rain and green towards the water.
+        const float H = 0.62;
+        float row = floor(t.y / H);
+        float f = fract(t.y / H);
+        float w = 0.9 + 0.5 * hash12(vec2(row, 5.1));
+        float x = t.x / w + hash12(vec2(row, 8.3)) * 9.0;
+        float id = floor(x);
+        float s = fract(x);
+        float k = seen(H, px);
+        float h = hash12(vec2(id, row) + 0.5);
+        float great = vnoise(t * 0.17 + 3.0) * 0.6 + vnoise(t * 0.47 + 11.0) * 0.4;
+        vec3 c = col * (0.62 + 0.76 * great) * (1.0 + 0.6 * (h - 0.48) * k);
+        c = mix(c, c * vec3(1.16, 0.98, 0.76), smoothstep(0.35, 0.75, vnoise(t * 0.11 + 27.0)));
+        float streak = smoothstep(0.55, 0.9, vnoise(vec2(t.x * 0.85, t.y * 0.07 + 5.0)));
+        c *= 1.0 - 0.34 * streak;
+        float damp = 1.0 - smoothstep(4.0, 9.5, t.y + 5.0 * (great - 0.5));
+        c = mix(c, vec3(0.13, 0.14, 0.07), damp * 0.5);
+        float e = min(min(f, 1.0 - f) * H, min(s, 1.0 - s) * w);
+        c *= 1.0 - 0.42 * (1.0 - smoothstep(0.02, 0.05 + 0.6 * px, e)) * seen(H, px * 0.7);
+        c *= 0.86 + 0.28 * mix(0.5, vnoise(t * 7.0), seen(0.15, px));
+        n = normalize(n + (along * (s - 0.5) + up * (f - 0.5)) * 0.25 * k);
+        return c;
+    }
+    if (v_mat < 0.4) {
+        if (v_mat > 0.38) {
+            t *= 0.42;
+            pp *= 0.42;
+            px *= 0.42;
+        }
         // Clay tiles: rounded, in courses, some paler, some burnt dark.
         const float W = 0.26;
         const float H = 0.38;
@@ -1595,7 +1651,12 @@ void main() {
     if (v_mat > 4.5 && v_mat < 6.5) {
         // Sprays of leaf or blossom, before anything else: what is cut away
         // is then never lit.
+#ifdef LAKESIDE
+        // (The castle's trees are only ever seen across the water.)
+        float near = 1.0 - smoothstep(110.0, 320.0, length(v_pos - u_cam));
+#else
         float near = 1.0 - smoothstep(45.0, 130.0, length(v_pos - u_cam));
+#endif
         bloom = blossom(v_col);
         if (v_mat > 5.3) {
             vec4 spray = spray_at(v_spray);
@@ -2068,16 +2129,17 @@ void main() {
     }
 #endif
 #ifdef LAKESIDE
-    // Wild flowers by the lake, in loose drifts: here and there a tuft is a
-    // plant of scabious, heather, yarrow or hawkbit, green all round it.
-    float drift = smoothstep(0.45, 0.8, vnoise_hash(w * 0.05 + 17.0));
-    if (fract(rnd * 5.3) < 0.02 + 0.2 * drift && g.y > 6.5) {
-        float kind = vnoise_hash(w * 0.08 + 53.0) + 0.3 * (fract(rnd * 17.9) - 0.5);
-        vec3 c = kind < 0.36 ? vec3(0.27, 0.21, 0.42)
-               : kind < 0.5 ? vec3(0.56, 0.53, 0.45)
-               : kind < 0.64 ? vec3(0.6, 0.4, 0.05)
-               : vec3(0.4, 0.15, 0.27);
-        t_blade = vec4(c * (0.85 + 0.3 * rnd), 1.0);
+    // Wild flowers by the lake: here and there a tuft is a plant of them,
+    // green all round it (`wild_flowers`). Each grows out of the painted
+    // ones on the ground over the last metres of the patch.
+    vec4 wild = wild_flowers(w, fract(rnd * 17.9));
+    if (fract(rnd * 5.3) < wild.a && g.y > 6.5) {
+        float grown = smoothstep(u_patch * 0.5, u_patch * 0.3, length(rel))
+            * smoothstep(6.5, 7.5, g.y)
+            * smoothstep(u_water + 0.5, u_water + 1.6, g.x)
+            * (1.0 - smoothstep(0.45, 0.7, steep)) * (1.0 - smoothstep(0.2, 0.7, g.z));
+        t_base.w = seen && grown > 0.01 ? grown : 0.0;
+        t_blade = vec4(wild.rgb * (0.85 + 0.3 * rnd), 1.0);
     }
 #endif
 }
@@ -2135,6 +2197,9 @@ float bloom_at(inout vec3 p, float size) {
     float b = a_col.b * 1.25664 + own * 6.0;
     p = out_ * far + vec3(0.0, up, 0.0)
         + (u * cos(b) + v * sin(b)) * (rape ? 0.056 : 0.072) * (0.75 + 0.5 * own);
+#ifdef LAKESIDE
+    p *= size;
+#endif
     v_petal = vec4(cos(b), sin(b), rape ? 2.0 : 1.0, 1.0);
     // Darker low down among the others.
     return (0.62 + 0.42 * fract(own * 7.7))
