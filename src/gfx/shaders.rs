@@ -618,6 +618,9 @@ in vec3 v_nrm;
 in float v_dist;
 in float v_forest;
 out vec4 frag;
+#ifdef JAPAN
+uniform float u_standing;  // 1 where flowers stand in the beds, 0 with no grass drawn
+#endif
 #ifdef FAR_LAND
 uniform float u_cut;  // none of the distant land inside the window this far out
 #endif
@@ -755,8 +758,11 @@ void main() {
             float full = mix(0.72, smoothstep(0.27, 0.5, cushion + 0.3 * (n4 - 0.5)), near);
             full *= mix(0.9, 0.4 + 0.6 * smoothstep(0.28, 0.5, speck), close);
             vec3 petals = bed.rgb * (0.22 + 0.85 * cushion + 0.6 * speck) * (0.85 + 0.3 * n3);
+            // Close by, the flowers standing on it (`bloom_at`) are what you see.
+            full *= 1.0 - 0.6 * close * u_standing;
+            petals *= 1.0 - 0.3 * close * u_standing;
             // Under rape it is mostly leaves; its flowers stand above.
-            full *= 1.0 - tall * mix(0.35, 0.75, near);
+            full *= 1.0 - tall * mix(0.35, 0.94, near * u_standing);
             col = mix(col, mix(leaf, petals, full), smoothstep(0.15, 0.75, bed.a + 0.4 * (n4 - 0.5)));
         }
         float fallen = clamp(-v_forest * 1.6, 0.0, 1.0);
@@ -1871,11 +1877,8 @@ void main() {
     float tall;
     vec4 bed = flower_bed(w, g.y, flower_land(g.x - u_water, 1.0 / sqrt(1.0 + steep * steep)), tall);
     if (bed.a > 0.3 + 0.4 * fract(rnd * 5.3)) {
-        t_base.w *= tall > 0.5 ? 1.4 : 0.3;
-        // Rape's blades are its stems; one phlox in four shows its leaves.
-        bool leaves = tall < 0.5 && fract(rnd * 9.7) < 0.25;
-        t_blade = vec4(tall > 0.5 || leaves ? t_blade.rgb * 0.8 : bed.rgb * (0.75 + 0.45 * rnd),
-                       leaves ? 0.0 : 1.0 + tall);
+        t_base.w *= tall > 0.5 ? 1.4 : 1.0;
+        t_blade = vec4(tall > 0.5 ? t_blade.rgb * 0.8 : bed.rgb * (0.85 + 0.3 * rnd), 1.0 + tall);
     }
 #endif
 }
@@ -1901,6 +1904,45 @@ out vec3 v_pos;
 out vec3 v_base;
 out float v_h;
 
+#ifdef JAPAN
+// Where on its flower this is, of radius 1 (2), how large on the screen the
+// flower is, roughly, and whether it is one.
+out vec4 v_petal;
+// Where flowers grow, a blade's five corners become the five petals of a
+// flower: of moss phlox, on a low cushion; of rape, in heads at the top of
+// stems (every third blade stays one). Moves `p` there, and says how light
+// the flower is (0: no flower).
+float bloom_at(inout vec3 p, float size) {
+    v_petal = vec4(0.0);
+    if (i_blade.w < 0.5) return 0.0;
+    bool rape = i_blade.w > 1.5;
+    if (a_col.r != -1.0) {
+        // No seed heads here, nor meadow flowers among phlox.
+        if (!rape || a_col.r > -0.95 && a_col.r != -0.8) p = vec3(0.0);
+        return 0.0;
+    }
+    float k = -1.0 - a_col.g;
+    float own = fract(sin(k * 12.99 + i_turn.w * 78.2) * 437.5);
+    if (rape && mod(k, 3.0) < 0.5) return 0.0;
+    // Which way out from the middle of the plant, and how far.
+    float a = k * 2.39996 + own;
+    float far = rape ? 0.05 + 0.13 * own : 0.3 * sqrt((k + 0.4) / 6.0);
+    vec3 out_ = vec3(cos(a), 0.0, sin(a));
+    float up = rape ? size * (0.3 + 0.17 * own) : (0.13 - 0.75 * far * far) * (0.7 + 0.5 * own);
+    // The flower faces up and out.
+    vec3 face = normalize(out_ * (rape ? 0.9 : 0.35 + 1.6 * far) + vec3(0.0, 1.0, 0.0));
+    vec3 u = normalize(cross(face, vec3(0.31, 0.2, 0.93)));
+    vec3 v = cross(face, u);
+    float b = a_col.b * 1.25664 + own * 6.0;
+    p = out_ * far + vec3(0.0, up, 0.0)
+        + (u * cos(b) + v * sin(b)) * (rape ? 0.056 : 0.072) * (0.75 + 0.5 * own);
+    v_petal = vec4(cos(b), sin(b), rape ? 2.0 : 1.0, 1.0);
+    // Darker low down among the others.
+    return (0.62 + 0.42 * fract(own * 7.7))
+        * (rape ? 0.6 + 1.0 * clamp(up / size - 0.27, 0.0, 0.4) * 2.5 : 0.72 + 2.6 * max(up, 0.0));
+}
+#endif
+
 void main() {
     float size = i_base.w;
     if (size <= 0.0) {
@@ -1914,6 +1956,9 @@ void main() {
         return;
     }
     vec3 p = a_pos * vec3(0.5, 0.42, 0.5) * vec3(1.0, size, 1.0);
+#ifdef JAPAN
+    float bloom = bloom_at(p, size);
+#endif
     float c = i_turn.x;
     float s = i_turn.y;
     p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
@@ -1944,13 +1989,9 @@ void main() {
 #endif
     } else if (a_col.r < 0.0) {
         // Darker at the root, sunlit at the tip.
-        v_col = blade * (-a_col) * mix(0.55, 1.12, a_pos.y);
+        v_col = blade * (-a_col.r) * mix(0.55, 1.12, a_pos.y);
 #ifdef JAPAN
-        if (i_blade.w > 1.5) {
-            v_col = mix(v_col, vec3(0.7, 0.5, 0.03), smoothstep(0.42, 0.72, a_pos.y));
-        } else if (i_blade.w > 0.5) {
-            v_col = blade * mix(0.75, 1.1, a_pos.y);
-        }
+        if (bloom > 0.0) v_col = (i_blade.w > 1.5 ? vec3(0.7, 0.49, 0.035) : blade) * bloom;
 #endif
     } else {
         v_col = a_col;
@@ -1965,14 +2006,36 @@ in vec3 v_pos;
 in vec3 v_base;
 in float v_h;
 out vec4 frag;
+#ifdef JAPAN
+in vec4 v_petal;
+#endif
 void main() {
     vec3 up = vec3(0.0, 1.0, 0.0);
+    vec3 col = v_col;
+#ifdef JAPAN
+    if (v_petal.w > 0.5) {
+        // Cut into petals, round an eye, where near enough to see them.
+        float px = length(fwidth(v_petal.xy));
+        float seen = smoothstep(0.55, 0.2, px);
+        if (seen > 0.0) {
+            float r = length(v_petal.xy);
+            bool rape = v_petal.z > 1.5;
+            // Four petals to rape's flowers, five to phlox's.
+            float turn = atan(v_petal.y, v_petal.x) * (rape ? 2.0 : 2.5);
+            float petal = abs(cos(turn));
+            if (r > mix(1.0, 0.36 + 0.6 * sqrt(petal), seen)) discard;
+            float eye = smoothstep(0.34, 0.16, r) * seen;
+            col *= mix(1.0, 0.72 + 0.45 * r * petal + 0.1, seen);
+            col = mix(col, rape ? vec3(0.3, 0.3, 0.02) : col * vec3(0.55, 0.22, 0.5), eye * 0.8);
+        }
+    }
+#endif
     float vis = sun_shadow_fast(v_base) * cloud_shadow(v_base);
-    vec3 lit = shade(v_col, normalize(vec3(u_sun.x * 0.2, 1.0, u_sun.z * 0.2)), 0.75 + 0.25 * v_h, vis);
+    vec3 lit = shade(col, normalize(vec3(u_sun.x * 0.2, 1.0, u_sun.z * 0.2)), 0.75 + 0.25 * v_h, vis);
     // Blades glow when the sun is behind them.
     vec3 view = normalize(u_cam - v_pos);
-    lit += v_col * vec3(1.2, 1.3, 0.45) * u_sun_col * vis * pow(max(dot(view, -u_sun), 0.0), 3.0) * 0.5 * v_h;
-    lit += v_col * lamp_light(v_pos, up);
+    lit += col * vec3(1.2, 1.3, 0.45) * u_sun_col * vis * pow(max(dot(view, -u_sun), 0.0), 3.0) * 0.5 * v_h;
+    lit += col * lamp_light(v_pos, up);
 #ifdef OTHERWORLD
     // Gusts of light run through the meadow as the wind does, and each
     // blade's tip lights as the rider's rings of light pass.
@@ -1980,7 +2043,7 @@ void main() {
     if (u_life > 0.02) {
         float gust = vnoise(w * 0.035 - vec2(u_time * 0.35, u_time * 0.12));
         gust = smoothstep(0.55, 0.9, gust);
-        lit += (GLOW * 0.14 + v_col * 1.2) * u_life * v_h * v_h * (0.1 + 1.1 * gust);
+        lit += (GLOW * 0.14 + col * 1.2) * u_life * v_h * v_h * (0.1 + 1.1 * gust);
     }
     lit += u_pulse_col * pulse_wave(v_base) * v_h * v_h * 1.3;
 #endif
