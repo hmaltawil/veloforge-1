@@ -890,6 +890,8 @@ pub struct GpuWorld {
     /// Frames drawn since the route's first land arrived (see
     /// [`GpuWorld::land_ready`]).
     land_frames: u32,
+    /// When that land was first there.
+    land_since: Option<std::time::Instant>,
 }
 
 /// Frames the route's land is drawn behind the loading card before it
@@ -898,6 +900,9 @@ pub struct GpuWorld {
 /// first use), which takes a frame of 50 to 110 ms on the MX250: behind
 /// the card, it is not seen as a stutter.
 const LAND_SETTLE_FRAMES: u32 = 3;
+/// The longest the view waits, once its land is there, for the pictures of
+/// far trees.
+const TREES_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Default for GpuWorld {
     fn default() -> Self {
@@ -927,6 +932,7 @@ impl Default for GpuWorld {
             rings_sent: 0,
             crank: 0.0,
             land_frames: 0,
+            land_since: None,
         }
     }
 }
@@ -1072,12 +1078,40 @@ fn start_unpacking() {
         let _ = std::thread::Builder::new()
             .name("bake-trees".into())
             .spawn(|| {
-                let atlases = (0..TREE_COUNT)
-                    .map(|t| impostor::bake(&tree_mesh(t).v))
-                    .collect();
-                let _ = CARDS.set(atlases);
+                let _ = CARDS.set(bake_trees());
             });
     });
+}
+
+/// A picture of every kind of tree, several made at a time: the 3D view
+/// waits for them.
+fn bake_trees() -> Vec<impostor::Atlas> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    // Two of the computer's threads left for the land and the screen.
+    let threads = std::thread::available_parallelism()
+        .map_or(2, |n| n.get().saturating_sub(2))
+        .clamp(1, TREE_COUNT);
+    let work = || {
+        let mut made = Vec::new();
+        loop {
+            let t = next.fetch_add(1, Ordering::Relaxed);
+            if t >= TREE_COUNT {
+                return made;
+            }
+            made.push((t, impostor::bake(&tree_mesh(t).v)));
+        }
+    };
+    let mut all: Vec<_> = std::thread::scope(|s| {
+        let others: Vec<_> = (1..threads).map(|_| s.spawn(work)).collect();
+        let mut all = work();
+        for o in others {
+            all.extend(o.join().unwrap_or_default());
+        }
+        all
+    });
+    all.sort_by_key(|(t, _)| *t);
+    all.into_iter().map(|(_, a)| a).collect()
 }
 
 /// Small deterministic hash for scenery that comes and goes along a route.
@@ -1212,6 +1246,7 @@ impl GpuWorld {
                 Vec::new()
             };
             self.land_frames = 0;
+            self.land_since = None;
             self.pending = false;
             self.initialised = false;
         }
@@ -1340,7 +1375,13 @@ impl GpuWorld {
             });
         }
         if self.terrain.is_some() {
-            self.land_frames = self.land_frames.saturating_add(1);
+            // Not before the far trees' pictures are there (or were waited
+            // for long enough): without them, those trees are plain green
+            // shapes for a few seconds, in the middle of a cherry avenue too.
+            let since = *self.land_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() > TREES_WAIT || self.gl.lock().is_ok_and(|g| g.cards_settled()) {
+                self.land_frames = self.land_frames.saturating_add(1);
+            }
         }
         let origin = match &self.terrain {
             Some(t) => (t.ox, t.oz),
@@ -3849,6 +3890,14 @@ impl GlState {
                 ],
                 &["a_pos", "a_uv"],
             )?;
+            // The shadows of leaves sway with their trees, but do not flutter.
+            self.compile(
+                gl,
+                "sh_object",
+                &["#define CALM_LEAVES\n", NOISE, WIND, OBJECT_VS],
+                &[DEPTH_FS],
+                &object,
+            )?;
             self.compile(
                 gl,
                 "object",
@@ -4734,8 +4783,19 @@ impl GlState {
         }
     }
 
-    /// Fill the room made for the cards' textures, one texture a frame.
+    /// Whether far trees have their pictures, or never will.
+    fn cards_settled(&self) -> bool {
+        self.card_tex.is_some() || self.card_tex_failed
+    }
+
+    /// Fill the room made for the cards' textures, one tree's a frame.
     unsafe fn ensure_card_textures(&mut self, gl: &glow::Context) {
+        for _ in 0..3 {
+            unsafe { self.next_card_texture(gl) };
+        }
+    }
+
+    unsafe fn next_card_texture(&mut self, gl: &glow::Context) {
         if self.card_tex.is_some() || self.card_tex_failed {
             return;
         }

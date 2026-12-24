@@ -1346,11 +1346,13 @@ void main() {
     p.z += sway * i_scale.y * 0.0042;
     vec3 n = vec3(c * an.x + s * an.z, an.y, -s * an.x + c * an.z);
     n = normalize(n / vec3(i_scale.x, i_scale.y, i_scale.x));
+#ifndef CALM_LEAVES
     if (a_mat > 4.5 && u_wind > 0.0) {
         float fl = sin(u_obj_time * 3.1 + a_pos.x * 37.0 + a_pos.z * 29.0 + ph * 3.0)
                  + sin(u_obj_time * 4.7 + a_pos.y * 41.0 + ph);
         p += n * fl * 0.0055 * i_scale.x * u_wind * (0.3 + 1.2 * gust);
     }
+#endif
     v_pos = p + i_pos_rot.xyz;
     v_nrm = n;
     v_col = a_mat > 7.5 && a_mat < 9.5 ? vec3(0.5, 0.5, 0.5) : a_col.r < 0.0 ? -a_col * i_tint : a_col;

@@ -87,7 +87,7 @@ vec4 volcano_cone(vec2 w, float y, inout vec3 n) {
 /// Sun through the cherries' crowns in flecks, drifting as they stir.
 pub const DAPPLE: &str = r#"
 float dapple(vec2 w) {
-    vec2 q = w + 0.12 * vec2(sin(u_time * 0.9 + w.y * 0.4), cos(u_time * 0.7 + w.x * 0.4));
+    vec2 q = w + 0.05 * vec2(sin(u_time * 0.4 + w.y * 0.1), cos(u_time * 0.31 + w.x * 0.1));
     float v = 0.55 * vnoise(q * 0.85 + 3.0) + 0.45 * vnoise(q * 2.4 + 11.0);
     return smoothstep(0.52, 0.7, v) * 0.85;
 }
