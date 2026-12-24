@@ -120,7 +120,8 @@ uniform float u_ground_half;   // half the window's size, or 0 without a map
 const float GROUND_MAP_WORLD = 2048.0;
 // At a render-space point inside the window: the meadow noise `n1`, the
 // coarse octaves of the ground's detail noise (as fbm3) and the patches
-// of wild flowers.
+// of wild flowers. (Its alpha is the noise of Japan's flower beds, read in
+// `FLOWER_BEDS`.)
 bool ground_map(vec3 p, out vec3 g) {
     if (u_ground_half <= 0.0) return false;
     if (abs(p.x) > u_ground_half || abs(p.z) > u_ground_half) return false;
@@ -144,7 +145,8 @@ const float GROUND_MAP_WORLD = 2048.0;
 out vec4 frag;
 void main() {
     vec2 w = u_map_min + mod(gl_FragCoord.xy - u_map_min, GROUND_MAP_WORLD);
-    frag = vec4(fbm(w * 0.012), fbm3(w * 0.11), fbm3(w * 0.021 + 9.0), 1.0);
+    frag = vec4(fbm(w * 0.012), fbm3(w * 0.11), fbm3(w * 0.021 + 9.0),
+                0.75 * vnoise_hash(w * 0.0125 + 31.7) + 0.25 * vnoise_hash(w * 0.06 + 3.1));
 }
 "#;
 
@@ -2009,7 +2011,7 @@ vec3 behind(vec2 uv) {
     return p.xyz / p.w;
 }
 
-#if defined(OTHERWORLD) || defined(JAPAN)
+#ifdef OTHERWORLD
 // What stands over the lake, mirrored in it: the reflected ray followed
 // across the picture drawn so far, in strides that grow, until it goes
 // behind something there. Where it leaves the picture, the sky.
@@ -2034,43 +2036,31 @@ vec3 mirrored(vec3 sky, vec3 r, float dist) {
                 z = texture(u_depth, s.xy).r;
                 if (z < s.z) hi = mid; else lo = mid;
             }
-#ifdef JAPAN
-            // Judged just behind what was met: a point in front of it, beside
-            // its edge, would say now one thing and now another.
-            q = from + step_ * hi;
-            s = q.xyz / q.w * 0.5 + 0.5;
-#endif
             // Something far in front of the ray only hides it.
             float seen = length(behind(s.xy) - u_cam);
             float ray = q.w;
-#ifdef JAPAN
-            // (On a still lake the reflection goes on behind it.)
-            if (ray - seen > 0.03 * ray + 1.5) {
-                last = t;
-                t *= 1.42;
-                continue;
-            }
-#else
             if (ray - seen > 0.12 * ray + (hi - lo) * 2.0 + 4.0) return sky;
-#endif
             float edge = smoothstep(0.0, 0.08, s.x) * smoothstep(1.0, 0.92, s.x) * smoothstep(1.0, 0.9, s.y);
             return mix(sky, texture(u_scene, s.xy).rgb, edge * 0.92);
         }
         last = t;
         t *= 1.42;
     }
-#ifdef JAPAN
-    // Past the last stride: the mountains, as far off as makes no odds.
-    if (step_.w > 0.0) {
-        vec3 s = step_.xyz / step_.w * 0.5 + 0.5;
-        if (s.x > 0.0 && s.x < 1.0 && s.y > 0.0 && s.y < 1.0 && texture(u_depth, s.xy).r < 1.0
-            && length(behind(s.xy) - u_cam) > 700.0) {
-            float edge = smoothstep(0.0, 0.08, s.x) * smoothstep(1.0, 0.92, s.x) * smoothstep(1.0, 0.9, s.y);
-            return mix(sky, texture(u_scene, s.xy).rgb, edge * 0.92);
-        }
-    }
-#endif
     return sky;
+}
+#endif
+#ifdef JAPAN
+uniform sampler2D u_mirror;   // the shores upside down (`mirror_pass`)
+uniform float u_mirrored;     // 1 when there is such a picture
+// The lake's mirror along the reflected ray `r`: on flat water the same
+// point of the picture as this one, and with a ripple a little beside it.
+vec3 lake_mirror(vec3 sky, vec3 r, float dist) {
+    float reach = 30.0 + 0.8 * dist;
+    vec4 q = u_mirror_vp * vec4(v_pos + vec3(r.x, -r.y, r.z) * reach, 1.0);
+    if (q.w <= 0.1) return sky;
+    vec2 uv = clamp(q.xy / q.w * 0.5 + 0.5, 0.002, 0.998);
+    vec4 m = texture(u_mirror, uv);
+    return sky * (1.0 - 0.94 * m.a) + m.rgb * 0.94;
 }
 #endif
 
@@ -2147,7 +2137,7 @@ void main() {
     if (u_has_scene > 0.5) sky = mirrored(sky, r, dist);
 #elif defined(JAPAN)
     sky = mix(sky, u_cloud_lit * 0.9, cov * 0.6);
-    if (u_has_scene > 0.5) sky = mirrored(sky, r, dist);
+    if (u_mirrored > 0.5) sky = lake_mirror(sky, r, dist);
 #else
     sky = mix(sky, u_cloud_lit * 0.9, cov * 0.8);
 #endif

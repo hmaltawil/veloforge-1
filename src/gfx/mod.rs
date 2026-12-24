@@ -2291,6 +2291,15 @@ impl Made {
     }
 }
 
+/// The picture the lake mirrors: a third of the view's size each way.
+struct Mirror {
+    w: i32,
+    h: i32,
+    fbo: glow::Framebuffer,
+    tex: glow::Texture,
+    made: Made,
+}
+
 struct ShadowMaps {
     res: i32,
     /// The two cascades, then the close-up map around your rider.
@@ -2564,6 +2573,9 @@ struct GlState {
     road_win: [f32; 2],
     /// The haze's colour each way, worked out once a frame (`haze_pass`).
     haze_map: Option<Target>,
+    /// What stands round Japan's lake, seen from under its water (see
+    /// `mirror_pass`).
+    mirror: Option<Mirror>,
     haze_map_failed: bool,
     /// The final colour pass's tonemap and grade worked out ahead
     /// (`grade_lut_pass`): the 3D texture, and the look it holds.
@@ -2675,6 +2687,26 @@ pub struct StageCounts {
     /// Vertex shader runs (None as for `fragments`): a vertex shared by
     /// several triangles of an indexed mesh may run once for them all.
     pub vertices: Option<u64>,
+}
+
+/// `vp` looking at the world upside down in still water at height `level`:
+/// what it puts at a point of the picture is what the water mirrors there.
+/// Its near plane lies in the water, so nothing below shows.
+fn mirrored_view(vp: &M4, level: f32) -> M4 {
+    let mut m = *vp;
+    for row in 0..4 {
+        // y becomes 2 * level - y.
+        m[4 + row] = -vp[4 + row];
+        m[12 + row] = vp[12 + row] + 2.0 * level * vp[4 + row];
+    }
+    // Depth: -1 in the water, growing along any line of sight from there
+    // (1 where the sight rises twice as fast as it goes out).
+    for c in 0..4 {
+        m[c * 4 + 2] = -m[c * 4 + 3];
+    }
+    m[4 + 2] += 1.0;
+    m[12 + 2] -= level;
+    m
 }
 
 /// Index runs of the terrain tiles that `vp` can see, merged where they
@@ -2907,7 +2939,7 @@ const STILL: [usize; terrain::count_in(&[Group::Still])] = terrain::kinds_in(&[G
 const STANDING: [usize; terrain::count_in(&[Group::Building, Group::Still])] =
     terrain::kinds_in(&[Group::Building, Group::Still]);
 /// The furthest a tree in Japan keeps its full mesh (m).
-const JAPAN_CARD: f32 = 170.0;
+const JAPAN_CARD: f32 = 95.0;
 
 /// Distances where trees change level of detail (`Quality::tree_lod`).
 #[derive(Clone, Copy)]
@@ -3211,6 +3243,8 @@ const ROAD_MAP_ROWS: i64 = 2048;
 const ROAD_MAP_PER_M: f64 = 8.0;
 /// Units the road reads its map from while it is drawn (the finishing
 /// pass binds its own textures there later).
+/// (Only while the water is drawn: the road's is bound afresh every frame.)
+const UNIT_MIRROR: u32 = 2;
 const UNIT_ROAD_A: u32 = 2;
 const UNIT_ROAD_B: u32 = 3;
 const HAZE_MAP_W: i32 = 512;
@@ -5457,6 +5491,157 @@ impl GlState {
         }
     }
 
+    /// The picture a still lake mirrors, drawn: the land, trees and landmarks
+    /// as seen from as far under the water as the camera is above it, and
+    /// nothing below the water. Read back at the very pixels where the water
+    /// is, it holds what the lake shows there, whatever stands in front;
+    /// where there is only sky it is empty (alpha 0). Leaves the scene's
+    /// framebuffer bound.
+    unsafe fn mirror_pass(&mut self, gl: &glow::Context, f: &FrameData) {
+        let Some((tw, th, scene, true)) = self
+            .targets
+            .as_ref()
+            .map(|t| (t.w, t.h, t.scene_fbo, t.hdr))
+        else {
+            return;
+        };
+        let (w, h) = ((tw / 3).max(1), (th / 3).max(1));
+        unsafe {
+            if self.mirror.as_ref().is_none_or(|m| (m.w, m.h) != (w, h)) {
+                if let Some(old) = self.mirror.take() {
+                    old.made.delete(gl);
+                }
+                self.mirror = Self::make_mirror(gl, w, h).ok();
+            }
+            let Some(fbo) = self.mirror.as_ref().map(|m| m.fbo) else {
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
+                return;
+            };
+            let vp = mirrored_view(&f.vp, f.water);
+            let cam = [f.cam[0], 2.0 * f.water - f.cam[1], f.cam[2]];
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.viewport(0, 0, w, h);
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+
+            for (name, wind) in [
+                ("object", f.look.wind),
+                ("object_fade", f.look.wind),
+                ("card", f.look.wind),
+            ] {
+                self.mirror_common(gl, name, f, &vp, cam);
+                let p = self.programs.get_mut(name).unwrap();
+                p.f1(gl, "u_obj_time", f.time);
+                p.f1(gl, "u_wind", wind);
+                match name {
+                    "object" => {
+                        self.draw_instanced(gl, &TREES);
+                        self.draw_instanced(gl, &[OBJ_PINE_FAR, OBJ_BROAD_FAR]);
+                        let p = self.programs.get_mut("object").unwrap();
+                        p.f1(gl, "u_wind", 0.0);
+                        self.draw_instanced(gl, &STANDING);
+                        for b in self.wonders[wonders::OTHERS..wonders::MODELS]
+                            .iter()
+                            .flatten()
+                        {
+                            Self::draw_object(gl, b, b.instances);
+                        }
+                    }
+                    "object_fade" => self.draw_instanced(gl, &TREE_FADES),
+                    _ if self.card_tex.is_some() => {
+                        p.f1(gl, "u_a2c", 0.0);
+                        self.draw_cards(gl, "card", [0.0; 3]);
+                    }
+                    _ => {}
+                }
+            }
+            // (The rest of these programs' uniforms are as the scene set
+            // them, moments ago.)
+            if let Some((vao, count)) = self.terrain.as_ref().map(|t| (t.vao, t.count)) {
+                self.mirror_common(gl, "terrain", f, &vp, cam);
+                gl.bind_vertex_array(Some(vao));
+                self.draw_terrain(gl, &vp, count, Some(cam));
+                let far_here = self
+                    .far_data
+                    .as_ref()
+                    .is_some_and(|d| d.route_id == f.route_id);
+                if let Some((vao, count)) = self
+                    .far
+                    .as_ref()
+                    .filter(|_| far_here)
+                    .map(|b| (b.vao, b.count))
+                {
+                    self.mirror_common(gl, "terrain_far", f, &vp, cam);
+                    gl.bind_vertex_array(Some(vao));
+                    gl.draw_elements(glow::TRIANGLES, count, glow::UNSIGNED_INT, 0);
+                }
+            }
+            self.mirror_common(gl, "mountain", f, &vp, cam);
+            self.draw_mountains(gl, f, &vp, cam);
+
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
+            gl.viewport(0, 0, tw, th);
+        }
+    }
+
+    /// `common`, seen from `cam` through `vp` instead of from the camera.
+    unsafe fn mirror_common(
+        &mut self,
+        gl: &glow::Context,
+        name: &'static str,
+        f: &FrameData,
+        vp: &M4,
+        cam: V3,
+    ) {
+        unsafe {
+            self.common(gl, name, f);
+            let p = self.programs.get_mut(name).unwrap();
+            p.m4(gl, "u_vp", vp);
+            p.v3(gl, "u_cam", cam);
+            p.v3(gl, "u_eye", cam);
+        }
+    }
+
+    unsafe fn make_mirror(gl: &glow::Context, w: i32, h: i32) -> Result<Mirror, String> {
+        unsafe {
+            let t = Self::target(gl, w, h, Colour::Half)?;
+            let mut made = Made {
+                fbos: vec![t.fbo],
+                textures: vec![t.tex],
+                renderbuffers: Vec::new(),
+            };
+            let depth = match gl.create_renderbuffer() {
+                Ok(d) => d,
+                Err(e) => {
+                    made.delete(gl);
+                    return Err(e);
+                }
+            };
+            made.renderbuffers.push(depth);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.fbo));
+            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
+            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, w, h);
+            gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+            gl.framebuffer_renderbuffer(
+                glow::FRAMEBUFFER,
+                glow::DEPTH_ATTACHMENT,
+                glow::RENDERBUFFER,
+                Some(depth),
+            );
+            if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+                made.delete(gl);
+                return Err("the lake's mirror".into());
+            }
+            Ok(Mirror {
+                w,
+                h,
+                fbo: t.fbo,
+                tex: t.tex,
+                made,
+            })
+        }
+    }
+
     /// Draw `figures` as `model`, with `program` (bound, its other uniforms
     /// set), at least `least` levels down from the finest.
     unsafe fn draw_figures(
@@ -5625,6 +5810,45 @@ impl GlState {
                 return;
             }
             for (offset, n) in visible_runs(vp, &self.tiles, eye) {
+                gl.draw_elements(glow::TRIANGLES, n, glow::UNSIGNED_INT, offset);
+            }
+        }
+    }
+
+    /// Draw the mountains beyond the distant land as `vp` sees them from
+    /// `cam`, nearest first, with their program bound (`common`).
+    unsafe fn draw_mountains(&mut self, gl: &glow::Context, f: &FrameData, vp: &M4, cam: V3) {
+        let mountains = self
+            .mountains
+            .as_ref()
+            .zip(self.far_data.as_ref().filter(|d| d.route_id == f.route_id));
+        let Some((b, far)) = mountains.filter(|_| f.look.mountains) else {
+            return;
+        };
+        let vao = b.vao;
+        // From the distant land's centre, lowered with it (`upload_far`).
+        let anchor = [
+            (far.ox - f.origin.0) as f32,
+            -0.4,
+            -(far.oz - f.origin.1) as f32,
+        ];
+        // Only the sectors in view.
+        let moved: Vec<terrain::Tile> = self
+            .mountain_sectors
+            .iter()
+            .map(|t| terrain::Tile {
+                lo: add(t.lo, anchor),
+                hi: add(t.hi, anchor),
+                ..*t
+            })
+            .collect();
+        let runs = visible_runs(vp, &moved, Some(cam));
+        let p = self.programs.get_mut("mountain").unwrap();
+        unsafe {
+            p.v3(gl, "u_volcano", f.volcano);
+            p.v3(gl, "u_anchor", anchor);
+            gl.bind_vertex_array(Some(vao));
+            for (offset, n) in runs {
                 gl.draw_elements(glow::TRIANGLES, n, glow::UNSIGNED_INT, offset);
             }
         }
@@ -5899,6 +6123,8 @@ impl GlState {
                         wonders::GREAT_TORII,
                         wonders::ROAD_GATE,
                         wonders::LANE_GATE,
+                        wonders::LANE_GATE_FAR,
+                        wonders::LANE_HEAD,
                         wonders::FESTOON,
                     ],
                 };
@@ -6824,39 +7050,8 @@ impl GlState {
             }
 
             // The mountains beyond the distant land, nearest first.
-            let mountains = self
-                .mountains
-                .as_ref()
-                .zip(self.far_data.as_ref().filter(|d| d.route_id == f.route_id));
-            if let Some((b, far)) = mountains.filter(|_| f.look.mountains) {
-                let vao = b.vao;
-                // From the distant land's centre, lowered with it (`upload_far`).
-                let anchor = [
-                    (far.ox - f.origin.0) as f32,
-                    -0.4,
-                    -(far.oz - f.origin.1) as f32,
-                ];
-                // Only the sectors in view.
-                let moved: Vec<terrain::Tile> = self
-                    .mountain_sectors
-                    .iter()
-                    .map(|t| terrain::Tile {
-                        lo: add(t.lo, anchor),
-                        hi: add(t.hi, anchor),
-                        ..*t
-                    })
-                    .collect();
-                let runs = visible_runs(&f.vp, &moved, Some(f.cam));
-                self.common(gl, "mountain", f);
-                let p = self.programs.get_mut("mountain").unwrap();
-                p.v3(gl, "u_volcano", f.volcano);
-                let p = self.programs.get_mut("mountain").unwrap();
-                p.v3(gl, "u_anchor", anchor);
-                gl.bind_vertex_array(Some(vao));
-                for (offset, n) in runs {
-                    gl.draw_elements(glow::TRIANGLES, n, glow::UNSIGNED_INT, offset);
-                }
-            }
+            self.common(gl, "mountain", f);
+            self.draw_mountains(gl, f, &f.vp, f.cam);
 
             // Soft darkening under trees and riders.
             self.time_stage(gl, 4);
@@ -6909,8 +7104,11 @@ impl GlState {
                 .filter(|w| w.count > 0)
                 .map(|w| (w.vao, w.count));
             if let Some((vao, count)) = water {
+                if f.world == World::Japan {
+                    self.mirror_pass(gl, f);
+                }
                 if let Some(t) = &self.targets {
-                    let rows = if f.world != World::Usual {
+                    let rows = if f.world == World::Otherworld {
                         // All of it: what stands over the lake is mirrored.
                         t.h
                     } else {
@@ -6934,6 +7132,14 @@ impl GlState {
                 p.f2(gl, "u_res", sw as f32, sh as f32);
                 p.f1(gl, "u_sea", if f.sea { 1.0 } else { 0.0 });
                 p.m4(gl, "u_mirror_vp", &f.vp);
+                if f.world == World::Japan {
+                    let mirror = self.mirror.as_ref().filter(|_| seen.is_some());
+                    p.f1(gl, "u_mirrored", if mirror.is_some() { 1.0 } else { 0.0 });
+                    p.i1(gl, "u_mirror", UNIT_MIRROR as i32);
+                    gl.active_texture(glow::TEXTURE0 + UNIT_MIRROR);
+                    gl.bind_texture(glow::TEXTURE_2D, mirror.map(|m| m.tex));
+                    gl.active_texture(glow::TEXTURE0);
+                }
                 gl.bind_vertex_array(Some(vao));
                 gl.draw_arrays(glow::TRIANGLES, 0, count);
             }
@@ -7950,6 +8156,30 @@ mod tests {
         let mut s = Stance::default();
         hold(&mut s, 5.0, 0.0, 14.0, 1.0, true);
         assert!(s.tuck < 0.01);
+    }
+
+    #[test]
+    fn still_water_mirrors_what_stands_over_it() {
+        let vp = mul(
+            &perspective(1.0, 1.6, 0.3, 9000.0),
+            &look_at([0.0, 9.0, 0.0], [0.0, 7.0, -50.0], [0.0, 1.0, 0.0]),
+        );
+        let m = mirrored_view(&vp, 5.0);
+        let at = |m: &M4, p: V3| {
+            let q = transform(m, [p[0], p[1], p[2], 1.0]);
+            [q[0] / q[3], q[1] / q[3], q[2] / q[3]]
+        };
+        // A tree top 7 m over the water shows where the point 7 m under it
+        // would be.
+        let (a, b) = (at(&m, [12.0, 12.0, -80.0]), at(&vp, [12.0, -2.0, -80.0]));
+        assert!((a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4);
+        // Under water is cut away, over it is kept, nearer in front.
+        assert!(at(&m, [3.0, 4.9, -40.0])[2] < -1.0);
+        // (On one line of sight from under the water.)
+        let eye = [0.0, 1.0, 0.0];
+        let on = |t: f32| add(eye, scale([0.1, 0.3, -1.0], t));
+        let (near, far) = (at(&m, on(30.0))[2], at(&m, on(300.0))[2]);
+        assert!(-1.0 < near && near < far && far < 1.0, "{near} {far}");
     }
 
     #[test]

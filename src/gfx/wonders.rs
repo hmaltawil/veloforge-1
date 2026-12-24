@@ -34,7 +34,11 @@ pub const PINE_ISLE: usize = OTHERS + 4;
 pub const BOAT: usize = OTHERS + 5;
 pub const LANTERNS: usize = OTHERS + 6;
 pub const CASTLE: usize = OTHERS + 7;
-pub const MODELS: usize = OTHERS + 8;
+pub const LANE_GATE_FAR: usize = OTHERS + 8;
+pub const LANE_HEAD: usize = OTHERS + 9;
+pub const LANE_LAMPS: usize = OTHERS + 10;
+pub const PINE_ISLE_FAR: usize = OTHERS + 11;
+pub const MODELS: usize = OTHERS + 12;
 
 /// The model of number `k`.
 pub fn model(k: usize) -> super::mesh::Mesh {
@@ -52,9 +56,13 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         ROAD_GATE => landmarks::road_gate(),
         LANE_GATE => landmarks::lane_gate(),
         FESTOON => landmarks::festoon(),
-        PINE_ISLE => landmarks::pine_isle(),
+        PINE_ISLE => landmarks::pine_isle(true),
+        PINE_ISLE_FAR => landmarks::pine_isle(false),
         BOAT => landmarks::boat(),
         LANTERNS => landmarks::floating_lanterns(),
+        LANE_GATE_FAR => landmarks::lane_gate_far(),
+        LANE_HEAD => landmarks::lane_head(),
+        LANE_LAMPS => landmarks::lane_lamps(),
         _ => landmarks::castle(),
     }
 }
@@ -79,6 +87,10 @@ impl Wonder {
             Some((self.model + SHAPES, 5.0 * self.reach + 250.0))
         } else if (SPIRE..SPIRE_FAR).contains(&self.model) {
             Some((self.model + SHAPES, 2.0 * self.reach + 200.0))
+        } else if self.model == LANE_GATE {
+            Some((LANE_GATE_FAR, 55.0))
+        } else if self.model == PINE_ISLE {
+            Some((PINE_ISLE_FAR, 300.0))
         } else {
             None
         }
@@ -88,7 +100,8 @@ impl Wonder {
     pub fn seen_to(&self) -> f32 {
         match self.model {
             FESTOON => 650.0,
-            LANE_GATE => 1400.0,
+            LANE_GATE | LANE_HEAD => 1400.0,
+            LANE_LAMPS => 260.0,
             LANTERNS => 1100.0,
             BOAT => 2200.0,
             PINE_ISLE => 4500.0,

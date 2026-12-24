@@ -13,6 +13,15 @@ pub const JAPAN: &str = "#define JAPAN\n";
 /// its distance from the road. The colour, and how much of it there is;
 /// `tall` is 1 for rape, whose stems stand over the grass.
 pub const FLOWER_BEDS: &str = r#"
+// Where the beds lie and how their bands run: from the ground map, or
+// worked out where there is none.
+float bed_noise(vec2 w) {
+    vec2 rel = w - u_origin;
+    if (max(abs(rel.x), abs(rel.y)) < u_ground_half) {
+        return textureLod(u_ground, w / GROUND_MAP_WORLD, 0.0).a;
+    }
+    return 0.75 * vnoise_hash(w * 0.0125 + 31.7) + 0.25 * vnoise_hash(w * 0.06 + 3.1);
+}
 vec4 flower_bed(vec2 w, float dist, out float tall) {
     tall = 0.0;
     if (dist < 5.4 || dist > 31.0) return vec4(0.0);
@@ -26,9 +35,8 @@ vec4 flower_bed(vec2 w, float dist, out float tall) {
         tall = 1.0;
         return vec4(0.68, 0.5, 0.02, strip);
     }
-    float beds = 0.75 * vnoise_hash(w * 0.0125 + 31.7);
-    if (dist < 7.0 || beds + 0.25 < 0.575) return vec4(0.0);
-    beds += 0.25 * vnoise_hash(w * 0.06 + 3.1);
+    if (dist < 7.0) return vec4(0.0);
+    float beds = bed_noise(w);
     if (beds < 0.575) return vec4(0.0);
     float here = smoothstep(0.575, 0.595, beds)
         * smoothstep(7.0, 8.4, dist)

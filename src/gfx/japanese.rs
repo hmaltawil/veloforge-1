@@ -543,6 +543,15 @@ pub fn tea_row() -> Mesh {
 /// and on each limb and twig a rounded cloud of needles resting on it,
 /// flat beneath, lumpy with tufts and paler with new growth on top.
 pub fn kuromatsu() -> Mesh {
+    kuromatsu_of(true)
+}
+
+/// The same pine from far off, its cushions plain.
+pub fn kuromatsu_far() -> Mesh {
+    kuromatsu_of(false)
+}
+
+fn kuromatsu_of(fine: bool) -> Mesh {
     let mut m = Mesh::default();
     // The trunk leans one way, then turns back towards the top.
     let trunk = [
@@ -554,7 +563,7 @@ pub fn kuromatsu() -> Mesh {
         ([0.06, 0.74, 0.0], 0.017),
         ([0.03, 0.86, 0.0], 0.01),
     ];
-    m.sweep(&trunk, 7, rough(PINE_BARK, 41));
+    m.sweep(&trunk, if fine { 7 } else { 4 }, rough(PINE_BARK, 41));
     // Limbs from the trunk, held out level: where they start (a point on
     // the trunk), which way they go, how far and how they rise.
     let limbs: [(usize, f32, f32, f32); 5] = [
@@ -573,7 +582,7 @@ pub fn kuromatsu() -> Mesh {
         let end = add(from, add(scale(dir, reach), [0.0, rise, 0.0]));
         m.sweep(
             &[(from, 0.018), (mid, 0.012), (end, 0.006)],
-            5,
+            if fine { 5 } else { 3 },
             rough(PINE_BARK, 61 + k as u32),
         );
         // A big cushion on the limb's end; a smaller one on a twig from
@@ -584,7 +593,7 @@ pub fn kuromatsu() -> Mesh {
         let twig = add(mid, add(scale(side, 0.07 * s), [0.0, 0.03, 0.0]));
         m.sweep(
             &[(mid, 0.008), (twig, 0.004)],
-            4,
+            if fine { 4 } else { 3 },
             rough(PINE_BARK, 71 + k as u32),
         );
         pads.push((twig, 0.085 + 0.015 * q(2)));
@@ -596,6 +605,12 @@ pub fn kuromatsu() -> Mesh {
         let q = |n: u32| rnd(59, k as u32, n);
         let col = tinted(hued(PINE_NEEDLES, 0.3 * (q(1) - 0.5), 0.9 + 0.2 * q(2)));
         // The cloud sits on the branch, its flat underside just below it.
+        if !fine {
+            let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let at = add(c, [0.0, r * 0.12, 0.0]);
+            m.ellipsoid_in(at, axes, [r * 1.05, r * 0.32, r * 1.05], 3, 7, col);
+            continue;
+        }
         needle_cloud(
             &mut m,
             add(c, [0.0, -r * 0.08, 0.0]),

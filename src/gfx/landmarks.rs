@@ -182,15 +182,24 @@ pub fn great_torii() -> Mesh {
     m
 }
 
-/// The top of a gate over the road: the tie beam from pillar to pillar and
-/// the two great beams above, swept up at their ends. `half` out to the
-/// pillars, which reach `top`; the tie beam's underside at `tie`.
-fn gate(half: f32, top: f32, tie: f32, thick: f32, sides: usize) -> Mesh {
+/// A gate over the road: two posts on stone plinths, black at the foot and
+/// leaning in a little, a tie beam through them held by wedges, and the two
+/// great beams they carry, swept up at their ends. `half` out to the posts'
+/// feet, `top` where the great beams begin in the middle, `tie` the tie
+/// beam's underside; `fine` with all that only shows from near by.
+fn gate(half: f32, top: f32, tie: f32, thick: f32, sides: usize, fine: bool) -> Mesh {
     let mut m = Mesh {
         mat: MAT_GLOSS,
         ..Default::default()
     };
+    let hk = half + 1.35;
+    let lower = move |x: f32| top + 0.16 + 0.42 * (x.abs() / hk).powf(2.6);
+    let upper = move |x: f32| lower(x) + 0.34;
+    // The posts end inside the lower great beam, which rises towards its
+    // ends: worked out from its curve, so no light shows between them.
     let lean = 0.18;
+    let head = lower(half - lean);
+    let post_x = move |y: f32| half - lean * ((y - 0.7) / (head - 0.7)).clamp(0.0, 1.0);
     for s in [-1.0f32, 1.0] {
         m.tube(
             [s * half, -3.0, 0.0],
@@ -202,11 +211,69 @@ fn gate(half: f32, top: f32, tie: f32, thick: f32, sides: usize) -> Mesh {
         );
         m.tube(
             [s * half, 0.7, 0.0],
-            [s * (half - lean), top, 0.0],
+            [s * post_x(head), head, 0.0],
             thick,
             thick * 0.88,
             sides,
             VERMILION,
+        );
+        if !fine {
+            continue;
+        }
+        m.mat = MAT_MATT;
+        m.prism(
+            [s * half, 0.0],
+            -1.5,
+            0.12,
+            thick * 1.75,
+            thick * 1.55,
+            8,
+            0.2,
+            STONE,
+        );
+        m.mat = MAT_GLOSS;
+        // A gilded ring where the black foot ends, and a black collar under
+        // the great beams, with a wider pad for them to lie on.
+        m.tube(
+            [s * half, 0.72, 0.0],
+            [s * half, 0.79, 0.0],
+            thick * 1.16,
+            thick * 1.16,
+            sides,
+            GOLD,
+        );
+        let y = head - 0.52;
+        m.tube(
+            [s * post_x(y), y, 0.0],
+            [s * post_x(y), y + 0.2, 0.0],
+            thick * 1.02,
+            thick * 1.02,
+            sides,
+            BLACK,
+        );
+        m.tube(
+            [s * post_x(y), y + 0.2, 0.0],
+            [s * post_x(y), y + 0.36, 0.0],
+            thick * 1.05,
+            thick * 1.45,
+            sides,
+            VERMILION,
+        );
+        // Wedges, driven in above the tie beam on both sides of the post.
+        for t in [-1.0f32, 1.0] {
+            let x = s * post_x(tie) + t * (thick + 0.09);
+            m.cuboid(
+                [x - 0.1, tie + 0.4, -thick * 0.42],
+                [x + 0.1, tie + 0.52, thick * 0.42],
+                BLACK,
+            );
+        }
+        // The tie beam's ends, capped.
+        let (x0, x1) = (s * (half + 0.72), s * (half + 0.79));
+        m.cuboid(
+            [x0.min(x1), tie - 0.02, -thick * 0.54],
+            [x0.max(x1), tie + 0.44, thick * 0.54],
+            BLACK,
         );
     }
     m.cuboid(
@@ -214,33 +281,215 @@ fn gate(half: f32, top: f32, tie: f32, thick: f32, sides: usize) -> Mesh {
         [half + 0.75, tie + 0.42, thick * 0.5],
         VERMILION,
     );
-    let hk = half + 1.35;
-    let lift = 0.42;
-    let lower = move |x: f32| top + 0.16 + lift * (x.abs() / hk).powf(2.6);
-    let upper = move |x: f32| lower(x) + 0.34;
     m.swept_beam(hk - 0.2, &lower, 0.36, thick * 1.7, 0.0, VERMILION);
     m.swept_beam(hk, &upper, 0.32, thick * 2.3, 0.0, BLACK);
+    if fine {
+        // A vermilion board between the two, standing out past the lower.
+        let board = move |x: f32| lower(x) + 0.15;
+        m.swept_beam(hk - 0.1, &board, 0.07, thick * 2.0, 0.0, VERMILION);
+    }
     m.mat = MAT_MATT;
     m
+}
+
+/// The strut in the middle of a gate, from its tie beam (top at `y0`) to
+/// the great beams (`y1`), with a black name board edged in gold on both
+/// its faces.
+fn name_board(m: &mut Mesh, y0: f32, y1: f32, thick: f32) {
+    m.mat = MAT_GLOSS;
+    let z = thick * 0.42;
+    m.cuboid([-0.16, y0, -z], [0.16, y1, z], VERMILION);
+    let (h0, h1) = (y0 - 0.3, y1 + 0.12);
+    let w = (h1 - h0) * 0.38;
+    for s in [-1.0f32, 1.0] {
+        let mut slab = |w: f32, h0: f32, h1: f32, a: f32, b: f32, c: V3| {
+            let (a, b) = (s * a, s * b);
+            m.cuboid([-w, h0, a.min(b)], [w, h1, a.max(b)], c);
+        };
+        let front = thick * 1.0;
+        slab(w, h0, h1, z, front, GOLD);
+        slab(w - 0.06, h0 + 0.06, h1 - 0.06, z, front + 0.012, BLACK);
+        // Its lettering, two characters one above the other.
+        let size = (h1 - h0) * 0.38;
+        for (k, strokes) in OFFERING.iter().enumerate() {
+            let y = h1 - 0.1 - size * (k as f32 + 1.0) - 0.03 * k as f32;
+            write(m, strokes, GOLD, |u, v| {
+                [s * (u - 0.5) * size, y + v * size, s * (front + 0.022)]
+            });
+        }
+    }
+    m.mat = MAT_MATT;
+}
+
+/// Strokes from point to point, across and up in a unit square.
+type Strokes = &'static [[f32; 4]];
+
+/// "Offered" (hōnō), as it is written down the posts of gates given to a
+/// shrine.
+const OFFERING: [Strokes; 2] = [
+    &[
+        [0.15, 0.88, 0.85, 0.88],
+        [0.2, 0.73, 0.8, 0.73],
+        [0.06, 0.58, 0.94, 0.58],
+        [0.5, 1.0, 0.4, 0.58],
+        [0.4, 0.58, 0.06, 0.3],
+        [0.58, 0.58, 0.95, 0.3],
+        [0.3, 0.38, 0.7, 0.38],
+        [0.2, 0.21, 0.8, 0.21],
+        [0.5, 0.48, 0.5, 0.0],
+    ],
+    &[
+        [0.24, 1.0, 0.08, 0.78],
+        [0.38, 0.86, 0.08, 0.54],
+        [0.08, 0.54, 0.42, 0.58],
+        [0.25, 0.56, 0.25, 0.02],
+        [0.12, 0.36, 0.04, 0.14],
+        [0.36, 0.36, 0.43, 0.16],
+        [0.54, 0.76, 0.54, 0.0],
+        [0.54, 0.76, 0.96, 0.76],
+        [0.96, 0.76, 0.96, 0.03],
+        [0.96, 0.03, 0.84, 0.08],
+        [0.74, 1.0, 0.74, 0.68],
+        [0.74, 0.68, 0.6, 0.34],
+        [0.74, 0.64, 0.89, 0.36],
+    ],
+];
+
+/// `strokes` laid on a surface: `at` gives the place of a point across and
+/// up. Long level strokes are bent in the middle, to follow a post.
+fn write(m: &mut Mesh, strokes: Strokes, col: V3, at: impl Fn(f32, f32) -> V3) {
+    const WIDE: f32 = 0.085;
+    for &[x0, y0, x1, y1] in strokes {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let l = dx.hypot(dy);
+        let (nx, ny) = (-dy / l * WIDE * 0.5, dx / l * WIDE * 0.5);
+        let parts = if dx.abs() > 0.3 { 3 } else { 1 };
+        for k in 0..parts {
+            let p = |t: f32| (x0 + dx * t, y0 + dy * t);
+            let (a, b) = (p(k as f32 / parts as f32), p((k + 1) as f32 / parts as f32));
+            m.quad(
+                at(a.0 - nx, a.1 - ny),
+                at(b.0 - nx, b.1 - ny),
+                at(b.0 + nx, b.1 + ny),
+                at(a.0 + nx, a.1 + ny),
+                col,
+            );
+        }
+    }
 }
 
 /// The gate that carries a kilometre over the road: a black lacquered
 /// board edged in gold between its beams, the lettering set on it as it is
 /// drawn (`BOARD_Y` up, `BOARD_Z` out).
 pub fn road_gate() -> Mesh {
-    let mut m = gate(5.75, 7.1, 5.0, 0.3, 14);
+    let mut m = gate(5.75, 7.1, 5.0, 0.3, 14, true);
     m.mat = MAT_GLOSS;
-    m.cuboid([-5.3, 5.46, -0.13], [5.3, 6.98, 0.13], GOLD);
+    // Struts from beam to beam, the board's frame between them.
+    for x in [-3.6f32, 0.0, 3.6] {
+        m.cuboid([x - 0.14, 5.4, -0.11], [x + 0.14, 7.3, 0.11], VERMILION);
+    }
+    m.cuboid([-5.3, 5.4, -0.13], [5.3, 7.1, 0.13], GOLD);
     m.mat = MAT_MATT;
-    m.cuboid([-5.22, 5.54, -0.15], [5.22, 6.9, 0.15], BLACK);
+    m.cuboid([-5.22, 5.5, -0.15], [5.22, 7.0, 0.15], BLACK);
     m
 }
-pub const BOARD_Y: f64 = 6.22;
+pub const BOARD_Y: f64 = 6.24;
 pub const BOARD_Z: f32 = 0.17;
 
-/// One gate of the lane of gates: lower and plainer, for there are many.
+const LANE: (f32, f32, f32, f32) = (4.55, 5.1, 4.1, 0.21);
+
+/// One gate of the lane of gates, given to the shrine by someone: written
+/// down its posts, for riders both ways.
 pub fn lane_gate() -> Mesh {
-    gate(4.55, 5.0, 4.2, 0.21, 9)
+    let (half, top, tie, thick) = LANE;
+    let mut m = gate(half, top, tie, thick, 12, true);
+    name_board(&mut m, tie + 0.42, top + 0.02, thick);
+    for s in [-1.0f32, 1.0] {
+        for face in [-1.0f32, 1.0] {
+            for (k, strokes) in OFFERING.iter().enumerate() {
+                let y = 3.0 - 0.42 * k as f32;
+                write(&mut m, strokes, BLACK, |u, v| {
+                    let up = y + 0.36 * v;
+                    let r = thick * (1.0 - 0.12 * (up - 0.7) / (top - 0.7)) + 0.012;
+                    let a = (u - 0.5) * 0.3 / r;
+                    let x = s * (half - 0.18 * (up - 0.7) / (top - 0.5));
+                    [x + face * r * a.sin(), up, face * r * a.cos()]
+                });
+            }
+        }
+    }
+    m
+}
+
+/// The same from further off.
+pub fn lane_gate_far() -> Mesh {
+    let (half, top, tie, thick) = LANE;
+    let mut m = gate(half, top, tie, thick, 7, false);
+    m.cuboid([-0.28, tie + 0.2, -thick], [0.28, top + 0.1, thick], BLACK);
+    m
+}
+
+/// The gate at each end of the lane: taller, a thick rope of rice straw
+/// hung across it with folded white papers, and a great red lantern.
+pub fn lane_head() -> Mesh {
+    let (half, top, tie, thick) = (5.2f32, 6.7f32, 5.5f32, 0.3f32);
+    let mut m = gate(half, top, tie, thick, 14, true);
+    name_board(&mut m, tie + 0.42, top + 0.02, thick);
+    let straw = [0.36, 0.27, 0.12];
+    let hang = |x: f32| tie - 0.08 - 0.62 * (1.0 - (x / half).powi(2));
+    // Two strands wound round each other, thickest in the middle.
+    let n = 48;
+    for strand in 0..2 {
+        let path: Vec<(V3, f32)> = (0..=n)
+            .map(|i| {
+                let x = (half - 0.2) * (-1.0 + 2.0 * i as f32 / n as f32);
+                let fat = 0.05 + 0.075 * (1.0 - (x / half).powi(2));
+                let a = x * 5.2 + strand as f32 * std::f32::consts::PI;
+                (
+                    [x, hang(x) + fat * 0.75 * a.sin(), fat * 0.75 * a.cos()],
+                    fat,
+                )
+            })
+            .collect();
+        m.sweep(&path, 6, |_, _| scale(straw, 1.0 - 0.22 * strand as f32));
+    }
+    // The papers, folded in steps, and tassels of straw between them.
+    let paper = [0.8, 0.79, 0.75];
+    for x in [-3.6f32, -2.2, 2.2, 3.6] {
+        let y = hang(x) - 0.08;
+        for k in 0..4 {
+            let (a, b) = (y - 0.2 * k as f32, y - 0.2 * (k + 1) as f32 - 0.05);
+            let left = x - 0.15 + 0.09 * k as f32;
+            let z = if k % 2 == 0 { 0.03 } else { -0.03 };
+            m.cuboid([left, b, z - 0.006], [left + 0.17, a, z + 0.006], paper);
+        }
+    }
+    for x in [-2.9f32, -1.5, 1.5, 2.9] {
+        let y = hang(x);
+        m.tube([x, y, 0.0], [x, y - 0.5, 0.0], 0.035, 0.085, 7, straw);
+    }
+    // (Its foot 3.6 m over the road.)
+    let c = [0.0, hang(0.0) - 0.62, 0.0];
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    m.mat = MAT_LAMP;
+    m.ellipsoid_in(c, axes, [0.46, 0.55, 0.46], 9, 16, RED_PAPER);
+    m.mat = MAT_GLOSS;
+    for t in [-1.0f32, 1.0] {
+        let y = c[1] + t * 0.52;
+        m.prism([0.0, 0.0], y - 0.06, y + 0.06, 0.27, 0.27, 12, 0.0, BLACK);
+    }
+    m.mat = MAT_MATT;
+    m
+}
+
+/// A pair of stone lanterns, one outside each side of the lane.
+pub fn lane_lamps() -> Mesh {
+    let mut m = Mesh::default();
+    for s in [-1.0f32, 1.0] {
+        m.place(&japanese::toro(), [s * 5.75, 0.0, 0.0], 0.95);
+        m.prism([s * 5.75, 0.0], -1.6, -0.2, 0.5, 0.5, 6, 0.5, STONE);
+    }
+    m
 }
 
 /// Paper lanterns strung over the road between two posts, red and cream by
@@ -295,7 +544,9 @@ pub fn festoon() -> Mesh {
 
 /// A rocky islet in the lake, about 18 m across: grass and three old black
 /// pines on it, a little shrine gate at the water and a stone lantern.
-pub fn pine_isle() -> Mesh {
+/// From far off (not `fine`), the same shapes with under a third of the
+/// triangles.
+pub fn pine_isle(fine: bool) -> Mesh {
     let mut m = Mesh::default();
     let rock = [0.15, 0.145, 0.135];
     for k in 0..13u32 {
@@ -306,8 +557,8 @@ pub fn pine_isle() -> Mesh {
         m.boulder(
             [a.cos() * r, -0.3 + 0.5 * q(4), a.sin() * r * 0.72],
             [size * 1.25, size * (0.7 + 0.5 * q(5)), size],
-            5,
-            8,
+            if fine { 5 } else { 3 },
+            if fine { 8 } else { 5 },
             scale(rock, 0.8 + 0.5 * q(6)),
             900 + k,
         );
@@ -315,8 +566,8 @@ pub fn pine_isle() -> Mesh {
     m.boulder(
         [0.0, -0.4, 0.0],
         [7.4, 2.5, 5.4],
-        7,
-        14,
+        if fine { 7 } else { 4 },
+        if fine { 14 } else { 9 },
         [0.075, 0.115, 0.035],
         930,
     );
@@ -328,7 +579,11 @@ pub fn pine_isle() -> Mesh {
         [0.07, 0.105, 0.033],
         931,
     );
-    let pine = japanese::kuromatsu();
+    let pine = if fine {
+        japanese::kuromatsu()
+    } else {
+        japanese::kuromatsu_far()
+    };
     for (x, y, z, s, turn) in [
         (-1.9f32, 2.3f32, -0.9f32, 8.6f32, 0.4f32),
         (2.7, 1.3, 0.3, 6.4, 3.7),
@@ -337,7 +592,9 @@ pub fn pine_isle() -> Mesh {
         m.place(&turned(&pine, turn), [x, y, z], s);
     }
     m.place(&japanese::torii(), [4.1, 0.75, 3.6], 0.62);
-    m.place(&japanese::toro(), [1.2, 1.35, 3.1], 0.85);
+    if fine {
+        m.place(&japanese::toro(), [1.2, 1.35, 3.1], 0.85);
+    }
     m.mat = MAT_MATT;
     m
 }
@@ -686,6 +943,29 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
             });
         }
     }
+    for s in geo.stretches.iter().filter(|s| s.kind == Kind::Gates) {
+        let mut stand = |model, d: f64, reach| {
+            let p = route.at(d);
+            out.push(Wonder {
+                model,
+                at: [p.x, p.ele, p.z],
+                rot: -p.heading as f32,
+                scale: [1.0; 2],
+                reach,
+            });
+        };
+        let n = ((s.to - s.from) / LANE_STEP) as usize;
+        let ends = [s.from - 1.6, s.from + (n as f64) * LANE_STEP + 1.6];
+        for d in ends {
+            // (Not into a kilometre's gate.)
+            if (d / 1000.0 - (d / 1000.0).round()).abs() > 0.012 {
+                stand(wonders::LANE_HEAD, d, 8.5);
+            }
+        }
+        for k in (2..n).step_by(4) {
+            stand(wonders::LANE_LAMPS, s.from + k as f64 * LANE_STEP, 7.0);
+        }
+    }
     if let Some(level) = geo.water_level {
         // The great gates: off the shore, facing the road, one soon after
         // the first cherries and then one every five kilometres or so.
@@ -876,7 +1156,13 @@ mod tests {
         for r in routes() {
             let geo = RouteGeo::new(&r);
             for w in geo.wonders.iter() {
-                let over = [wonders::LANE_GATE, wonders::FESTOON].contains(&w.model);
+                let over = [
+                    wonders::LANE_GATE,
+                    wonders::LANE_HEAD,
+                    wonders::LANE_LAMPS,
+                    wonders::FESTOON,
+                ]
+                .contains(&w.model);
                 for p in r.points() {
                     let (dx, dz) = (p.x - w.at[0], p.z - w.at[2]);
                     let off = dx.hypot(dz);
@@ -898,10 +1184,14 @@ mod tests {
     fn models_are_well_formed_and_within_budget() {
         for (name, m, budget) in [
             ("great gate", great_torii(), 2200),
-            ("road gate", road_gate(), 500),
-            ("lane gate", lane_gate(), 360),
+            ("road gate", road_gate(), 1100),
+            ("lane gate", lane_gate(), 1800),
+            ("lane gate far off", lane_gate_far(), 400),
+            ("lane's end", lane_head(), 4600),
+            ("lane lanterns", lane_lamps(), 1200),
             ("lanterns on a string", festoon(), 1500),
-            ("pine isle", pine_isle(), 12000),
+            ("pine isle", pine_isle(true), 12000),
+            ("pine isle far off", pine_isle(false), 3600),
             ("boat", boat(), 900),
             ("floating lanterns", floating_lanterns(), 500),
             ("castle", castle(), 12000),
