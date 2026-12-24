@@ -47,8 +47,8 @@ pub struct Params {
 
 /// The volcano: how high its summit stands above the valley floors, and
 /// how far from it (m) its slopes reach.
-pub const VOLCANO_HEIGHT: f64 = 2000.0;
-pub const VOLCANO_REACH: f64 = 7500.0;
+pub const VOLCANO_HEIGHT: f64 = 2700.0;
+pub const VOLCANO_REACH: f64 = 8800.0;
 
 /// From this far from the nearest road the land starts to rise into the
 /// mountains, and by `FULL` it is all mountain.
@@ -248,8 +248,8 @@ pub fn volcano(dx: f64, dz: f64) -> f64 {
         return 0.0;
     }
     let t = 1.0 - r / VOLCANO_REACH;
-    let crater = 140.0 * (1.0 - smoothstep(0.0, 320.0, r));
-    VOLCANO_HEIGHT * t.powf(1.35) - crater
+    let crater = 260.0 * (1.0 - smoothstep(0.0, 300.0, r));
+    VOLCANO_HEIGHT * t.powf(2.1) - crater
 }
 
 /// How much forest grows on the mountains at (`x`, `z`), `h` high.

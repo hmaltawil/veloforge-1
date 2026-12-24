@@ -19,7 +19,7 @@
 //! keeps the darks of the foliage from banding in eight bits.
 
 use super::math::*;
-use super::mesh::VERTEX_STRIDE;
+use super::mesh::{rnd, MAT_FABRIC, SPRAY, SPRAY_EDGE, VERTEX_STRIDE};
 
 /// Views around the tree, evenly spaced; the 3D view blends the two
 /// nearest to the direction it is seen from.
@@ -100,6 +100,9 @@ struct Projected {
     col: V3,
     nrm: V3,
     leaf: f32,
+    /// On a spray's card (`japanese.rs`), how far out from its middle, 0 to
+    /// 1; 0 elsewhere.
+    out: f32,
 }
 
 fn rasterise(c: &mut Canvas, t: [Projected; 3]) {
@@ -126,6 +129,11 @@ fn rasterise(c: &mut Canvas, t: [Projected; 3]) {
             let z = w0 * a.z + w1 * b.z + w2 * d.z;
             let i = y * c.n + x;
             if z <= c.depth[i] {
+                continue;
+            }
+            // Cards are cut ragged, about as the shader cuts them.
+            let out = w0 * a.out + w1 * b.out + w2 * d.out;
+            if out > 0.45 && out > 0.45 + 0.6 * rnd(77, x as u32 / 3, y as u32 / 3) {
                 continue;
             }
             c.depth[i] = z;
@@ -169,6 +177,8 @@ pub fn bake(verts: &[f32]) -> Atlas {
                     col: [v[6].abs(), v[7].abs(), v[8].abs()],
                     nrm: [v[3], v[4], v[5]],
                     leaf: if tinted { 1.0 } else { 0.0 },
+                    out: ((v[9] - SPRAY) / SPRAY_EDGE).clamp(0.0, 1.0)
+                        * f32::from(v[9] < MAT_FABRIC - 0.5),
                 }
             };
             rasterise(&mut canvas, [p(0), p(1), p(2)]);

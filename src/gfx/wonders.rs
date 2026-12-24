@@ -4,6 +4,7 @@
 //! from kilometres away, beyond the land window), from the route's seed, so
 //! they stay where they are however it is ridden.
 
+use super::landmarks;
 use super::otherlife as life;
 use super::otherworld as ow;
 use super::terrain::{Near, RouteGeo};
@@ -32,9 +33,25 @@ pub const LAND_SHARDS: usize = LAND_WILLOW_FAR + 1;
 pub const FILM: usize = LAND_SHARDS + 1;
 pub const FALL: usize = FILM + 1;
 pub const JELLY: usize = FALL + 1;
-pub const MODELS: usize = JELLY + 1;
-/// How many of them are solid (the rest are drawn see-through, last).
+/// How many of the models are Otherworld's; the rest are Japan's
+/// (`landmarks.rs`), all solid.
+pub const OTHERS: usize = JELLY + 1;
+/// How many of Otherworld's are solid (the rest are drawn see-through,
+/// last).
 pub const SOLID: usize = FILM;
+pub const GREAT_TORII: usize = OTHERS;
+pub const ROAD_GATE: usize = OTHERS + 1;
+pub const LANE_GATE: usize = OTHERS + 2;
+pub const FESTOON: usize = OTHERS + 3;
+pub const PINE_ISLE: usize = OTHERS + 4;
+pub const BOAT: usize = OTHERS + 5;
+pub const LANTERNS: usize = OTHERS + 6;
+pub const CASTLE: usize = OTHERS + 7;
+pub const LANE_GATE_FAR: usize = OTHERS + 8;
+pub const LANE_HEAD: usize = OTHERS + 9;
+pub const LANE_LAMPS: usize = OTHERS + 10;
+pub const PINE_ISLE_FAR: usize = OTHERS + 11;
+pub const MODELS: usize = OTHERS + 12;
 
 /// Whether model `k` sways in the wind.
 pub fn sways(k: usize) -> bool {
@@ -66,7 +83,19 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         WILLOW_FAR | LAND_WILLOW_FAR => life::willow(false),
         JELLY => life::jelly(),
         FILM => ow::gate_film(),
-        _ => ow::fall(),
+        FALL => ow::fall(),
+        GREAT_TORII => landmarks::great_torii(),
+        ROAD_GATE => landmarks::road_gate(),
+        LANE_GATE => landmarks::lane_gate(),
+        FESTOON => landmarks::festoon(),
+        PINE_ISLE => landmarks::pine_isle(true),
+        PINE_ISLE_FAR => landmarks::pine_isle(false),
+        BOAT => landmarks::boat(),
+        LANTERNS => landmarks::floating_lanterns(),
+        LANE_GATE_FAR => landmarks::lane_gate_far(),
+        LANE_HEAD => landmarks::lane_head(),
+        LANE_LAMPS => landmarks::lane_lamps(),
+        _ => landmarks::castle(),
     }
 }
 
@@ -93,6 +122,10 @@ impl Wonder {
             Some((self.model + SHAPES, 5.0 * self.reach + 250.0))
         } else if (SPIRE..SPIRE_FAR).contains(&self.model) {
             Some((self.model + SHAPES, 2.0 * self.reach + 200.0))
+        } else if self.model == LANE_GATE {
+            Some((LANE_GATE_FAR, 55.0))
+        } else if self.model == PINE_ISLE {
+            Some((PINE_ISLE_FAR, 300.0))
         } else if self.model == LILY {
             Some((LILY_FAR, 110.0))
         } else if self.model == WILLOW || self.model == LAND_WILLOW {
@@ -109,15 +142,29 @@ impl Wonder {
             LILY => 800.0,
             WILLOW | LAND_WILLOW => 1800.0,
             JELLY => 1100.0,
+            FESTOON => 650.0,
+            LANE_GATE | LANE_HEAD => 1400.0,
+            LANE_LAMPS => 260.0,
+            LANTERNS => 1100.0,
+            BOAT => 2200.0,
+            PINE_ISLE => 4500.0,
             _ => 7000.0,
+        }
+    }
+
+    /// How far round it no tree may stand (m; 0: as near as you like).
+    pub fn clearing(&self) -> f64 {
+        match self.model {
+            CASTLE => 0.9 * self.reach as f64,
+            _ => 0.0,
         }
     }
 }
 
-struct Rng(u64);
+pub(super) struct Rng(u64);
 
 impl Rng {
-    fn new(a: i64, b: i64, seed: u64) -> Rng {
+    pub(super) fn new(a: i64, b: i64, seed: u64) -> Rng {
         let mut h = seed ^ 0x9E37_79B9_7F4A_7C15;
         for v in [a as u64, b as u64] {
             h = (h ^ v).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -127,7 +174,7 @@ impl Rng {
         }
         Rng(h | 1)
     }
-    fn next(&mut self) -> f64 {
+    pub(super) fn next(&mut self) -> f64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -590,7 +637,7 @@ mod tests {
             count(ISLE, ISLE_FAR),
             count(SPIRE, SPIRE_FAR),
             count(GATE, GREAT),
-            count(FALL, MODELS)
+            count(FALL, OTHERS)
         );
         assert_eq!(count(GREAT, ARCH), 1);
         assert!((5..=16).contains(&count(GATE, GREAT)));
@@ -602,13 +649,13 @@ mod tests {
             count(WILLOW, LAND_SHARDS),
             count(SHARDS, LILY) + count(LAND_SHARDS, FILM),
             count(LILY, LILY_FAR),
-            count(JELLY, MODELS)
+            count(JELLY, OTHERS)
         );
         assert!(count(FALL, JELLY) > 8);
         assert!(count(ARCH, SHARDS) >= 6);
         assert!((40..400).contains(&count(WILLOW, LAND_SHARDS)));
         assert!((150..1500).contains(&count(LILY, LILY_FAR)));
-        assert!((60..400).contains(&count(JELLY, MODELS)));
+        assert!((60..400).contains(&count(JELLY, OTHERS)));
     }
 
     /// Nothing solid stands on any stretch of road or hangs low over one, but
