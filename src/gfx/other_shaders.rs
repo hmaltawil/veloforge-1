@@ -238,9 +238,9 @@ void main() {
         if (u_night < 0.5) {
             // A halo round the sun, as in air full of ice: red within, blue
             // without, brightest at its top and sides.
-            float away = acos(clamp(dot(d, u_sun), -1.0, 1.0));
-            float x = (away - 0.384) / 0.03;
-            if (abs(x) < 3.0) {
+            float toward = dot(d, u_sun);
+            if (toward > 0.888 && toward < 0.957) {
+                float x = (acos(toward) - 0.384) / 0.03;
                 vec3 arc = exp(-vec3(x + 0.55, x, x - 0.6) * vec3(x + 0.55, x, x - 0.6) * vec3(3.0, 2.4, 1.6));
                 float side = abs(d.y - u_sun.y) < 0.2 ? exp(-pow((d.y - u_sun.y) * 16.0, 2.0)) : 0.0;
                 c += arc * u_sun_col * (0.1 + 0.4 * side) * (1.0 - u_clouds) * rise;
@@ -325,8 +325,10 @@ void main() {
     float near = 1.0 - smoothstep(10.0, 90.0, dcam);
     vec3 gm;
     bool mapped = ground_map(v_pos, gm);
-    float n1 = mapped ? gm.r : fbm(w * 0.012);
-    float coarse = mapped ? gm.g : fbm3(w * 0.11);
+    if (!mapped) gm = vec3(fbm(w * 0.012), fbm3(w * 0.11), fbm3(w * 0.021 + 9.0));
+    float n1 = gm.r;
+    float patchy = gm.b;
+    float coarse = gm.g;
     float n2 = detail > 0.0
         ? mix(0.5, (coarse * 0.875 + fbm_fine(w * 0.11)) / 0.96875, 0.4 + 0.6 * detail)
         : mix(0.5, coarse, 0.4);
@@ -339,11 +341,11 @@ void main() {
     float px = max(fwidth(ring), 1.0e-4);
     float open_land = 1.0 - smoothstep(0.15, 0.6, v_forest);
     float inlay = (1.0 - smoothstep(0.045, 0.045 + max(px, 0.02), band)) * min(0.09 / px, 1.0);
-    float some = smoothstep(0.42, 0.6, mapped ? gm.b : fbm3(w * 0.021 + 9.0));
+    float some = smoothstep(0.42, 0.6, patchy);
     vec3 mineral = mix(vec3(0.42, 0.33, 0.3), vec3(0.26, 0.24, 0.33), n2) * (0.75 + 0.5 * n3);
     col = mix(col, mineral, inlay * (0.25 + 0.6 * some));
     // Drifts of flowers, flecked close by with the leaves between them.
-    vec4 fl4 = bloom(n1, mapped ? gm.b : fbm3(w * 0.021 + 9.0));
+    vec4 fl4 = bloom(n1, patchy);
     fl4.a *= open_land * smoothstep(0.6, 1.8, v_pos.y - u_water);
     col = mix(col, fl4.rgb * (0.6 + 0.45 * n2 + 0.3 * n4), fl4.a * mix(0.62, smoothstep(0.32, 0.68, 0.5 * (n3 + n4)) * 0.85, near));
     // Under the trees: dark mould, mauve and rust.
@@ -354,7 +356,6 @@ void main() {
     if (rock > 0.0) {
         float soft = smoothstep(200.0, 900.0, dcam);
         // (The ground's own slow noises, read already, bend the layers.)
-        float patchy = mapped ? gm.b : fbm3(w * 0.021 + 9.0);
         vec3 stone = stone_layers(v_pos.y * 0.21 + n1 * 3.6 + patchy * 1.4, soft);
         float fl = length(n.xz);
         vec2 t = fl > 1e-3 ? vec2(-n.z, n.x) / fl : vec2(1.0, 0.0);
@@ -503,9 +504,9 @@ void main() {
         // Flowers down to the kerb where the meadow is in flower, and pale
         // grit washed out from between the stones.
         vec4 b = bloom(n1, gm.b);
-        float fleck = 0.5 * (vnoise(vec2(u, v) * 9.0) + vnoise(vec2(v, u) * 3.7));
+        float fleck = vnoise(vec2(u, v) * 6.0);
         verge = mix(verge, b.rgb * (0.7 + 0.5 * fine), b.a * smoothstep(0.3, 0.75, fleck) * 0.8 * smoothstep(3.9, 4.6, a));
-        verge = mix(verge, vec3(0.3, 0.26, 0.27) * (0.7 + 0.5 * fine), smoothstep(0.35, 0.7, vnoise(vec2(u, v) * vec2(2.6, 1.3)) + 0.35 - (a - 3.6) * 0.75) * 0.7);
+        verge = mix(verge, vec3(0.3, 0.26, 0.27) * (0.7 + 0.5 * fine), smoothstep(0.35, 0.7, 0.5 * (fleck + g) + 0.35 - (a - 3.6) * 0.75) * 0.7);
     }
     col = mix(col, verge, smoothstep(3.6 + 0.3 * g, 4.05, a));
     float paved = 1.0 - smoothstep(3.0, 3.2, a);

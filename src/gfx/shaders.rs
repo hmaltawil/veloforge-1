@@ -1286,7 +1286,15 @@ void main() {
     vec3 n = normalize(v_nrm);
     vec3 view = normalize(u_cam - v_pos);
     vec3 col = v_col;
+#ifdef OTHERWORLD
+    // Curtains of hanging leaf let the light through to one another: a
+    // quick look at the shadows does for them.
+    float vis = v_mat > 5.25 && v_mat < 5.75
+        ? 0.7 + 0.3 * sun_shadow_fast(v_pos)
+        : sun_vis(v_pos, n);
+#else
     float vis = sun_vis(v_pos, n);
+#endif
     vec3 lamp = lamp_light(v_pos, n);
     vec3 lit;
 #ifdef OTHERWORLD
@@ -1344,10 +1352,6 @@ void main() {
         lit += (u_sun_col * vis * max(dot(n, u_sun), 0.0) * 0.5 + ambient(n)) * rim * (0.08 + col * 0.5);
     } else if (v_mat > 4.5) {
         // Leaves (see `FOLIAGE`).
-#ifdef OTHERWORLD
-        // Curtains of hanging leaf let the light through to one another.
-        if (v_mat > 5.25) vis = mix(vis, 1.0, 0.7);
-#endif
         lit = foliage(v_col, n, view, vis, ambient(n), lamp);
 #ifdef OTHERWORLD
         // Its leaves hold some of the day's light.
@@ -1889,14 +1893,14 @@ vec3 mirrored(vec3 sky, vec3 r, float dist) {
     vec4 step_ = u_mirror_vp * vec4(normalize(r), 0.0);
     float t = 3.0 + dist * 0.04;
     float last = 0.0;
-    for (int i = 0; i < 18; i++) {
+    for (int i = 0; i < 15; i++) {
         vec4 q = from + step_ * t;
         if (q.w <= 0.1) return sky;
         vec3 s = q.xyz / q.w * 0.5 + 0.5;
         if (s.x < 0.0 || s.x > 1.0 || s.y > 1.0) return sky;
         float z = texture(u_depth, s.xy).r;
         // (What stands nearer than the water here only hides what it mirrors.)
-        if (z < s.z && length(behind(s.xy) - u_cam) > dist) {
+        if (z < s.z && z > gl_FragCoord.z) {
             // Between the last stride and this one: closer in.
             float lo = last, hi = t;
             vec3 hit = s;
@@ -1910,12 +1914,12 @@ vec3 mirrored(vec3 sky, vec3 r, float dist) {
             }
             // Something far in front of the ray only hides it.
             float seen = length(behind(hit.xy) - u_cam);
-            if (seen < dist || ray - seen > 0.12 * ray + (hi - lo) * 2.0 + 4.0) return sky;
+            if (ray - seen > 0.12 * ray + (hi - lo) * 2.0 + 4.0) return sky;
             float edge = smoothstep(0.0, 0.08, hit.x) * smoothstep(1.0, 0.92, hit.x) * smoothstep(1.0, 0.9, hit.y);
             return mix(sky, texture(u_scene, hit.xy).rgb, edge * 0.92);
         }
         last = t;
-        t *= 1.42;
+        t *= 1.5;
     }
     return sky;
 }

@@ -86,7 +86,7 @@ impl Wonder {
         } else if self.model == LILY {
             Some((LILY_FAR, 110.0))
         } else if self.model == WILLOW {
-            Some((WILLOW_FAR, 170.0))
+            Some((WILLOW_FAR, 140.0))
         } else {
             None
         }
