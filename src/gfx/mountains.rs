@@ -17,7 +17,8 @@ pub enum Kind {
     Hills,
     /// Pre-Alps around a lake, snow only on the highest tops.
     Lake,
-    /// High ranges: forest, rock and snow.
+    /// High ranges like the Dolomites: forest and meadow, then walls and
+    /// towers of pale rock, snow on their ledges.
     Alpine,
     /// Islands and headlands across the sea.
     Coast,
@@ -77,7 +78,7 @@ impl Params {
     pub fn relief(&self) -> f64 {
         let climb = (self.max_ele - self.min_ele).max(0.0);
         match self.kind {
-            Kind::Alpine => 1800.0 + climb,
+            Kind::Alpine => 2100.0 + climb,
             Kind::Lake => 1300.0 + 0.8 * climb,
             Kind::Hills => 380.0 + 0.6 * climb,
             Kind::Coast => 420.0 + 0.6 * climb,
@@ -89,8 +90,12 @@ impl Params {
     /// Where the forest stops.
     pub fn treeline(&self) -> f64 {
         match self.kind {
-            // As on the land by the road.
-            Kind::Alpine => self.max_ele + 90.0,
+            // As on the land by the road: a long climb comes out of the
+            // trees before its top.
+            Kind::Alpine => {
+                let climb = (self.max_ele - self.min_ele).max(0.0);
+                self.max_ele + 70.0 - 0.35 * climb.min(700.0)
+            }
             Kind::Lake => self.floor() + 0.5 * self.relief(),
             Kind::Hills => 1.0e9,
             Kind::Coast => self.floor() + 0.55 * self.relief(),
@@ -130,7 +135,7 @@ pub fn height(p: &Params, x: f64, z: f64, dist: f64) -> f64 {
     let wx = x + 750.0 * fbm(x / 4300.0, z / 4300.0, 3, s + 1);
     let wz = z + 750.0 * fbm(x / 4300.0 + 7.7, z / 4300.0 - 3.1, 3, s + 2);
     let shape = match p.kind {
-        Kind::Alpine => ridged(wx / 7000.0, wz / 7000.0, 5, 0.45, s + 4) * 1.25,
+        Kind::Alpine => return dolomites(p, [x, z], [wx, wz], dist, mass, s),
         Kind::Lake => {
             0.9 * ridged(wx / 5500.0, wz / 5500.0, 5, 0.45, s + 4)
                 + 0.3 * (0.5 + 0.5 * fbm(wx / 2000.0, wz / 2000.0, 4, s + 5))
@@ -158,8 +163,6 @@ pub fn height(p: &Params, x: f64, z: f64, dist: f64) -> f64 {
     let rise = match p.kind {
         // Islands: where the massif mask is low, open sea.
         Kind::Coast => mass * mass * shape * 1.2,
-        // High ranges all round, the massifs higher still.
-        Kind::Alpine => (0.35 + 0.65 * mass) * shape,
         _ => (0.16 + 0.84 * mass) * shape,
     };
     let land = p.floor() + p.relief() * env * rise;
@@ -167,6 +170,73 @@ pub fn height(p: &Params, x: f64, z: f64, dist: f64) -> f64 {
         Some(v) => land.max(p.floor() + volcano(x - v[0], z - v[1])),
         None => land,
     }
+}
+
+/// The Alpine ranges at `at` (warped by the ridges' own wandering: `warped`),
+/// as the Dolomites stand: long slopes of forest and pasture, an apron of
+/// scree, then a wall of rock some hundreds of metres high all along a line
+/// round each massif, and on top of it towers and spires, each its own
+/// height, with clefts down between them.
+fn dolomites(p: &Params, at: [f64; 2], warped: [f64; 2], dist: f64, mass: f64, s: u64) -> f64 {
+    // Great walls close by too: a valley under them, not a plain.
+    let env = 0.66 + 0.34 * smoothstep(2000.0, 8000.0, dist);
+    let [wx, wz] = warped;
+    let massif = ridged(wx / 7000.0, wz / 7000.0, 3, 0.42, s + 4) * 1.2;
+    // Lower again far from every road: the last ranges sink out of sight
+    // behind the nearer ones, not off the edge of the land drawn.
+    let last = 1.0 - smoothstep(5600.0, 8000.0, dist);
+    let rise = (0.4 + 0.6 * mass) * massif * env * last;
+    // The slopes steepen towards the foot of the wall.
+    let slopes = 0.62 * rise + 0.25 * rise * rise;
+    // The wall stands where the slopes have risen far enough, its line in
+    // bays and buttresses.
+    let line = rise + 0.05 * fbm(at[0] / 520.0, at[1] / 520.0, 2, s + 8);
+    let wall = smoothstep(0.3, 0.4, line);
+    if wall <= 0.0 {
+        return p.floor() + p.relief() * slopes;
+    }
+    // The towers: great ones, and spires a third their size crowding
+    // round them, over a broken crest.
+    let great = spires(at[0] / 900.0, at[1] / 900.0, s + 9);
+    let small = spires(at[0] / 380.0, at[1] / 380.0, s + 10);
+    let crest = ridged(at[0] / 700.0, at[1] / 700.0, 3, 0.5, s + 11);
+    let tower = (0.8 * great + 0.16 * small).max(0.42 * small) + 0.2 * crest;
+    // Higher in the heart of the massif than at its edge.
+    let heart = 0.65 + 0.5 * smoothstep(0.35, 0.8, line);
+    let rock = p.relief() * wall * heart * (0.07 + 0.56 * tower);
+    // Cliffs between ledges, all round the massif at the same heights, as
+    // the rock's level beds weather: the higher, the more broken.
+    let bed = 210.0;
+    let at = rock / bed;
+    let f = at - at.floor();
+    let ledged = bed * (at.floor() + 0.3 * f + 0.7 * smoothstep(0.3, 0.8, f));
+    p.floor() + p.relief() * slopes + rock + (ledged - rock) * 0.8
+}
+
+/// Pointed towers, one in each cell of a pattern about 1 across, each its
+/// own height (0 to 1), lean and steepness: where their sides meet, sharp
+/// notches.
+fn spires(x: f64, z: f64, seed: u64) -> f64 {
+    let (xi, zi) = (x.floor() as i64, z.floor() as i64);
+    let mut top: f64 = 0.0;
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let h = hash2(xi + dx, zi + dz, seed);
+            let part = |shift: u32| ((h >> shift) & 0xfff) as f64 / 4095.0;
+            let u = x - ((xi + dx) as f64 + 0.15 + 0.7 * part(0));
+            let v = z - ((zi + dz) as f64 + 0.15 + 0.7 * part(12));
+            // Longer one way than the other, and angular: the distance is
+            // to a square's sides as much as to a circle's.
+            let (c, s) = DIRS[(h >> 60) as usize];
+            let (u, v) = (0.75 * (c * u + s * v).abs(), 1.25 * (c * v - s * u).abs());
+            let d = 0.5 * u.hypot(v) + 0.5 * u.max(v);
+            // Sheer near its top, spreading at its foot; gone before the
+            // far side of the next cell, whatever its height.
+            let side = (1.0 - d / 0.85).max(0.0);
+            top = top.max((0.35 + 0.65 * part(24)) * (0.55 * side + 0.45 * side * side));
+        }
+    }
+    top
 }
 
 /// The volcano's height above the valley floors, (`dx`, `dz`) from its
@@ -270,9 +340,6 @@ pub fn build(p: &Params, pts: &[[f64; 2]], land: &[Ground], edge_normals: &[[f32
         let i = k * n + j % n;
         [pts[i][0], land[i].h, pts[i][1]]
     };
-    let snowline = p.snowline();
-    let treeline = p.treeline();
-    let alpine = p.kind == Kind::Alpine;
     let mut v = Vec::with_capacity(pts.len() * STRIDE);
     for k in 0..RINGS {
         for j in 0..n {
@@ -293,58 +360,189 @@ pub fn build(p: &Params, pts: &[[f64; 2]], land: &[Ground], edge_normals: &[[f32
                 }
                 normalise(nn)
             };
-            // How far the point stands above (ridge) or sinks below (gully)
-            // its neighbours, for its spacing.
-            let spacing = (dist(prev, next) + dist(inn, out).max(1.0)) * 0.25;
-            let around = (prev[1] + next[1] + inn[1] + out[1]) * 0.25;
-            let bend = if k == 0 || k == RINGS - 1 {
-                0.0
-            } else {
-                ((c[1] - around) / spacing).clamp(-1.0, 1.0)
-            };
-            let gully = (-bend * 5.0).clamp(0.0, 1.0);
-            let ridge = (bend * 5.0).clamp(0.0, 1.0);
-            let up = normal[1];
-            let steep = smoothstep(0.8, 0.5, up);
-            let h = c[1];
-            // Snow on the upper slopes, lower in the gullies, thin on the
-            // ridges, and off the steep rock.
-            let snow = if snowline < 1.0e8 {
-                let above = h - snowline + gully * 140.0 - ridge * 50.0;
-                // (Half at the line, where the shader's edge is: as on the
-                // land, but fading in over a few hundred metres.)
-                smoothstep(-200.0, 200.0, above) * (1.0 - 0.9 * steep)
-            } else {
-                0.0
-            };
-            // Bare rock on steep faces, and above the trees in the high
-            // ranges.
-            let rock = if alpine {
-                steep.max(0.85 * smoothstep(treeline + 80.0, treeline + 520.0, h))
-            } else {
-                steep * 0.9
-            };
-            let forest = land[i].forest
-                * (1.0 - steep)
-                * (1.0 - smoothstep(treeline - 60.0, treeline + 60.0, h));
-            let shade = 1.0 - 0.4 * gully;
             let beyond = c[0].hypot(c[2]) - pts[j][0].hypot(pts[j][1]);
-            v.extend_from_slice(&[
-                c[0] as f32,
-                h as f32,
-                -c[2] as f32,
-                normal[0] as f32,
-                normal[1] as f32,
-                -normal[2] as f32,
-                forest as f32,
-                snow as f32,
-                rock as f32,
-                shade as f32,
-                beyond.max(0.0) as f32,
-            ]);
+            let around = (k > 0 && k < RINGS - 1).then_some([prev, next, inn, out]);
+            v.extend_from_slice(&vertex(p, c, normal, around, land[i].forest, beyond));
         }
     }
     v
+}
+
+/// One vertex (`STRIDE` floats) at `c` (east, up, north) with its `normal`
+/// (the same way round), its four neighbours (none at the mesh's edges),
+/// how much of it is forest and how far it is beyond the distant land.
+fn vertex(
+    p: &Params,
+    c: [f64; 3],
+    normal: [f64; 3],
+    neighbours: Option<[[f64; 3]; 4]>,
+    forest: f64,
+    beyond: f64,
+) -> [f32; STRIDE] {
+    let snowline = p.snowline();
+    let treeline = p.treeline();
+    let alpine = p.kind == Kind::Alpine;
+    // How far the point stands above (ridge) or sinks below (gully)
+    // its neighbours, for its spacing.
+    let bend = neighbours.map_or(0.0, |[prev, next, inn, out]| {
+        let spacing = (dist(prev, next) + dist(inn, out).max(1.0)) * 0.25;
+        let around = (prev[1] + next[1] + inn[1] + out[1]) * 0.25;
+        ((c[1] - around) / spacing).clamp(-1.0, 1.0)
+    });
+    let gully = (-bend * 5.0).clamp(0.0, 1.0);
+    let ridge = (bend * 5.0).clamp(0.0, 1.0);
+    let up = normal[1];
+    let h = c[1];
+    let steep = if alpine {
+        // (Grass holds on steeper ground low down than high up.)
+        let high = smoothstep(treeline - 100.0, treeline + 300.0, h);
+        smoothstep(0.76 + 0.12 * high, 0.56 + 0.1 * high, up)
+    } else {
+        smoothstep(0.8, 0.5, up)
+    };
+    // Snow on the upper slopes, lower in the gullies, thin on the
+    // ridges, and off the steep rock.
+    let snow = if snowline < 1.0e8 {
+        let above = h - snowline + gully * 140.0 - ridge * 50.0;
+        // (Half at the line, where the shader's edge is: as on the
+        // land, but fading in over a few hundred metres.)
+        smoothstep(-200.0, 200.0, above) * (1.0 - 0.9 * steep)
+    } else {
+        0.0
+    };
+    // Bare rock on steep faces, and above the trees in the high
+    // ranges.
+    let rock = if alpine {
+        steep.max(0.9 * smoothstep(treeline + 250.0, treeline + 700.0, h))
+    } else {
+        steep * 0.9
+    };
+    let forest = forest
+        * (1.0 - smoothstep(0.8, 0.5, up))
+        * (1.0 - smoothstep(treeline - 60.0, treeline + 60.0, h));
+    let shade = 1.0 - 0.4 * gully;
+    [
+        c[0] as f32,
+        h as f32,
+        -c[2] as f32,
+        normal[0] as f32,
+        normal[1] as f32,
+        -normal[2] as f32,
+        forest as f32,
+        snow as f32,
+        rock as f32,
+        shade as f32,
+        beyond.max(0.0) as f32,
+    ]
+}
+
+/// The mesh for the high ranges, whose towers and notches would take another
+/// shape each time the rays above left from another centre. It stands on the
+/// distant land's own grid instead, carried on out to `OUTER`: every vertex
+/// has a place of its own in the world, so nothing changes shape as the
+/// land is built again further along.
+pub struct Lattice {
+    pub verts: Vec<f32>,
+    pub indices: Vec<u32>,
+    /// Square blocks of the index list, as `sectors`.
+    pub blocks: Vec<(u32, u32, [f32; 3], [f32; 3])>,
+}
+
+/// How many cells the lattice reaches from the centre, for `cell` metres.
+pub fn lattice_reach(cell: f64) -> i64 {
+    (OUTER / cell).floor() as i64
+}
+
+/// Whether the lattice needs the ground at (`i`, `j`), counted in cells from
+/// the centre: not under the distant land (but one row in from its edge, for
+/// the slopes there), nor past its own.
+pub fn lattice_wants(cells: usize, i: i64, j: i64, reach: i64) -> bool {
+    let half = cells as i64 / 2;
+    i.abs().max(j.abs()) >= half - 1 && i * i + j * j <= (reach + 2) * (reach + 2)
+}
+
+/// Builds the lattice from its ground, `2 * (reach + 1) + 1` points a side
+/// (`None` where `lattice_wants` says none is needed).
+pub fn lattice(p: &Params, cells: usize, cell: f64, ground: &[Option<Ground>]) -> Lattice {
+    let half = cells as i64 / 2;
+    let reach = lattice_reach(cell);
+    let side = 2 * (reach + 1) + 1;
+    assert_eq!(ground.len(), (side * side) as usize);
+    let at = |i: i64, j: i64| -> Option<([f64; 3], f64)> {
+        let g = ground[((j + reach + 1) * side + i + reach + 1) as usize]?;
+        Some(([i as f64 * cell, g.h, j as f64 * cell], g.forest))
+    };
+    let mut verts = Vec::new();
+    let mut index = vec![u32::MAX; ground.len()];
+    for j in -reach..=reach {
+        for i in -reach..=reach {
+            let out = i.abs().max(j.abs());
+            if out < half || i * i + j * j > reach * reach {
+                continue;
+            }
+            let around = [at(i - 1, j), at(i + 1, j), at(i, j - 1), at(i, j + 1)];
+            let (Some((c, forest)), [Some(w), Some(e), Some(s), Some(n)]) = (at(i, j), around)
+            else {
+                continue;
+            };
+            let slope = [
+                (e.0[1] - w.0[1]) / (2.0 * cell),
+                (n.0[1] - s.0[1]) / (2.0 * cell),
+            ];
+            let normal = normalise([-slope[0], 1.0, -slope[1]]);
+            let beyond = c[0].hypot(c[2]) * (1.0 - half as f64 / out as f64);
+            index[((j + reach + 1) * side + i + reach + 1) as usize] =
+                (verts.len() / STRIDE) as u32;
+            verts.extend_from_slice(&vertex(
+                p,
+                c,
+                normal,
+                Some([w.0, e.0, s.0, n.0]),
+                forest,
+                beyond,
+            ));
+        }
+    }
+    let mut indices = Vec::new();
+    let mut blocks = Vec::new();
+    const BLOCK: usize = 32;
+    for bj in (-reach..reach).step_by(BLOCK) {
+        for bi in (-reach..reach).step_by(BLOCK) {
+            let first = indices.len();
+            for j in bj..(bj + BLOCK as i64).min(reach) {
+                for i in bi..(bi + BLOCK as i64).min(reach) {
+                    // None over the distant land.
+                    if i >= -half && i < half && j >= -half && j < half {
+                        continue;
+                    }
+                    let v =
+                        |i: i64, j: i64| index[((j + reach + 1) * side + i + reach + 1) as usize];
+                    let q = [v(i, j), v(i + 1, j), v(i, j + 1), v(i + 1, j + 1)];
+                    if q.contains(&u32::MAX) {
+                        continue;
+                    }
+                    // Split as the distant land's cells are.
+                    indices.extend_from_slice(&[q[0], q[2], q[1], q[1], q[2], q[3]]);
+                }
+            }
+            if indices.len() == first {
+                continue;
+            }
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for &k in &indices[first..] {
+                for c in 0..3 {
+                    let x = verts[k as usize * STRIDE + c];
+                    (lo[c], hi[c]) = (lo[c].min(x), hi[c].max(x));
+                }
+            }
+            blocks.push((first as u32, (indices.len() - first) as u32, lo, hi));
+        }
+    }
+    Lattice {
+        verts,
+        indices,
+        blocks,
+    }
 }
 
 /// Sectors of the mesh round the circle, each drawn only when in view.
@@ -519,7 +717,7 @@ mod tests {
             min_ele: 720.0,
             max_ele: 1830.0,
             water: None,
-            snow: 1980.0,
+            snow: 2580.0,
             volcano: None,
         }
     }
@@ -558,6 +756,75 @@ mod tests {
                 "{i}"
             );
         }
+    }
+
+    /// The high ranges' mesh: whole, meeting the distant land's edge, every
+    /// triangle once and in one block, and each place in the world the same
+    /// wherever the land is centred.
+    #[test]
+    fn the_lattice_is_whole_and_keeps_its_place() {
+        let p = alpe();
+        let (cells, cell) = (128usize, 7600.0 / 128.0);
+        let half = cells as i64 / 2;
+        let reach = lattice_reach(cell);
+        let build = |east: i64| {
+            let r = reach + 1;
+            let ground: Vec<Option<Ground>> = (-r..=r)
+                .flat_map(|j| (-r..=r).map(move |i| (i, j)))
+                .map(|(i, j)| {
+                    lattice_wants(cells, i, j, reach).then(|| {
+                        let (x, z) = ((i + east) as f64 * cell, j as f64 * cell);
+                        let h = height(&p, x, z, 4000.0);
+                        let forest = forest(&p, x, z, h);
+                        Ground { h, forest }
+                    })
+                })
+                .collect();
+            lattice(&p, cells, cell, &ground)
+        };
+        let l = build(0);
+        assert!(l.verts.iter().all(|v| v.is_finite()));
+        let at = |i: u32| &l.verts[i as usize * STRIDE..][..STRIDE];
+        let mut covered = 0.0;
+        for t in l.indices.chunks(3) {
+            let [a, b, c] = [at(t[0]), at(t[1]), at(t[2])];
+            // Seen from above, wound as the distant land's.
+            let area = ((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])) as f64 / 2.0;
+            assert!((area - cell * cell / 2.0).abs() < 1.0, "{area}");
+            covered += area;
+        }
+        let ring = std::f64::consts::PI * OUTER * OUTER - 7600.0 * 7600.0;
+        assert!(
+            (covered / ring - 1.0).abs() < 0.03,
+            "no holes: {covered} of {ring}"
+        );
+        assert_eq!(
+            l.blocks.iter().map(|b| b.1 as usize).sum::<usize>(),
+            l.indices.len()
+        );
+        let edge = half as f32 * cell as f32;
+        assert!(l
+            .verts
+            .chunks(STRIDE)
+            .all(|v| v[0].abs().max(v[2].abs()) > edge - 0.1));
+        // Twenty cells further east, the same peaks.
+        let moved: std::collections::HashMap<(i64, i64), f32> = build(20)
+            .verts
+            .chunks(STRIDE)
+            .map(|v| {
+                let i = |x: f32| (x as f64 / cell).round() as i64;
+                ((i(v[0]) + 20, i(v[2])), v[1])
+            })
+            .collect();
+        let mut same = 0;
+        for v in l.verts.chunks(STRIDE) {
+            let i = |x: f32| (x as f64 / cell).round() as i64;
+            if let Some(&h) = moved.get(&(i(v[0]), i(v[2]))) {
+                assert_eq!(h, v[1]);
+                same += 1;
+            }
+        }
+        assert!(same > 50_000, "{same}");
     }
 
     #[test]
@@ -626,11 +893,13 @@ mod tests {
     fn ranges_have_peaks_and_valleys() {
         for kind in [Kind::Alpine, Kind::Lake, Kind::Hills, Kind::Coast] {
             let p = Params { kind, ..alpe() };
+            // (The Alpine ranges sink away far from the roads.)
+            let from_road = |r: f64| if kind == Kind::Alpine { 4500.0 } else { r };
             let mut hs: Vec<f64> = (0..20_000)
                 .map(|i| {
                     let a = i as f64 * 0.000_314_159 * 2.0;
                     let r = 5000.0 + (i % 97) as f64 * 55.0;
-                    height(&p, r * a.cos(), r * a.sin(), r)
+                    height(&p, r * a.cos(), r * a.sin(), from_road(r))
                 })
                 .collect();
             // Slopes over 30 m, as the distant land sees them.
@@ -639,7 +908,7 @@ mod tests {
                     let a = i as f64 * 0.001_57;
                     let r = 6000.0 + (i % 89) as f64 * 40.0;
                     let (x, z) = (r * a.cos(), r * a.sin());
-                    let h = |x: f64, z: f64| height(&p, x, z, r);
+                    let h = |x: f64, z: f64| height(&p, x, z, from_road(r));
                     ((h(x + 30.0, z) - h(x, z)).powi(2) + (h(x, z + 30.0) - h(x, z)).powi(2)).sqrt()
                         / 30.0
                 })
@@ -668,13 +937,21 @@ mod tests {
                 q(1.0)
             );
             // Rolling hills less so than mountains.
-            let stand_out = if kind == Kind::Hills { 1.8 } else { 2.0 };
+            // (Nor where most of the ground is great walls already.)
+            let stand_out = match kind {
+                Kind::Hills => 1.8,
+                Kind::Alpine => 1.5,
+                _ => 2.0,
+            };
             assert!(q(0.99) > stand_out * q(0.5), "{kind:?}: peaks stand out");
             if kind == Kind::Alpine {
-                // Mostly mountainsides, some cliffs (real alpine ground).
-                assert!(sq(0.5) < 33.0 && sq(0.9) < 55.0, "{kind:?}: not too steep");
+                // Valleys and slopes to stand on, and great walls of rock.
+                assert!(
+                    sq(0.25) < 35.0 && sq(0.9) > 60.0,
+                    "{kind:?}: walls over slopes"
+                );
             }
-            assert!(q(1.0) <= p.relief() * 1.2, "{kind:?}");
+            assert!(q(1.0) <= p.relief() * 1.25, "{kind:?}");
             if kind == Kind::Alpine {
                 assert!(
                     p.floor() + q(0.99) > p.snowline() + 600.0,
