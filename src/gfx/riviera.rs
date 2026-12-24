@@ -10,8 +10,8 @@
 use super::buildings::{self, Side};
 use super::math::*;
 use super::mesh::{
-    hued, rnd, rough, tinted, Crown, Mesh, MAT_FABRIC, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_MATT,
-    MAT_STONE, MAT_WINDOW, VERTEX_STRIDE,
+    hued, rnd, rough, tinted, Crown, Mesh, MAT_FABRIC, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_LOUVRE,
+    MAT_MATT, MAT_PAINTED, MAT_PLASTER, MAT_STONE, MAT_TILES, MAT_WINDOW, VERTEX_STRIDE,
 };
 use super::otherworld::{noise3, sheet};
 use std::f32::consts::TAU;
@@ -337,33 +337,101 @@ pub fn oleander() -> Mesh {
             *c = c.abs();
         }
     }
-    for k in 0..150u32 {
-        let q = |n: u32| rnd(331, k, n);
-        let (c, r) = masses[(k % 4) as usize];
-        let (a, u) = (q(1) * TAU, 1.0 - 1.25 * q(2));
-        let s = (1.0 - u * u).max(0.0).sqrt();
-        let d = norm([a.cos() * s, u, a.sin() * s]);
-        let p = add(c, [d[0] * r[0] * 1.2, d[1] * r[1] * 1.2, d[2] * r[2] * 1.2]);
+    let leaves: Vec<[V3; 3]> =
+        m.v.chunks(3 * VERTEX_STRIDE)
+            .map(|t| std::array::from_fn(|i| std::array::from_fn(|c| t[i * VERTEX_STRIDE + c])))
+            .collect();
+    let (spots, middle) = (outside(&leaves, 270, 331), whole.c);
+    for (k, &(p, face)) in spots.iter().enumerate() {
+        let q = |n: u32| rnd(333, k as u32, n);
+        let d = norm(add(face, scale(norm(sub(p, middle)), 0.35)));
         let side = norm(cross(d, [0.31, 0.9, 0.2]));
         let up = cross(side, d);
-        let w = 0.02 + 0.017 * q(3);
-        let col = tinted(scale([1.0; 3], 0.8 + 0.35 * q(4)));
-        // A small, shallow cup of three petals.
-        let tip = add(p, scale(d, w * 0.55));
-        let n = norm(add(d, [0.0, 0.3, 0.0]));
-        let ring: Vec<V3> = (0..3)
-            .map(|i| {
-                let b = i as f32 / 3.0 * TAU + q(5) * 6.0;
-                add(p, add(scale(side, b.cos() * w), scale(up, b.sin() * w)))
-            })
-            .collect();
-        for i in 0..3 {
-            for v in [tip, ring[i], ring[(i + 1) % 3]] {
-                m.push(v, n, col);
+        let spin = q(1) * TAU;
+        let out = |a: f32, w: f32, lift: f32| {
+            let (c, s) = ((a + spin).cos() * w, (a + spin).sin() * w);
+            add(p, add(add(scale(side, c), scale(up, s)), scale(d, lift)))
+        };
+        if k % 3 == 0 {
+            // A spray of narrow leaves, breaking the bush's outline.
+            for i in 0..3 {
+                let a = i as f32 * TAU / 3.0;
+                let l = 0.075 + 0.04 * q(2 + i);
+                let c = scale([0.05, 0.115, 0.035], 0.75 + 0.6 * q(5 + i));
+                m.push(out(a - 0.9, 0.012, -0.004), d, c);
+                m.push(out(a + 0.9, 0.012, -0.004), d, c);
+                m.push(out(a, l, 0.035), d, scale(c, 1.35));
             }
+            continue;
+        }
+        // A flower of five petals, its middle sunk in the leaves.
+        let w = 0.021 + 0.011 * q(2);
+        let n = norm(add(d, [0.0, 0.3, 0.0]));
+        let col = 0.85 + 0.3 * q(3);
+        for i in 0..5 {
+            let a = i as f32 * TAU / 5.0;
+            m.push(p, n, tinted([0.72 * col; 3]));
+            m.push(out(a - 0.5, w, 0.3 * w), n, tinted([col; 3]));
+            m.push(out(a + 0.5, w, 0.3 * w), n, tinted([1.06 * col; 3]));
         }
     }
     m
+}
+
+/// Up to `n` spots on the outside of the triangles `faces`, spread evenly
+/// over them, with the way each faces: none on a face hidden inside, so
+/// what is set there neither floats nor is lost.
+fn outside(faces: &[[V3; 3]], n: u32, seed: u32) -> Vec<(V3, V3)> {
+    let area = |t: &[V3; 3]| len(cross(sub(t[1], t[0]), sub(t[2], t[0])));
+    let total: f32 = faces.iter().map(area).sum();
+    let middle = scale(
+        faces.iter().flatten().fold([0.0; 3], |a, &p| add(a, p)),
+        1.0 / (3 * faces.len()) as f32,
+    );
+    // Whether the ray from `p` along `d` meets any of them.
+    let meets = |p: V3, d: V3| {
+        faces.iter().any(|t| {
+            let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+            let h = cross(d, e2);
+            let det = dot(e1, h);
+            if det.abs() < 1e-9 {
+                return false;
+            }
+            let s = sub(p, t[0]);
+            let u = dot(s, h) / det;
+            let q = cross(s, e1);
+            let v = dot(d, q) / det;
+            u >= 0.0 && v >= 0.0 && u + v <= 1.0 && dot(e2, q) / det > 1e-4
+        })
+    };
+    let mut out = Vec::new();
+    for k in 0..n * 6 {
+        if out.len() == n as usize {
+            break;
+        }
+        let mut left = total * rnd(seed, k, 1);
+        let Some(t) = faces.iter().find(|t| {
+            left -= area(t);
+            left <= 0.0
+        }) else {
+            continue;
+        };
+        let (mut u, mut v) = (rnd(seed, k, 2), rnd(seed, k, 3));
+        if u + v > 1.0 {
+            (u, v) = (1.0 - u, 1.0 - v);
+        }
+        let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+        let p = add(t[0], add(scale(e1, u), scale(e2, v)));
+        let mut face = norm(cross(e1, e2));
+        if dot(face, sub(p, middle)) < 0.0 {
+            face = scale(face, -1.0);
+        }
+        // (None underneath, where nobody sees them.)
+        if face[1] > -0.5 && !meets(p, face) {
+            out.push((p, face));
+        }
+    }
+    out
 }
 
 // ---- the road's edge and the beach --------------------------------------------
@@ -490,7 +558,9 @@ fn tiled_roof(m: &mut Mesh, (hx, hz): (f32, f32), y: f32, rise: f32) {
         {
             let (p, q) = (corner(k, a.0, a.1), corner(k, b.0, b.1));
             let (r, t) = (corner(k + 1, b.0, b.1), corner(k + 1, a.0, a.1));
+            m.mat = MAT_TILES;
             m.quad(lift(p), lift(q), r, t, shade(s as u32));
+            m.mat = MAT_MATT;
             m.quad(p, q, lift(q), lift(p), scale(TERRACOTTA, 0.45));
         }
     }
@@ -509,12 +579,15 @@ pub fn villa(shape: u32) -> Mesh {
     let wall = storey * storeys as f32 + 0.35;
     let paint = tinted([1.0; 3]);
     let trim = [0.68, 0.65, 0.58];
+    m.mat = MAT_STONE;
     m.cuboid(
         [-hx - 0.05, -FOOTING, -hz - 0.05],
         [hx + 0.05, 0.35, hz + 0.05],
-        [0.36, 0.32, 0.26],
+        [0.4, 0.35, 0.27],
     );
+    m.mat = MAT_PLASTER;
     m.cuboid([-hx, 0.35, -hz], [hx, wall, hz], paint);
+    m.mat = MAT_MATT;
     tiled_roof(&mut m, (hx, hz), wall, if shape == 1 { 1.9 } else { 1.6 });
     // Pale bands at each floor and under the eaves.
     for f in 1..=storeys {
@@ -524,6 +597,37 @@ pub fn villa(shape: u32) -> Mesh {
             [hx + 0.05, y + 0.14, hz + 0.05],
             trim,
         );
+    }
+    // Under the eaves, a cornice, and at a corner the rain's way down.
+    m.cuboid(
+        [-hx - 0.2, wall - 0.12, -hz - 0.2],
+        [hx + 0.2, wall - 0.02, hz + 0.2],
+        scale(trim, 0.85),
+    );
+    m.block(
+        Side::Front,
+        hx - 0.62,
+        hx - 0.53,
+        0.2,
+        wall,
+        hz,
+        hz + 0.09,
+        [0.26, 0.15, 0.09],
+    );
+    // Dressed stones up the corners, long and short in turn.
+    if shape != 2 {
+        let n = ((wall - 0.5) / 0.5) as usize;
+        for k in 0..n {
+            let (y0, y1) = (0.4 + 0.5 * k as f32, 0.86 + 0.5 * k as f32);
+            let c = scale([0.58, 0.51, 0.4], 0.85 + 0.3 * rnd(345, k as u32, shape));
+            for side in [Side::Front, Side::Back, Side::East, Side::West] {
+                let long = matches!(side, Side::Front | Side::Back);
+                let (half, d) = if long { (hx, hz) } else { (hz, hx) };
+                let w = if (k % 2 == 0) == long { 0.62 } else { 0.34 };
+                m.panel(side, -half - 0.03, w - half, y0, y1, d + 0.03, c);
+                m.panel(side, half - w, half + 0.03, y0, y1, d + 0.03, c);
+            }
+        }
     }
     let shutters = match shape {
         0 => [0.07, 0.17, 0.1],
@@ -543,11 +647,13 @@ pub fn villa(shape: u32) -> Mesh {
             for (k, &u) in spots.iter().enumerate() {
                 let door = side == Side::Front && f == 0 && k == spots.len() / 2;
                 if door {
-                    m.door(side, u, 1.15, 2.35, d, [0.13, 0.1, 0.07], false);
+                    front_door(&mut m, u, d, shutters);
                     continue;
                 }
-                let lit = (k + f * 2 + side as usize) % 3 != 1;
-                pane(&mut m, side, u, v, d, lit, shutters);
+                // One in seven has its shutters closed against the sun.
+                let n = k + f * 2 + side as usize * 3;
+                let light = if n % 7 == 4 { None } else { Some(n % 3 != 1) };
+                pane(&mut m, side, u, v, d, light, shutters);
             }
         }
     }
@@ -597,12 +703,35 @@ pub fn villa(shape: u32) -> Mesh {
         0 => {
             balcony(&mut m, 0.0, storey + 0.05, 1.1, 351);
             balcony(&mut m, 0.0, 2.0 * storey + 0.05, 1.1, 352);
+            // A cafe: striped awnings, and tables out on the paving.
+            for (k, u) in [-2.05f32, 2.05].into_iter().enumerate() {
+                awning(&mut m, u, 2.75, hz, 1.0);
+                table(&mut m, [u * 0.95, 0.0, hz + 1.75], k as u32);
+            }
+            washing(&mut m, 4.6, hx, 1.9);
         }
         1 => {
             // The loggia: three arches in shade in front of the ground floor.
             let (y0, y1) = (0.0, 2.75);
             let out = hz + 2.3;
             m.block(Side::Front, -hx, hx, y1, y1 + 0.22, hz, out, trim);
+            // A balustrade round the terrace on top of it.
+            let rail = y1 + 0.22;
+            for (a, b, c, d) in [
+                (-hx, hx, out - 0.2, out),
+                (-hx, 0.2 - hx, hz, out),
+                (hx - 0.2, hx, hz, out),
+            ] {
+                m.block(Side::Front, a, b, rail + 0.62, rail + 0.74, c, d, trim);
+            }
+            let posts = 22;
+            for k in 0..=posts {
+                let x = (hx - 0.1) * (2.0 * k as f32 / posts as f32 - 1.0);
+                let w = if k % 11 == 0 { 0.12 } else { 0.055 };
+                let (z0, z1) = (out - 0.1 - w, out - 0.1 + w);
+                m.block(Side::Front, x - w, x + w, rail, rail + 0.62, z0, z1, trim);
+            }
+            m.mat = MAT_STONE;
             m.block(
                 Side::Front,
                 -hx,
@@ -611,8 +740,22 @@ pub fn villa(shape: u32) -> Mesh {
                 0.1,
                 hz,
                 out,
-                [0.4, 0.33, 0.26],
+                [0.46, 0.38, 0.28],
             );
+            m.mat = MAT_MATT;
+            m.block(
+                Side::Front,
+                -hx - 0.06,
+                hx + 0.06,
+                0.1,
+                0.17,
+                hz,
+                out + 0.06,
+                [0.42, 0.22, 0.13],
+            );
+            flowerpot(&mut m, -hx + 1.0, hz + 0.2, 1);
+            flowerpot(&mut m, hx - 1.0, hz + 0.2, 2);
+            m.mat = MAT_PLASTER;
             for x in [-hx + 0.2, -hx / 3.0, hx / 3.0, hx - 0.2] {
                 m.block(Side::Front, x - 0.2, x + 0.2, y0, y1, out - 0.4, out, paint);
             }
@@ -631,11 +774,24 @@ pub fn villa(shape: u32) -> Mesh {
                     m.quad(p, q, [q[0], y1, q[2]], [p[0], y1, p[2]], paint);
                 }
             }
+            m.mat = MAT_MATT;
+            // The columns' feet and heads.
+            for x in [-hx + 0.2, -hx / 3.0, hx / 3.0, hx - 0.2] {
+                for (y, h) in [(0.17, 0.2), (y1 - 1.0, 0.12)] {
+                    let (z0, z1) = (out - 0.46, out + 0.06);
+                    m.block(Side::Front, x - 0.26, x + 0.26, y, y + h, z0, z1, trim);
+                }
+            }
             blooms(&mut m, [-hx + 0.6, 2.7, out + 0.1], 1.2, 0.6, 26, 353);
             blooms(&mut m, [-hx + 0.2, 1.6, out + 0.12], 0.35, 1.3, 16, 354);
         }
         _ => {
             balcony(&mut m, 2.05, storey + 0.05, 0.95, 355);
+            // A bench and pots by the door, and washing out to dry.
+            m.bench(Side::Front, 2.05, hz);
+            flowerpot(&mut m, 0.95, hz + 0.1, 3);
+            flowerpot(&mut m, -0.95, hz + 0.1, 4);
+            washing(&mut m, 4.6, hx, 1.7);
             // Bougainvillea climbing the corner and over the door.
             blooms(&mut m, [-hx + 0.5, 1.5, hz + 0.18], 0.6, 1.5, 26, 356);
             blooms(&mut m, [-hx + 1.7, 2.95, hz + 0.2], 1.7, 0.4, 22, 357);
@@ -643,7 +799,9 @@ pub fn villa(shape: u32) -> Mesh {
     }
     // A chimney with a tiled cap.
     let (cx, cy) = (hx * 0.45, wall + if shape == 1 { 2.2 } else { 1.9 });
+    m.mat = MAT_PLASTER;
     m.cuboid([cx - 0.3, wall, -1.1], [cx + 0.3, cy, -0.6], paint);
+    m.mat = MAT_MATT;
     m.cuboid(
         [cx - 0.4, cy, -1.2],
         [cx + 0.4, cy + 0.14, -0.5],
@@ -652,50 +810,218 @@ pub fn villa(shape: u32) -> Mesh {
     m
 }
 
-/// A window with its shutters open: fewer triangles than the farmhouses'
-/// (a village has hundreds), its light warm after dark when `lit`.
-fn pane(m: &mut Mesh, side: Side, u: f32, v: f32, d: f32, lit: bool, shutters: V3) {
+/// A window with louvred shutters, its stone surround and its sill: fewer
+/// triangles than the farmhouses' (a village has hundreds). `light` is
+/// whether it is lit after dark, or none with its shutters closed.
+fn pane(m: &mut Mesh, side: Side, u: f32, v: f32, d: f32, light: Option<bool>, shutters: V3) {
     let (w, h) = (0.45, 1.35);
-    m.panel(
+    let trim = [0.68, 0.65, 0.58];
+    let (a, b) = (u - w - 0.1, u + w + 0.1);
+    m.panel(side, a, b, v - 0.1, v + h + 0.1, d + 0.04, trim);
+    // The sill, and a lintel that throws a little shade.
+    m.block(
         side,
-        u - w - 0.1,
-        u + w + 0.1,
-        v - 0.1,
-        v + h + 0.1,
-        d + 0.04,
-        [0.68, 0.65, 0.58],
+        a - 0.05,
+        b + 0.05,
+        v - 0.16,
+        v - 0.06,
+        d,
+        d + 0.17,
+        trim,
     );
+    m.block(
+        side,
+        a - 0.04,
+        b + 0.04,
+        v + h + 0.06,
+        v + h + 0.17,
+        d,
+        d + 0.11,
+        trim,
+    );
+    let leaf = |m: &mut Mesh, c: f32, half: f32, out: f32| {
+        let (y0, y1) = (v - 0.03, v + h + 0.04);
+        m.panel(
+            side,
+            c - half,
+            c + half,
+            y0,
+            y1,
+            d + out,
+            scale(shutters, 0.8),
+        );
+        let mid = (y0 + y1) / 2.0;
+        m.mat = MAT_LOUVRE;
+        for (p, q) in [(y0 + 0.07, mid - 0.035), (mid + 0.035, y1 - 0.07)] {
+            let r = half - 0.05;
+            m.panel(side, c - r, c + r, p, q, d + out + 0.015, shutters);
+        }
+        m.mat = MAT_MATT;
+    };
+    let Some(lit) = light else {
+        leaf(m, u - w / 2.0, w / 2.0 - 0.01, 0.07);
+        leaf(m, u + w / 2.0, w / 2.0 - 0.01, 0.07);
+        return;
+    };
     m.mat = if lit { MAT_WINDOW } else { MAT_GLOSS };
     m.panel(side, u - w, u + w, v, v + h, d + 0.07, buildings::GLASS);
     m.mat = MAT_MATT;
-    m.panel(
-        side,
-        u - 0.03,
-        u + 0.03,
-        v,
-        v + h,
-        d + 0.1,
-        [0.68, 0.65, 0.58],
-    );
+    // The frame's upright and two bars.
+    m.panel(side, u - 0.03, u + 0.03, v, v + h, d + 0.1, trim);
+    for y in [v + 0.45, v + 0.9] {
+        m.panel(side, u - w, u + w, y - 0.018, y + 0.018, d + 0.09, trim);
+    }
     for s in [-1.0f32, 1.0] {
-        let c = u + s * (w + 0.36);
-        m.panel(
-            side,
-            c - 0.24,
-            c + 0.24,
-            v - 0.05,
-            v + h + 0.05,
-            d + 0.09,
-            shutters,
+        leaf(m, u + s * (w + 0.36), 0.24, 0.09);
+    }
+}
+
+/// A house's front door: panelled, in a stone surround under a round head
+/// with a light in it, a step before it and a lamp beside it.
+fn front_door(m: &mut Mesh, u: f32, d: f32, paint: V3) {
+    let side = Side::Front;
+    let stone = [0.6, 0.53, 0.42];
+    let (w, h) = (0.56, 2.05);
+    let front = d + 0.12;
+    for s in [-1.0f32, 1.0] {
+        let x = u + s * (w + 0.11);
+        m.block(side, x - 0.12, x + 0.12, 0.0, h, d, front, stone);
+    }
+    m.panel(side, u - w, u + w, 0.0, h, d + 0.05, paint);
+    for (y0, y1) in [(0.22, 0.95), (1.08, 1.92)] {
+        for s in [-1.0f32, 1.0] {
+            let x = u + s * 0.27;
+            m.panel(side, x - 0.2, x + 0.2, y0, y1, d + 0.07, scale(paint, 1.5));
+        }
+    }
+    let n = 8;
+    let at = |k: usize, r: f32, z: f32| {
+        let a = k as f32 / n as f32 * TAU / 2.0;
+        [u + a.cos() * r, h + a.sin() * r * 0.8, z]
+    };
+    for k in 0..n {
+        let (p, q) = (at(k, w, front), at(k + 1, w, front));
+        let (r, s) = (at(k + 1, w + 0.22, front), at(k, w + 0.22, front));
+        m.quad(p, s, r, q, scale(stone, 0.9 + 0.2 * (k % 2) as f32));
+        m.mat = MAT_WINDOW;
+        m.tri(
+            [u, h, d + 0.06],
+            at(k, w, d + 0.06),
+            at(k + 1, w, d + 0.06),
+            buildings::GLASS,
+        );
+        m.mat = MAT_MATT;
+    }
+    m.block(side, u - 0.95, u + 0.95, 0.0, 0.16, d, d + 0.55, stone);
+    m.lamp(side, u + 0.95, 2.0, d);
+}
+
+/// A striped awning over a window: `half` its half width, its back edge at
+/// `y` on the front wall at `d`. Its stripes take the tint.
+fn awning(m: &mut Mesh, u: f32, y: f32, d: f32, half: f32) {
+    m.mat = MAT_FABRIC;
+    let n = 7;
+    let (back, front) = (d + 0.05, d + 1.25);
+    for k in 0..n {
+        let x = |k: usize| u + half * (2.0 * k as f32 / n as f32 - 1.0);
+        let (a, b) = (x(k), x(k + 1));
+        let col = if k % 2 == 0 {
+            tinted([0.95; 3])
+        } else {
+            [0.74, 0.71, 0.64]
+        };
+        m.quad(
+            [a, y - 0.5, front],
+            [b, y - 0.5, front],
+            [b, y, back],
+            [a, y, back],
+            col,
+        );
+        m.quad(
+            [a, y - 0.72, front],
+            [b, y - 0.72, front],
+            [b, y - 0.5, front],
+            [a, y - 0.5, front],
+            scale(col, 0.9),
         );
     }
+    m.mat = MAT_MATT;
+}
+
+/// A cafe table with its cloth and two chairs, standing at `p`.
+fn table(m: &mut Mesh, p: V3, seed: u32) {
+    let iron = [0.04, 0.045, 0.05];
+    let o = |x: f32, y: f32, z: f32| add(p, [x, y, z]);
+    m.tube(o(0.0, 0.0, 0.0), o(0.0, 0.72, 0.0), 0.035, 0.035, 4, iron);
+    m.disc(o(0.0, 0.02, 0.0), 0.24, [0.0, 1.0, 0.0], 8, iron);
+    m.mat = MAT_FABRIC;
+    let cloth = [0.72, 0.7, 0.64];
+    m.disc(o(0.0, 0.76, 0.0), 0.42, [0.0, 1.0, 0.0], 10, cloth);
+    m.tube(o(0.0, 0.6, 0.0), o(0.0, 0.76, 0.0), 0.44, 0.42, 10, cloth);
+    m.mat = MAT_MATT;
+    let wood = [[0.09, 0.2, 0.27], [0.36, 0.2, 0.09]][(seed % 2) as usize];
+    for s in [-1.0f32, 1.0] {
+        let x = s * 0.78;
+        let c = |x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32| {
+            (o(x + s * x0, y0, z0), o(x + s * x1, y1, z1))
+        };
+        let mut part = |(a, b): (V3, V3)| {
+            m.cuboid(
+                [a[0].min(b[0]), a[1], a[2]],
+                [a[0].max(b[0]), b[1], b[2]],
+                wood,
+            )
+        };
+        part(c(-0.2, 0.42, -0.2, 0.2, 0.47, 0.2));
+        part(c(0.16, 0.62, -0.2, 0.2, 0.92, 0.2));
+        for z in [-0.18f32, 0.14] {
+            part(c(-0.18, 0.0, z, -0.14, 0.42, z + 0.04));
+            part(c(0.16, 0.0, z, 0.2, 0.9, z + 0.04));
+        }
+    }
+}
+
+/// Washing on a line along a side wall at height `y`, `half` each way.
+fn washing(m: &mut Mesh, y: f32, d: f32, half: f32) {
+    let out = d + 0.42;
+    let side = Side::West;
+    m.block(side, -half, half, y, y + 0.015, out, out + 0.015, [0.5; 3]);
+    for u in [-half, half] {
+        m.block(
+            side,
+            u - 0.02,
+            u + 0.02,
+            y - 0.02,
+            y + 0.02,
+            d,
+            out,
+            [0.05; 3],
+        );
+    }
+    m.mat = MAT_FABRIC;
+    let mut u = -half + 0.12;
+    for k in 0..6u32 {
+        let (w, h) = (0.34 + 0.32 * rnd(347, k, 1), 0.5 + 0.45 * rnd(347, k, 2));
+        if u + w > half {
+            break;
+        }
+        let col = [
+            [0.74, 0.73, 0.7],
+            [0.2, 0.34, 0.5],
+            [0.72, 0.7, 0.62],
+            [0.6, 0.16, 0.12],
+            [0.7, 0.55, 0.22],
+            [0.73, 0.73, 0.72],
+        ][k as usize];
+        m.panel(side, u, u + w, y - h, y, out + 0.01, col);
+        u += w + 0.1;
+    }
+    m.mat = MAT_MATT;
 }
 
 /// A spill of bougainvillea: `n` tufts of magenta and green about `c`,
 /// `w` and `h` either way, close against what is behind it.
 fn blooms(m: &mut Mesh, c: V3, w: f32, h: f32, n: u32, seed: u32) {
-    let was = m.mat;
-    m.mat = MAT_LEAF;
     for k in 0..n {
         let q = |i: u32| rnd(seed, k, i);
         let p = [
@@ -703,15 +1029,55 @@ fn blooms(m: &mut Mesh, c: V3, w: f32, h: f32, n: u32, seed: u32) {
             c[1] + h * (2.0 * q(2) - 1.0) * (1.0 - 0.3 * q(3)),
             c[2] + 0.12 * (q(4) - 0.5),
         ];
-        let r = 0.16 + 0.12 * q(5);
-        let col = if q(6) < 0.3 {
-            [0.06, 0.13, 0.035]
+        let col = scale([0.56, 0.05, 0.26], 0.75 + 0.5 * q(7));
+        tuft(m, p, 0.19 + 0.1 * q(5), 18, col, 0.3, seed + k);
+    }
+}
+
+/// A loose ball of `n` small leaves and flowers `r` across the middle, a
+/// `green` part of them leaves and the rest `col`.
+fn tuft(m: &mut Mesh, c: V3, r: f32, n: u32, col: V3, green: f32, seed: u32) {
+    let was = m.mat;
+    m.mat = MAT_LEAF;
+    for k in 0..n {
+        let q = |i: u32| rnd(seed + 7000, k, i);
+        let y = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
+        let a = k as f32 * 2.399_963 + q(1);
+        let s = (1.0 - y * y).sqrt();
+        let d = [a.cos() * s, y, a.sin() * s];
+        let p = add(c, scale(d, r * (0.55 + 0.45 * q(2))));
+        // Lying across the ball, tipped every way.
+        let side = norm(add(cross(d, [0.3, 0.9, 0.2]), scale(d, 0.8 * (q(3) - 0.5))));
+        let up = norm(add(cross(side, d), scale(d, 0.8 * (q(4) - 0.5))));
+        let l = r * (0.42 + 0.25 * q(5));
+        let t = if q(6) < green {
+            scale([0.06, 0.13, 0.035], 0.7 + 0.7 * q(7))
         } else {
-            scale([0.56, 0.05, 0.26], 0.75 + 0.5 * q(7))
+            scale(col, 0.75 + 0.5 * q(7))
         };
-        m.boulder(p, [r, r * 0.85, r * 0.7], 2, 5, col, seed + k);
+        let n = norm(add(d, [0.0, 0.25, 0.0]));
+        m.push(add(p, scale(side, -l)), n, t);
+        m.push(add(p, scale(side, l)), n, t);
+        m.push(add(p, scale(up, 1.5 * l)), n, scale(t, 1.2));
     }
     m.mat = was;
+}
+
+/// A clay pot of geraniums at `u` along the front and `d` out.
+fn flowerpot(m: &mut Mesh, u: f32, d: f32, seed: u32) {
+    let z = d + 0.4;
+    m.tube([u, 0.0, z], [u, 0.4, z], 0.17, 0.25, 9, [0.45, 0.2, 0.11]);
+    m.tube([u, 0.38, z], [u, 0.47, z], 0.29, 0.29, 9, [0.5, 0.24, 0.14]);
+    m.disc([u, 0.44, z], 0.27, [0.0, 1.0, 0.0], 9, [0.07, 0.05, 0.035]);
+    for k in 0..3 {
+        let a = k as f32 * 2.1 + seed as f32;
+        let c = [
+            u + 0.12 * a.cos(),
+            0.62 + 0.09 * k as f32,
+            z + 0.12 * a.sin(),
+        ];
+        tuft(m, c, 0.24, 26, [0.55, 0.05, 0.04], 0.72, seed * 5 + k);
+    }
 }
 
 /// The village church: a plain whitewashed nave with a round window, and
@@ -726,7 +1092,9 @@ pub fn church() -> Mesh {
         [hx + 0.1, 0.5, hz + 0.1],
         [0.38, 0.34, 0.28],
     );
+    m.mat = MAT_PLASTER;
     m.cuboid([-hx, 0.5, -hz], [hx, wall, hz], wash);
+    m.mat = MAT_MATT;
     // The gabled front, taller than the roof behind it.
     let front = hz + 0.02;
     m.block(
@@ -753,6 +1121,7 @@ pub fn church() -> Mesh {
             };
             let (a, b) = (at(k), at(k + 1));
             let c = scale(TERRACOTTA, 0.85 + 0.3 * rnd(361, k as u32, s as i32 as u32));
+            m.mat = MAT_TILES;
             m.quad(
                 [a[0], a[1], -hz - 0.3],
                 [a[0], a[1], hz + 0.1],
@@ -760,6 +1129,7 @@ pub fn church() -> Mesh {
                 [b[0], b[1], -hz - 0.3],
                 c,
             );
+            m.mat = MAT_MATT;
         }
     }
     m.tri(
@@ -799,7 +1169,9 @@ pub fn church() -> Mesh {
     let body = |m: &mut Mesh, y0: f32, y1: f32, r: f32, c: V3| {
         m.cuboid([tx - r, y0, tz - r], [tx + r, y1, tz + r], c);
     };
+    m.mat = MAT_PLASTER;
     body(&mut m, -FOOTING, 13.0, t, wash);
+    m.mat = MAT_MATT;
     for y in [4.4f32, 8.8, 13.0] {
         body(&mut m, y, y + 0.28, t + 0.16, trim);
     }
@@ -828,6 +1200,7 @@ pub fn church() -> Mesh {
         [tx + r, 16.55, tz - r],
         [tx - r, 16.55, tz - r],
     ];
+    m.mat = MAT_TILES;
     for k in 0..4 {
         m.tri(
             c[k],
@@ -836,6 +1209,7 @@ pub fn church() -> Mesh {
             scale(TERRACOTTA, 0.9 + 0.1 * (k % 2) as f32),
         );
     }
+    m.mat = MAT_MATT;
     m.cuboid(
         [tx - 0.05, 19.3, tz - 0.05],
         [tx + 0.05, 20.7, tz + 0.05],
@@ -885,125 +1259,420 @@ pub fn street_lamp() -> Mesh {
 /// How high the lighthouse's light stands (m).
 pub const LIGHT_AT: f32 = 25.4;
 
-/// The lighthouse: a white tower banded in red, its gallery and lantern
-/// room, and the keepers' low house at its foot behind a white wall.
+/// The lighthouse: a tower banded in red and white on a foot of dressed
+/// stone, its doorway and stair windows, the gallery on its brackets, the
+/// lantern with its lens behind diagonal glazing, and round it the keepers'
+/// yard: their house, a walled terrace, and a flight of steps.
 pub fn lighthouse() -> Mesh {
     let mut m = Mesh::default();
     let red = [0.5, 0.035, 0.025];
     let white = [0.78, 0.77, 0.73];
-    // The rock it stands on, levelled off.
-    m.tube(
-        [0.0, -7.0, 0.0],
-        [0.0, 0.3, 0.0],
-        5.6,
-        4.6,
-        18,
-        [0.42, 0.38, 0.31],
-    );
-    m.disc([0.0, 0.3, 0.0], 4.6, [0.0, 1.0, 0.0], 18, [0.5, 0.46, 0.38]);
+    let stone = [0.52, 0.46, 0.36];
+    let iron = [0.05, 0.05, 0.055];
+    // A point at angle `a`, `r` out from the tower's middle and `y` up.
+    let round = |a: f32, r: f32, y: f32| [a.cos() * r, y, a.sin() * r];
+    // The rock it stands on, faced with stone, and its paved top.
+    m.mat = MAT_STONE;
+    m.tube([0.0, -7.0, 0.0], [0.0, 0.3, 0.0], 6.6, 5.8, 24, stone);
+    m.disc([0.0, 0.3, 0.0], 5.8, [0.0, 1.0, 0.0], 24, stone);
+    m.mat = MAT_MATT;
+    // The yard's low wall and its coping, open towards the house.
+    for k in 0..24 {
+        let (a, b) = (k as f32 / 24.0 * TAU, (k + 1) as f32 / 24.0 * TAU);
+        if (10..14).contains(&k) {
+            continue;
+        }
+        m.mat = MAT_PAINTED;
+        for (r, flip) in [(5.75f32, false), (5.45, true)] {
+            let (p, q) = (round(a, r, 0.3), round(b, r, 0.3));
+            let (s, t) = (round(b, r, 1.15), round(a, r, 1.15));
+            if flip {
+                m.quad(p, q, s, t, WHITEWASH);
+            } else {
+                m.quad(q, p, t, s, WHITEWASH);
+            }
+        }
+        m.mat = MAT_MATT;
+        let c = scale(stone, 1.1);
+        let top = 1.27;
+        m.quad(
+            round(a, 5.4, top),
+            round(b, 5.4, top),
+            round(b, 5.82, top),
+            round(a, 5.82, top),
+            c,
+        );
+        m.quad(
+            round(b, 5.82, 1.13),
+            round(a, 5.82, 1.13),
+            round(a, 5.82, top),
+            round(b, 5.82, top),
+            c,
+        );
+    }
     let r = |y: f32| 3.0 - 1.15 * (y / 23.0) + 0.5 * (1.0 - (y / 3.0).min(1.0)).powi(2);
-    let marks = [0.3, 1.2, 2.4, 6.4, 10.4, 14.4, 18.4, 22.6];
+    // Its foot: courses of dressed blocks, each stone a shade of its own.
+    for c in 0..5 {
+        let (y0, y1) = (0.3 + 0.42 * c as f32, 0.3 + 0.42 * (c + 1) as f32);
+        let n = 16;
+        for k in 0..n {
+            let a = |k: usize, by: f32| ((k as f32) + 0.5 * (c % 2) as f32 + by) / n as f32 * TAU;
+            let col = scale(stone, 0.78 + 0.42 * rnd(405, c as u32, k as u32));
+            let (a0, a1) = (a(k, 0.035), a(k + 1, -0.035));
+            let am = (a0 + a1) / 2.0;
+            let (p0, p1) = (r(y0) + 0.1, r(y1) + 0.1);
+            for (s, t) in [(a0, am), (am, a1)] {
+                m.quad(
+                    round(t, p0, y0 + 0.03),
+                    round(s, p0, y0 + 0.03),
+                    round(s, p1, y1),
+                    round(t, p1, y1),
+                    col,
+                );
+            }
+        }
+        m.tube(
+            [0.0, y0, 0.0],
+            [0.0, y1, 0.0],
+            r(y0) + 0.05,
+            r(y1) + 0.05,
+            32,
+            scale(stone, 0.4),
+        );
+    }
+    m.tube(
+        [0.0, 2.4, 0.0],
+        [0.0, 2.62, 0.0],
+        r(2.4) + 0.2,
+        r(2.6) + 0.12,
+        32,
+        scale(stone, 1.2),
+    );
+    // The tower, painted, with an edge standing proud between the bands.
+    m.mat = MAT_PAINTED;
+    let marks = [2.4f32, 6.4, 10.4, 14.4, 18.4, 21.6];
     for (k, w) in marks.windows(2).enumerate() {
-        let col = if k >= 2 && k % 2 == 1 { red } else { white };
+        let col = if k % 2 == 1 { red } else { white };
         m.tube(
             [0.0, w[0], 0.0],
             [0.0, w[1], 0.0],
             r(w[0]),
             r(w[1]),
-            22,
+            32,
             col,
         );
     }
-    // Windows up the stair, and the door.
-    m.mat = MAT_WINDOW;
-    for (k, y) in [5.0f32, 9.0, 13.0, 17.0].into_iter().enumerate() {
-        let a = k as f32 * 1.9 + 0.4;
-        let c = [a.cos() * r(y), y, a.sin() * r(y)];
-        let (ux, uz) = (-a.sin() * 0.3, a.cos() * 0.3);
-        let o = [a.cos() * 0.12, 0.0, a.sin() * 0.12];
-        let p = |s: f32, dy: f32| add(add(c, o), [s * ux, dy, s * uz]);
+    m.mat = MAT_MATT;
+    for &y in &marks[1..5] {
+        m.tube(
+            [0.0, y - 0.09, 0.0],
+            [0.0, y + 0.09, 0.0],
+            r(y) + 0.06,
+            r(y) + 0.06,
+            32,
+            white,
+        );
+    }
+    // A thing set on the tower's side at angle `a`: from `w0` to `w1`
+    // across, `y0` to `y1` up, standing `d0` to `d1` out from its face.
+    let set = |m: &mut Mesh,
+               a: f32,
+               (w0, w1): (f32, f32),
+               (y0, y1): (f32, f32),
+               (d0, d1): (f32, f32),
+               col: V3| {
+        let base = r((y0 + y1) / 2.0);
+        let p = |w: f32, y: f32, d: f32| {
+            let out = base + d;
+            [a.cos() * out - a.sin() * w, y, a.sin() * out + a.cos() * w]
+        };
         m.quad(
-            p(-1.0, 0.0),
-            p(1.0, 0.0),
-            p(1.0, 1.1),
-            p(-1.0, 1.1),
+            p(w0, y0, d1),
+            p(w0, y1, d1),
+            p(w1, y1, d1),
+            p(w1, y0, d1),
+            col,
+        );
+        if d1 - d0 > 0.03 {
+            for w in [w0, w1] {
+                m.quad(p(w, y0, d0), p(w, y0, d1), p(w, y1, d1), p(w, y1, d0), col);
+            }
+            for y in [y0, y1] {
+                m.quad(p(w0, y, d0), p(w0, y, d1), p(w1, y, d1), p(w1, y, d0), col);
+            }
+        }
+    };
+    // Windows up the stair, winding round, each in its surround.
+    for k in 0..7 {
+        let y = 4.6 + 2.3 * k as f32;
+        let a = k as f32 * 1.35 + 0.5;
+        let frame = scale(stone, 1.25);
+        set(
+            &mut m,
+            a,
+            (-0.52, 0.52),
+            (y - 0.2, y - 0.04),
+            (-0.2, 0.26),
+            frame,
+        );
+        set(
+            &mut m,
+            a,
+            (-0.46, 0.46),
+            (y + 1.2, y + 1.38),
+            (-0.2, 0.2),
+            frame,
+        );
+        for s in [-1.0f32, 1.0] {
+            let w = (s * 0.38 - 0.08, s * 0.38 + 0.08);
+            set(&mut m, a, w, (y - 0.04, y + 1.2), (-0.2, 0.15), frame);
+        }
+        m.mat = MAT_WINDOW;
+        set(
+            &mut m,
+            a,
+            (-0.32, 0.32),
+            (y, y + 1.2),
+            (0.0, 0.07),
             [0.04, 0.05, 0.07],
+        );
+        m.mat = MAT_MATT;
+        set(&mut m, a, (-0.02, 0.02), (y, y + 1.2), (0.0, 0.09), white);
+        set(
+            &mut m,
+            a,
+            (-0.32, 0.32),
+            (y + 0.58, y + 0.62),
+            (0.0, 0.09),
+            white,
+        );
+    }
+    // The doorway, towards the land (-z) and the yard, up three steps.
+    let land = -TAU / 4.0;
+    for k in 0..3 {
+        let (y, d) = (0.3 + 0.18 * k as f32, 1.7 - 0.4 * k as f32);
+        set(
+            &mut m,
+            land,
+            (-1.1, 1.1),
+            (y, y + 0.18),
+            (-0.6, d),
+            scale(stone, 1.15),
+        );
+    }
+    for s in [-1.0f32, 1.0] {
+        let w = (s * 0.8 - 0.2, s * 0.8 + 0.2);
+        set(&mut m, land, w, (0.8, 3.1), (-0.5, 0.5), scale(stone, 1.2));
+    }
+    set(
+        &mut m,
+        land,
+        (-1.2, 1.2),
+        (3.1, 3.45),
+        (-0.5, 0.68),
+        scale(stone, 1.3),
+    );
+    set(
+        &mut m,
+        land,
+        (-0.62, 0.62),
+        (0.8, 3.1),
+        (0.0, 0.3),
+        [0.05, 0.13, 0.24],
+    );
+    set(
+        &mut m,
+        land,
+        (-0.03, 0.03),
+        (0.85, 3.05),
+        (0.0, 0.33),
+        [0.02, 0.05, 0.1],
+    );
+    // The gallery: a flare, brackets under it, its floor and two rails.
+    m.mat = MAT_PAINTED;
+    m.tube([0.0, 21.6, 0.0], [0.0, 22.9, 0.0], r(21.6), 2.35, 32, white);
+    m.mat = MAT_MATT;
+    m.tube([0.0, 21.5, 0.0], [0.0, 21.72, 0.0], 2.1, 2.1, 32, red);
+    for k in 0..16 {
+        let a = k as f32 / 16.0 * TAU;
+        let (s, c) = (a.sin() * 0.1, a.cos() * 0.1);
+        let p = |r: f32, y: f32, w: f32| [a.cos() * r - s * w, y, a.sin() * r + c * w];
+        for w in [-1.0f32, 1.0] {
+            m.tri(p(1.95, 21.8, w), p(2.95, 23.0, w), p(1.95, 23.0, w), white);
+        }
+        m.quad(
+            p(2.95, 23.0, -1.0),
+            p(2.95, 23.0, 1.0),
+            p(1.95, 21.8, 1.0),
+            p(1.95, 21.8, -1.0),
+            white,
+        );
+    }
+    m.disc(
+        [0.0, 23.0, 0.0],
+        3.1,
+        [0.0, -1.0, 0.0],
+        32,
+        [0.5, 0.48, 0.44],
+    );
+    m.tube([0.0, 23.0, 0.0], [0.0, 23.25, 0.0], 3.1, 3.1, 32, red);
+    m.disc(
+        [0.0, 23.25, 0.0],
+        3.1,
+        [0.0, 1.0, 0.0],
+        32,
+        [0.4, 0.38, 0.35],
+    );
+    for k in 0..32 {
+        let a = |k: i32| k as f32 / 32.0 * TAU;
+        let post = if k % 4 == 0 { 0.045 } else { 0.018 };
+        m.tube(
+            round(a(k), 3.0, 23.25),
+            round(a(k), 3.0, 24.35),
+            post,
+            post,
+            4,
+            white,
+        );
+        for (y, w) in [(24.35f32, 0.04f32), (23.8, 0.02)] {
+            m.tube(round(a(k), 3.0, y), round(a(k + 1), 3.0, y), w, w, 4, white);
+        }
+    }
+    // The lantern room: its wall, the lens in brass rings, the diagonal
+    // bars of its glazing, and over it the dome.
+    m.tube([0.0, 23.25, 0.0], [0.0, 24.2, 0.0], 1.6, 1.6, 20, red);
+    m.tube([0.0, 24.12, 0.0], [0.0, 24.26, 0.0], 1.72, 1.72, 20, white);
+    m.disc([0.0, 24.26, 0.0], 1.72, [0.0, 1.0, 0.0], 20, white);
+    let lens = [
+        (24.35f32, 0.62f32),
+        (24.75, 0.95),
+        (25.4, 1.1),
+        (26.05, 0.95),
+        (26.45, 0.62),
+    ];
+    for w in lens.windows(2) {
+        m.mat = MAT_LAMP;
+        m.tube(
+            [0.0, w[0].0, 0.0],
+            [0.0, w[1].0, 0.0],
+            w[0].1,
+            w[1].1,
+            16,
+            [0.46, 0.38, 0.22],
+        );
+        m.mat = MAT_GLOSS;
+        let y = w[1].0;
+        m.tube(
+            [0.0, y - 0.04, 0.0],
+            [0.0, y + 0.04, 0.0],
+            w[1].1 + 0.03,
+            w[1].1 + 0.03,
+            16,
+            [0.42, 0.26, 0.08],
         );
     }
     m.mat = MAT_MATT;
-    // The gallery on its flare, with its railing.
-    m.tube([0.0, 21.9, 0.0], [0.0, 23.0, 0.0], 1.9, 3.0, 22, white);
-    m.tube(
-        [0.0, 23.0, 0.0],
-        [0.0, 23.25, 0.0],
-        3.05,
-        3.05,
-        22,
-        [0.62, 0.6, 0.55],
-    );
-    m.disc(
-        [0.0, 23.25, 0.0],
-        3.05,
-        [0.0, 1.0, 0.0],
-        22,
-        [0.4, 0.38, 0.35],
-    );
-    for k in 0..22 {
-        let at = |k: i32, y: f32| {
-            let a = k as f32 / 22.0 * TAU;
-            [a.cos() * 2.95, y, a.sin() * 2.95]
-        };
-        m.tube(at(k, 23.25), at(k, 24.3), 0.03, 0.03, 3, red);
-        m.tube(at(k, 24.3), at(k + 1, 24.3), 0.035, 0.035, 3, red);
-    }
-    // The lantern room: glass round the lamp under a red dome.
-    m.tube([0.0, 23.25, 0.0], [0.0, 24.2, 0.0], 1.55, 1.55, 16, white);
-    m.mat = MAT_GLOSS;
-    m.tube(
-        [0.0, 24.2, 0.0],
-        [0.0, 26.5, 0.0],
-        1.42,
-        1.42,
-        16,
-        [0.1, 0.14, 0.17],
-    );
-    m.mat = MAT_LAMP;
-    m.tube(
-        [0.0, 24.5, 0.0],
-        [0.0, 26.2, 0.0],
-        1.46,
-        1.46,
-        16,
-        [0.42, 0.33, 0.17],
-    );
-    m.mat = MAT_MATT;
-    for k in 0..8 {
-        let a = k as f32 / 8.0 * TAU;
-        let (x, z) = (a.cos() * 1.5, a.sin() * 1.5);
-        m.tube([x, 24.2, z], [x, 26.5, z], 0.05, 0.05, 4, red);
-    }
-    m.tube([0.0, 26.5, 0.0], [0.0, 26.7, 0.0], 1.85, 1.8, 18, red);
-    m.tube([0.0, 26.7, 0.0], [0.0, 27.5, 0.0], 1.75, 1.15, 18, red);
-    m.tube([0.0, 27.5, 0.0], [0.0, 28.0, 0.0], 1.15, 0.25, 18, red);
-    m.tube(
-        [0.0, 28.0, 0.0],
-        [0.0, 29.6, 0.0],
-        0.1,
-        0.02,
-        5,
-        [0.05, 0.05, 0.05],
-    );
-    // The keepers' house, joined to the tower.
-    let mut house = Mesh::default();
-    house.cuboid([-5.5, -6.0, -2.9], [5.5, 0.3, 2.9], [0.4, 0.36, 0.3]);
-    house.cuboid([-5.2, 0.3, -2.6], [5.2, 3.4, 2.6], WHITEWASH);
-    tiled_roof(&mut house, (5.2, 2.6), 3.4, 1.3);
-    for side in [Side::Front, Side::Back] {
-        for u in [-3.6f32, -1.2, 1.2, 3.6] {
-            pane(&mut house, side, u, 1.1, 2.6, true, [0.06, 0.14, 0.26]);
+    let n = 12;
+    for k in 0..n {
+        let a = |k: f32| k / n as f32 * TAU;
+        let k = k as f32;
+        for (from, to) in [(k, k + 1.0), (k + 1.0, k)] {
+            for (y0, y1, f0, f1) in [(24.26f32, 25.4f32, 0.0f32, 0.5f32), (25.4, 26.55, 0.5, 1.0)] {
+                let at = |f: f32, y: f32| round(a(from + (to - from) * f), 1.56, y);
+                m.tube(at(f0, y0), at(f1, y1), 0.028, 0.028, 3, white);
+            }
         }
     }
-    m.append(&house, [-8.2, 0.0, 0.0], 0.0);
+    for y in [25.4f32, 26.5] {
+        m.tube(
+            [0.0, y - 0.05, 0.0],
+            [0.0, y + 0.05, 0.0],
+            1.62,
+            1.62,
+            20,
+            white,
+        );
+    }
+    m.disc(
+        [0.0, 26.54, 0.0],
+        1.95,
+        [0.0, -1.0, 0.0],
+        20,
+        scale(white, 0.6),
+    );
+    m.tube([0.0, 26.54, 0.0], [0.0, 26.74, 0.0], 1.95, 1.9, 20, white);
+    let dome: Vec<(f32, f32)> = (0..=6)
+        .map(|k| {
+            let t = k as f32 / 6.0 * TAU / 4.0;
+            (26.74 + 1.35 * t.sin(), 1.8 * t.cos() + 0.16 * t.sin())
+        })
+        .collect();
+    for w in dome.windows(2) {
+        m.mat = MAT_GLOSS;
+        m.tube(
+            [0.0, w[0].0, 0.0],
+            [0.0, w[1].0, 0.0],
+            w[0].1,
+            w[1].1,
+            24,
+            red,
+        );
+        m.mat = MAT_MATT;
+        // The dome's ribs.
+        for k in 0..8 {
+            let a = k as f32 / 8.0 * TAU;
+            m.tube(
+                round(a, w[0].1 + 0.02, w[0].0),
+                round(a, w[1].1 + 0.02, w[1].0),
+                0.035,
+                0.035,
+                3,
+                scale(red, 0.6),
+            );
+        }
+    }
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    m.tube([0.0, 28.05, 0.0], [0.0, 28.25, 0.0], 0.2, 0.2, 10, red);
+    m.ellipsoid_in([0.0, 28.42, 0.0], axes, [0.27, 0.24, 0.27], 5, 10, red);
+    m.tube([0.0, 28.6, 0.0], [0.0, 30.6, 0.0], 0.05, 0.015, 5, iron);
+    // The wind vane.
+    m.cuboid([-0.6, 29.55, -0.02], [0.6, 29.6, 0.02], iron);
+    m.tri(
+        [0.6, 29.42, 0.0],
+        [0.95, 29.575, 0.0],
+        [0.6, 29.73, 0.0],
+        iron,
+    );
+    m.quad(
+        [-0.75, 29.35, 0.0],
+        [-0.4, 29.5, 0.0],
+        [-0.4, 29.65, 0.0],
+        [-0.75, 29.8, 0.0],
+        iron,
+    );
+    // The keepers' house, across the yard.
+    let mut house = Mesh {
+        mat: MAT_STONE,
+        ..Default::default()
+    };
+    house.cuboid([-5.5, -6.0, -2.9], [5.5, 0.3, 2.9], stone);
+    house.mat = MAT_PLASTER;
+    house.cuboid([-5.2, 0.3, -2.6], [5.2, 3.4, 2.6], WHITEWASH);
+    house.cuboid([2.6, 3.4, -0.5], [3.4, 5.3, 0.4], WHITEWASH);
+    house.mat = MAT_MATT;
+    house.cuboid([2.5, 5.3, -0.6], [3.5, 5.45, 0.5], TERRACOTTA);
+    tiled_roof(&mut house, (5.2, 2.6), 3.4, 1.3);
+    let blue = [0.06, 0.14, 0.26];
+    // A blue band round its foot, as seamen's houses have.
+    house.cuboid([-5.24, 0.3, -2.64], [5.24, 0.85, 2.64], blue);
+    for side in [Side::Front, Side::Back] {
+        for (k, u) in [-3.6f32, -1.3, 1.3, 3.6].into_iter().enumerate() {
+            let light = if k == 3 { None } else { Some(true) };
+            pane(&mut house, side, u, 1.15, 2.6, light, blue);
+        }
+        house.bench(side, 0.0, 2.6);
+    }
+    m.append(&house, [-10.8, 0.0, 0.0], 0.0);
     m
 }
 
@@ -1159,17 +1828,9 @@ pub fn arch(detail: bool) -> Mesh {
         [c[0] + (p[0] - c[0]) * bed, y, p[2] * bed]
     };
     sheet(&mut m, (nu, nv), true, false, at, |_, _, p, n| {
-        rock_colour(p, n, seed, 30.0)
+        // (Too narrow and dry a span for anything to grow on.)
+        rock_colour(p, n, seed, 200.0)
     });
-    for k in 0..5 {
-        let q = |n: u32| rnd(seed + 9, k, n);
-        let foot = [
-            -13.0 + 6.0 * k as f32 + 2.0 * q(1),
-            28.0,
-            4.0 * (q(2) - 0.5),
-        ];
-        small_pine(&mut m, foot, 3.5 + 2.5 * q(3), detail, seed + 30 + k);
-    }
     m
 }
 

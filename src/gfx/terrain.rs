@@ -1431,6 +1431,29 @@ impl RouteGeo {
         for (s, d) in samples.iter_mut().zip(&drop) {
             s.h -= d;
         }
+        // The coast's villages are paved between their houses: there the
+        // forest is below nought, down to -1.
+        if self.route.scenery.spec().buildings == Buildings::Riviera {
+            for &(px, pz, _, r) in &self.pads {
+                let (full, none) = (r + 2.5, r + 10.0);
+                let (ci, cj) = ((px - x0) / cell + 1.0, (pz - z0) / cell + 1.0);
+                let k = none / cell;
+                let span = |c: f64| {
+                    let from = (c - k).ceil().max(0.0) as usize;
+                    from..((c + k).floor() + 1.0).clamp(0.0, m as f64) as usize
+                };
+                for j in span(cj) {
+                    for i in span(ci) {
+                        let off = (i as f64 - ci).hypot(j as f64 - cj) * cell;
+                        let paved = 1.0 - smoothstep(full, none, off);
+                        let s: &mut Sample = &mut samples[j * m + i];
+                        if paved > 0.0 {
+                            s.forest = s.forest.min(-paved);
+                        }
+                    }
+                }
+            }
+        }
         let at = |i: usize, j: usize| &samples[j * m + i];
         let verts = by_rows(n, threads, |j| {
             let mut row = Vec::with_capacity(n * TERRAIN_STRIDE);

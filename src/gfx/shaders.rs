@@ -709,6 +709,21 @@ void main() {
     // Forest floor: needles, moss and leaf litter.
     vec3 floor_col = mix(vec3(0.03, 0.06, 0.018), vec3(0.075, 0.06, 0.03), n2) * (0.8 + 0.4 * n3);
     col = mix(col, floor_col, smoothstep(0.15, 0.55, v_forest));
+    if (v_forest < 0.0) {
+        // The coast's villages: worn flagstones between the houses, weeds
+        // in the joints, giving way raggedly to the grass.
+        float paved = smoothstep(0.32, 0.5, -v_forest + 0.45 * (n2 - 0.5));
+        if (paved > 0.0) {
+            vec2 q = mat2(0.86, 0.5, -0.5, 0.86) * w / vec2(0.95, 0.62);
+            q.x += 0.5 * mod(floor(q.y), 2.0) + 0.22 * hash12(vec2(floor(q.y), 4.0));
+            vec2 e = (0.5 - abs(fract(q) - 0.5)) * vec2(0.95, 0.62);
+            float close = 1.0 - smoothstep(25.0, 90.0, dcam);
+            float joint = (1.0 - smoothstep(0.02, 0.06, min(e.x, e.y) + 0.03 * (n4 - 0.5))) * close;
+            vec3 flag = mix(vec3(0.47, 0.4, 0.3), vec3(0.36, 0.31, 0.25), n1);
+            flag *= (0.72 + 0.4 * n2 + 0.16 * n4) * (1.0 + 0.34 * (hash12(floor(q)) - 0.5) * close);
+            col = mix(col, mix(flag, vec3(0.13, 0.13, 0.06), joint * 0.75), paved);
+        }
+    }
     // Rock on steep slopes, in tilted layers.
     float rock = smoothstep(0.8, 0.62, n.y);
     float ribs = 0.5;
@@ -1270,7 +1285,7 @@ void main() {
 }
 "#;
 
-/// Materials (`a_mat`): 0 matt, 0.25 rock, 1 window (lit at night), 1.25 paper screen
+/// Materials (`a_mat`): 0 matt, 0.15 roof tiles, 0.25 rock, 0.32 a tower's paint, 0.35 plaster, 0.45 shutters, 1 window (lit at night), 1.25 paper screen
 /// (lit at night, matt by day), 2 lamp, 2.9 a bike's lacquered paint,
 /// 3 glossy, 3.25 polished metal,
 /// 4 reflector, 5 leaves, 7 fabric, 8 smoke.
@@ -1331,19 +1346,77 @@ void main() {
     } else
 #else
     if (v_mat > 0.1 && v_mat < 0.5) {
-        // The coast's limestone: beds a metre or two thick with dark joints
-        // between them, broken by cracks, rough close to.
+        // The coast's stone, tiles, plaster and shutters. Their patterns
+        // are laid on the face, across it (in the world, so they stay put
+        // when the land's window moves on) and up it.
         float dcam = length(v_pos - u_cam);
-        float detail = 1.0 - smoothstep(90.0, 480.0, dcam);
-        if (detail > 0.0) {
-            vec2 fc = abs(n.x) > abs(n.z) ? vec2(v_pos.z, v_pos.y) : vec2(v_pos.x, v_pos.y);
-            float warp = vnoise(fc * vec2(0.09, 0.2));
-            float bed = vnoise(vec2(fc.x * 0.05, fc.y * 0.85 + warp * 2.0));
-            float grain = vnoise(fc * vec2(0.8, 1.5)) * 0.6 + vnoise(fc * 3.7) * 0.4;
-            float crack = smoothstep(0.07, 0.0, abs(vnoise(fc * vec2(0.42, 0.13) + 7.0) - 0.5));
-            float wall = 1.0 - smoothstep(0.55, 0.8, n.y);
-            col *= 1.0 + detail * ((0.75 * (bed - 0.5) - 0.35 * crack) * wall + 0.55 * (grain - 0.5));
-            n = normalize(n + (vec3(grain, bed, vnoise(fc.yx * 1.1)) - 0.5) * vec3(0.5, 0.7, 0.5) * detail);
+        vec2 w = world_xz(v_pos);
+        vec2 fc = vec2(abs(n.x) > abs(n.z) ? w.y : w.x, v_pos.y);
+        if (v_mat < 0.2) {
+            // Barrel tiles: ridges running up the slope, each tile a shade
+            // of its own, dark in the channels between them.
+            float detail = 1.0 - smoothstep(35.0, 110.0, dcam);
+            float old = vnoise(w * 0.6) * 0.6 + vnoise(w * 2.3) * 0.4;
+            col *= 0.72 + 0.56 * old;
+            float fl = length(n.xz);
+            if (detail > 0.0 && fl > 0.05) {
+                vec2 t = vec2(-n.z, n.x) / fl;
+                float u = dot(w, vec2(t.x, -t.y)) / 0.3;
+                float row = v_pos.y / (0.36 * fl);
+                float ridge = cos(u * 6.2832);
+                float own = hash12(floor(vec2(u + 0.5, row)));
+                float lip = smoothstep(0.0, 0.16, fract(row));
+                col *= 1.0 + detail * ((own - 0.5) * 0.6 + 0.3 * ridge - 0.12 - 0.4 * (1.0 - lip));
+                n = normalize(n - vec3(t.x, 0.0, t.y) * sin(u * 6.2832) * 0.55 * detail);
+            }
+        } else if (v_mat < 0.3) {
+            // Limestone: beds a metre or two thick with dark joints between
+            // them, broken by cracks, rough close to.
+            float detail = 1.0 - smoothstep(90.0, 480.0, dcam);
+            if (detail > 0.0) {
+                float warp = vnoise(fc * vec2(0.09, 0.2));
+                float bed = vnoise(vec2(fc.x * 0.05, fc.y * 0.85 + warp * 2.0));
+                float grain = vnoise(fc * vec2(0.8, 1.5)) * 0.6 + vnoise(fc * 3.7) * 0.4;
+                float crack = smoothstep(0.07, 0.0, abs(vnoise(fc * vec2(0.42, 0.13) + 7.0) - 0.5));
+                float wall = 1.0 - smoothstep(0.55, 0.8, n.y);
+                col *= 1.0 + detail * ((0.75 * (bed - 0.5) - 0.35 * crack) * wall + 0.55 * (grain - 0.5));
+                n = normalize(n + (vec3(grain, bed, vnoise(fc.yx * 1.1)) - 0.5) * vec3(0.5, 0.7, 0.5) * detail);
+            }
+        } else if (v_mat < 0.4) {
+            // Painted plaster: faded in patches, streaked by the rain, damp
+            // at its foot, and here and there fallen from the stones.
+            float detail = 1.0 - smoothstep(60.0, 200.0, dcam);
+            // (Round a tower, along one line across the world: no seam.)
+            bool tower = v_mat < 0.335;
+            if (tower) fc.x = 0.8 * (w.x + 0.7 * w.y);
+            float big = vnoise(fc * vec2(0.4, 0.55));
+            float streak = vnoise(vec2(fc.x * 2.1, fc.y * 0.2));
+            col *= 1.0 + 0.3 * (big - 0.5) + 0.26 * (streak - 0.5) * (0.4 + 0.6 * detail);
+            float damp = 1.0 - smoothstep(0.3, 1.2 + 1.8 * streak, v_h);
+            col = mix(col, col * vec3(0.66, 0.6, 0.5), damp * 0.7);
+            if (detail > 0.0) {
+                float grain = vnoise(fc * 5.0) * 0.6 + vnoise(fc * 13.0) * 0.4;
+                float off = vnoise(fc * 0.75 + 11.0) * 0.62 + vnoise(fc * 2.6 + 3.0) * 0.38 + 0.07 * damp;
+                float bare = tower ? 0.0 : smoothstep(0.75, 0.765, off) * detail;
+                col *= 1.0 + 0.2 * (grain - 0.5) * detail;
+                // The broken edge of the plaster, in shadow.
+                col *= 1.0 - 0.3 * smoothstep(0.72, 0.75, off) * (tower ? 0.0 : 1.0 - bare) * detail;
+                if (bare > 0.0) {
+                    vec2 q = fc / vec2(0.52, 0.27);
+                    q.x += 0.5 * mod(floor(q.y), 2.0);
+                    vec2 e = abs(fract(q) - 0.5);
+                    float joint = max(smoothstep(0.43, 0.48, e.x), smoothstep(0.38, 0.46, e.y));
+                    vec3 rubble = vec3(0.4, 0.32, 0.22) * (0.65 + 0.6 * hash12(floor(q))) * (0.7 + 0.6 * grain);
+                    col = mix(col, rubble * (1.0 - 0.45 * joint), bare);
+                }
+                n = normalize(n + (vec3(grain, 0.5, vnoise(fc.yx * 4.1)) - 0.5) * 0.22 * detail);
+            }
+        } else {
+            // Louvred shutters: slats, their paint worn.
+            float detail = 1.0 - smoothstep(14.0, 50.0, dcam);
+            float slat = fract(v_h / 0.085);
+            col *= 0.8 + 0.4 * vnoise(fc * vec2(3.0, 1.1));
+            col *= 1.0 + detail * (0.55 * slat - 0.4);
         }
         lit = shade(col, n, 1.0, vis) + col * lamp;
     } else
@@ -1678,6 +1751,8 @@ void main() {
     size *= smoothstep(u_water + 0.5, u_water + 1.6, g.x);
     size *= 1.0 - smoothstep(0.45, 0.7, steep);
     size *= 1.0 - 0.6 * smoothstep(0.2, 0.7, g.z);
+    // None on a village's paving (its forest is below nought).
+    size *= smoothstep(-0.3, -0.1, g.z);
     // Beside the road the ground rises to meet the tarmac.
     float y = g.x + 0.27 * (1.0 - smoothstep(4.6, 5.8, g.y)) - 0.03;
     float turn = i_seed.z + again * 6.2832;
