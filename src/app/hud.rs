@@ -310,16 +310,34 @@ impl App {
                 Vec2::new(w, h),
             )
         });
-        // The frame rate counter, under the panel on the left (over its
-        // foot on a window too short for both).
+        // The frame rate counter, beside the panel on the left: level with
+        // the controls, or under them where they leave no room. On a narrow
+        // window it goes under the panel (over its foot on one too short
+        // for both).
         let fps = self.store.settings.show_fps.then(|| {
+            let x = left.right() + 8.0;
+            let beside = |y: f32| Rect::from_min_size(Pos2::new(x, y), FPS_SIZE);
+            let clear = |r: &Rect| {
+                let taken = [Some(controls), Some(right), banner];
+                !taken
+                    .into_iter()
+                    .flatten()
+                    .any(|t| t.intersects(r.expand(6.0)))
+            };
+            let spots = [top, controls.bottom() + 8.0].map(beside);
+            if let Some(r) = spots.into_iter().find(clear) {
+                return r;
+            }
             let y = (left.bottom() + 8.0).min(strip_top - 8.0 - FPS_SIZE.y);
             Rect::from_min_size(Pos2::new(left.left(), y), FPS_SIZE)
         });
         let warning = self
             .trainer_message()
             .map(|_| Self::banner_rect(view, true));
-        let steps_top = fps.map_or(left.bottom(), |r| r.bottom().max(left.bottom())) + 8.0;
+        let steps_top = fps
+            .filter(|r| r.left() < left.right())
+            .map_or(left.bottom(), |r| r.bottom().max(left.bottom()))
+            + 8.0;
         let mut steps_bottom = strip_top - 8.0;
         for r in [banner, warning].into_iter().flatten() {
             if r.right() > left.left() && r.left() < left.right() && r.bottom() > steps_top {

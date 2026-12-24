@@ -8,6 +8,12 @@ const CONTROLS: &str = "ride-controls";
 const STEP_ROW_H: f32 = 34.0;
 const STEPS_HEADER_H: f32 = 34.0;
 const STEPS_INSET: f32 = 10.0;
+/// The dashboard's margin, the gap between its tiles, and how much of its
+/// height its top two rows take.
+const DASH_INSET: f32 = 12.0;
+const DASH_GAP: f32 = 10.0;
+const DASH_ROW_1: f32 = 0.28;
+const DASH_ROW_2: f32 = 0.19;
 
 impl App {
     /// "You missed N workouts" with options to reschedule or skip them.
@@ -704,23 +710,10 @@ impl App {
         self.show_finished();
         let view_3d = self.store.settings.view_3d;
         let chart_h = 104.0;
-        let mut board = Rect::from_min_max(
+        let board = Rect::from_min_max(
             Pos2::new(avail.min.x, avail.min.y + controls.y + 10.0),
             Pos2::new(avail.max.x, avail.max.y - chart_h - 8.0),
         );
-        let dashboard_steps = (!view_3d)
-            .then(|| {
-                // Narrower on a small window, to leave the numbers their room.
-                let w = (board.width() * 0.2).clamp(172.0, 226.0);
-                self.workout_steps_rect(Rect::from_min_max(
-                    Pos2::new(board.right() - 12.0 - w, board.top() + 12.0),
-                    board.right_bottom() - Vec2::splat(12.0),
-                ))
-            })
-            .flatten();
-        if let Some(rect) = dashboard_steps {
-            board.max.x = rect.left() + 2.0;
-        }
         // Without a trainer, a notice on the view leads to Devices.
         if self.trainer_link().is_none() {
             let banner = ui.interact(
@@ -744,8 +737,9 @@ impl App {
                 controls,
             );
             painter.rect_filled(bar, CornerRadius::same(14), CARD);
-            self.dashboard(&painter.with_clip_rect(board), board);
-            if let Some(rect) = dashboard_steps {
+            let steps = self.dashboard_steps(board);
+            self.dashboard(&painter.with_clip_rect(board), board, steps);
+            if let Some(rect) = steps {
                 painter.rect_filled(rect, 14.0, CARD);
                 self.workout_steps(ui, rect, false);
             }
@@ -867,12 +861,17 @@ impl App {
             rect.left_top() + Vec2::new(STEPS_INSET, STEPS_HEADER_H),
             rect.right_bottom() - Vec2::splat(STEPS_INSET),
         );
+        // The rows share out the height where that lets every step show.
+        let row_h = match list.height() / segs.len() as f32 {
+            h if h >= 28.0 => h.min(44.0),
+            _ => STEP_ROW_H,
+        };
         let id = ui.scope_id().with(("workout-steps", view_3d));
         let workout_id = self.ride.workout.as_ref().map(|w| w.id.as_str());
         let focus = (
             current,
             egui::Id::unique(workout_id),
-            (list.height() / STEP_ROW_H) as usize,
+            (list.height() / row_h) as usize,
         );
         let moved = ui.ctx().data_mut(|data| {
             let moved = data.get_temp(id) != Some(focus);
@@ -891,22 +890,20 @@ impl App {
             .content_margin(0.0)
             .auto_shrink([false, false]);
         if moved {
-            let center = (current.min(segs.len() - 1) as f32 + 0.5) * STEP_ROW_H;
-            let max_offset = segs.len() as f32 * STEP_ROW_H - list.height();
+            let center = (current.min(segs.len() - 1) as f32 + 0.5) * row_h;
+            let max_offset = segs.len() as f32 * row_h - list.height();
             scroll = scroll.vertical_scroll_offset(
                 (center - list.height() / 2.0).clamp(0.0, max_offset.max(0.0)),
             );
         }
         let intensity = self.ride.intensity;
         let watts = intensity * self.store.settings.ftp;
-        scroll.show_rows(&mut rows, STEP_ROW_H, segs.len(), |ui, visible| {
+        scroll.show_rows(&mut rows, row_h, segs.len(), |ui, visible| {
             for i in visible {
                 let seg = segs[i];
                 let active = i == current;
-                let (row, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), STEP_ROW_H),
-                    Sense::hover(),
-                );
+                let (row, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::hover());
                 let painter = ui.painter();
                 let card = row.shrink2(Vec2::new(0.0, 2.0));
                 if active {
@@ -1258,17 +1255,30 @@ impl App {
     }
 
     /// Numbers-first ride screen, an alternative to the 3D view.
-    fn dashboard(&self, painter: &egui::Painter, rect: Rect) {
+    /// The workout's steps on the dashboard: beside its top two rows and as
+    /// tall as them, so the rows below keep the whole width.
+    fn dashboard_steps(&self, board: Rect) -> Option<Rect> {
+        let r = board.shrink(DASH_INSET);
+        // Narrower on a small window, to leave the numbers their room.
+        let w = (r.width() * 0.2).clamp(190.0, 226.0);
+        let h = r.height() * (DASH_ROW_1 + DASH_ROW_2) + DASH_GAP;
+        let rect = Rect::from_min_size(Pos2::new(r.right() - w, r.top()), Vec2::new(w, h));
+        self.workout_steps_rect(rect).map(|_| rect)
+    }
+
+    /// `steps`: the room the workout's steps take beside the top two rows.
+    fn dashboard(&self, painter: &egui::Painter, rect: Rect, steps: Option<Rect>) {
         let s = &self.store.settings;
         let ftp = s.ftp;
         painter.rect_filled(rect, 0.0, theme::BG);
-        let r = rect.shrink(12.0);
-        let gap = 10.0;
-        let h1 = r.height() * 0.28;
-        let h2 = r.height() * 0.19;
+        let r = rect.shrink(DASH_INSET);
+        let gap = DASH_GAP;
+        let h1 = r.height() * DASH_ROW_1;
+        let h2 = r.height() * DASH_ROW_2;
         let h3 = r.height() * 0.13;
-        let row = |y: f32, h: f32, n: usize| -> Vec<Rect> {
-            let w = (r.width() - gap * (n - 1) as f32) / n as f32;
+        let top_w = steps.map_or(r.width(), |s| s.left() - gap - r.left());
+        let row = |y: f32, h: f32, n: usize, width: f32| -> Vec<Rect> {
+            let w = (width - gap * (n - 1) as f32) / n as f32;
             (0..n)
                 .map(|i| {
                     Rect::from_min_size(
@@ -1304,7 +1314,7 @@ impl App {
         let power = self.metrics.power3s();
         let target = self.ride.target_watts(ftp);
         let grade = self.routes[self.route_idx].grade(self.ride.route_pos());
-        let tiles = row(r.top(), h1, 4);
+        let tiles = row(r.top(), h1, 4, top_w);
         let pcol = power
             .map(|p| charts::zone_color(p / ftp))
             .unwrap_or(Color32::GRAY);
@@ -1448,7 +1458,7 @@ impl App {
 
         // Row 2: interval / ride status.
         let y2 = r.top() + h1 + gap;
-        let panel = Rect::from_min_size(Pos2::new(r.left(), y2), Vec2::new(r.width(), h2));
+        let panel = Rect::from_min_size(Pos2::new(r.left(), y2), Vec2::new(top_w, h2));
         painter.rect_filled(panel, CornerRadius::same(8), theme::CARD);
         let big = FontId::proportional((h2 * 0.36).min(56.0));
         let small = FontId::proportional(14.0);
@@ -1750,7 +1760,7 @@ impl App {
         let avg_hr = (!hrs.is_empty()).then(|| hrs.iter().sum::<f32>() / hrs.len() as f32);
         // `+ 0.0` turns the empty sum's -0.0 into 0.0 so it never shows as "-0".
         let kj = p.iter().sum::<f32>() / 1000.0 + 0.0;
-        let tiles = row(y3, h3, 6);
+        let tiles = row(y3, h3, 6, r.width());
         tile(
             painter,
             tiles[0],

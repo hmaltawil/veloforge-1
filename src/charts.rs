@@ -327,17 +327,6 @@ impl RideSensorAxis {
             _ => theme::measure::CADENCE,
         };
         let font = FontId::proportional(10.0);
-        // One above the other: side by side they are wider than the margin.
-        let units = [
-            (self.heart_rate, "bpm", theme::measure::HEART),
-            (self.cadence, "rpm", theme::measure::CADENCE),
-        ];
-        let mut at = plot.right_top() + eframe::egui::vec2(4.0, 0.0);
-        for (_, unit, color) in units.into_iter().filter(|u| u.0) {
-            at.y = painter
-                .text(at, Align2::LEFT_TOP, unit, font.clone(), color)
-                .bottom();
-        }
         for value in [self.max * 0.5, 0.0] {
             painter.text(
                 Pos2::new(plot.right() + 4.0, self.y(plot, value)),
