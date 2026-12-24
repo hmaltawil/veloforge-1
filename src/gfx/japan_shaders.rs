@@ -64,8 +64,8 @@ vec4 flower_bed(vec2 w, float dist, float fit, out float tall) {
     float b = vnoise_hash(q * 0.055 + 53.0);
     float mixed = 0.09 * (vnoise_hash(w * 2.9) - 0.5);
     vec3 c = a + mixed > 0.5
-        ? (b - mixed > 0.47 ? vec3(0.52, 0.13, 0.27) : vec3(0.62, 0.32, 0.42))
-        : (b + mixed > 0.55 ? vec3(0.66, 0.6, 0.6) : vec3(0.42, 0.3, 0.5));
+        ? (b - mixed > 0.47 ? vec3(0.44, 0.13, 0.22) : vec3(0.55, 0.3, 0.36))
+        : (b + mixed > 0.55 ? vec3(0.58, 0.54, 0.51) : vec3(0.37, 0.28, 0.44));
     return vec4(c, here);
 #endif
 }

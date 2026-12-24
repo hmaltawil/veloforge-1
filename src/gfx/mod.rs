@@ -7329,6 +7329,7 @@ impl GlState {
                 p.i1(gl, "u_snowy", f.snowy as i32);
                 p.i1(gl, "u_beach", f.sea as i32);
                 p.f1(gl, "u_water", f.water);
+                p.f1(gl, "u_standing", (f.graphics.grass() > 0) as i32 as f32);
                 p.f1(gl, "u_snow", f.snow);
                 gl.bind_vertex_array(Some(vao));
                 self.draw_terrain(gl, &f.vp, count, Some(f.cam));
