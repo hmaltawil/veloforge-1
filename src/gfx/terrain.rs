@@ -4,10 +4,10 @@
 
 use super::fields;
 use super::flora::{Cover, Palette, Spot};
-use super::lakeside;
 use super::landmarks::{self, Stretch};
 use super::mountains;
 use super::wonders::{self, Wonder};
+use super::{lake_houses, lakeside};
 use crate::route::{Route, STEP};
 use crate::scenery::{Buildings, LandShape, Planting, Water};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -34,7 +34,7 @@ pub struct Tile {
 pub const INSTANCE_STRIDE: usize = 9;
 
 /// Kinds of scattered object, indexing [`TerrainData::instances`].
-pub const KINDS: usize = 37;
+pub const KINDS: usize = 41;
 pub const PINE: usize = 0;
 pub const BROADLEAF: usize = 1;
 pub const ROCK: usize = 2;
@@ -72,6 +72,10 @@ pub const LAKE_BIRCH: usize = 33;
 pub const LAKE_MAPLE: usize = 34;
 pub const LAKE_OAK: usize = 35;
 pub const LAKE_BROADLEAF: usize = 36;
+pub const LAKE_HOUSE: usize = 37;
+pub const LAKE_TOWNHOUSE: usize = 38;
+pub const LAKE_BARN: usize = 39;
+pub const LAKE_SHED: usize = 40;
 
 /// How the renderer treats a kind of scattered object.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -188,6 +192,10 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
         kind(Group::Tree, Reach::Height, lakeside::maple),
         kind(Group::Tree, Reach::Height, lakeside::oak),
         kind(Group::Tree, Reach::Height, lakeside::broadleaf),
+        kind(Group::Building, BUILT, lake_houses::farmhouse),
+        kind(Group::Building, BUILT, lake_houses::townhouse),
+        kind(Group::Building, BUILT, lake_houses::barn),
+        kind(Group::Building, BUILT, lake_houses::shed),
     ]
 };
 
@@ -647,7 +655,9 @@ impl RouteGeo {
                 .map(|b| {
                     let (sum, n) = yard[&yard_of(b)];
                     // Houses' yards reach past their front gardens.
-                    let level = if [HOUSE, TOWNHOUSE, MINKA].contains(&b.kind) {
+                    let level = if [HOUSE, TOWNHOUSE, MINKA, LAKE_HOUSE, LAKE_TOWNHOUSE]
+                        .contains(&b.kind)
+                    {
                         b.reach + 6.0
                     } else if b.kind == PAGODA {
                         b.reach + 3.0
@@ -1762,8 +1772,18 @@ impl RouteGeo {
         let s = self.seed;
         let route = &self.route;
         let spacing = 320.0;
-        let house_roofs = [[0.55, 0.22, 0.15], [0.35, 0.33, 0.32], [0.45, 0.28, 0.18]];
-        let barn_roofs = [[0.4, 0.4, 0.4], [0.45, 0.2, 0.12], [0.28, 0.27, 0.26]];
+        // The lake's houses are built of shingles, boards, stone and tiles.
+        let by_lake = self.route.scenery.spec().planting == Planting::Lakeside;
+        let tiles = [[0.4, 0.15, 0.08], [0.33, 0.14, 0.09], [0.42, 0.2, 0.1]];
+        let shingles = [[0.19, 0.15, 0.12], [0.23, 0.17, 0.12], [0.16, 0.14, 0.13]];
+        let (house_roofs, barn_roofs) = if by_lake {
+            (shingles, shingles)
+        } else {
+            (
+                [[0.55, 0.22, 0.15], [0.35, 0.33, 0.32], [0.45, 0.28, 0.18]],
+                [[0.4, 0.4, 0.4], [0.45, 0.2, 0.12], [0.28, 0.27, 0.26]],
+            )
+        };
         for k in 0..(route.span() / spacing) as i64 {
             let mut rng = Rng(hash2(k, 0, s + 991));
             if rng.next() > 0.55 {
@@ -1790,12 +1810,23 @@ impl RouteGeo {
                 )
             };
             let two_storey = rng.next() < 0.3;
-            let roof = house_roofs[(rng.next() * 3.0) as usize % 3];
-            let scale = (0.9 + 0.2 * rng.next()) as f32;
-            let (kind, reach) = if two_storey {
-                (TOWNHOUSE, 7.5)
+            let own = (rng.next() * 3.0) as usize % 3;
+            let roof = if by_lake && two_storey {
+                tiles[own]
             } else {
-                (HOUSE, 10.5)
+                house_roofs[own]
+            };
+            let scale = (0.9 + 0.2 * rng.next()) as f32;
+            let (kind, reach) = match (two_storey, by_lake) {
+                (true, false) => (TOWNHOUSE, 7.5),
+                (false, false) => (HOUSE, 10.5),
+                (true, true) => (LAKE_TOWNHOUSE, 7.5),
+                (false, true) => (LAKE_HOUSE, 10.5),
+            };
+            let (barn, shed) = if by_lake {
+                (LAKE_BARN, LAKE_SHED)
+            } else {
+                (BARN, SHED)
             };
             let mut place = |kind, (x, z): (f64, f64), rot, scale: f32, roof, reach: f64| {
                 if x < x0 || x > x0 + size || z < z0 || z > z0 + size {
@@ -1846,7 +1877,7 @@ impl RouteGeo {
                 };
                 let roof = barn_roofs[(rng.next() * 3.0) as usize % 3];
                 place(
-                    BARN,
+                    barn,
                     at(shift, behind),
                     facing + turn,
                     (0.85 + 0.25 * rng.next()) as f32,
@@ -1858,7 +1889,7 @@ impl RouteGeo {
             if rng.next() < 0.5 {
                 let gap = if two_storey { 11.0 } else { 13.0 };
                 place(
-                    SHED,
+                    shed,
                     at(-side * gap, 1.5),
                     facing,
                     (0.9 + 0.2 * rng.next()) as f32,
@@ -3864,6 +3895,10 @@ mod tests {
             (LAKE_MAPLE, lakeside::maple, Group::Tree),
             (LAKE_OAK, lakeside::oak, Group::Tree),
             (LAKE_BROADLEAF, lakeside::broadleaf, Group::Tree),
+            (LAKE_HOUSE, lake_houses::farmhouse, Group::Building),
+            (LAKE_TOWNHOUSE, lake_houses::townhouse, Group::Building),
+            (LAKE_BARN, lake_houses::barn, Group::Building),
+            (LAKE_SHED, lake_houses::shed, Group::Building),
         ];
         for (k, model, group) in kinds {
             assert!(
@@ -3991,6 +4026,7 @@ mod tests {
             // Each kind of countryside has its own buildings.
             let theirs: &[usize] = match r.scenery.spec().buildings {
                 Buildings::Japanese => &[MINKA, TORII, PAGODA],
+                _ if r.scenery == Scenery::Lake => &[LAKE_BARN],
                 _ => &[BARN],
             };
             for &kind in theirs {
@@ -4031,7 +4067,7 @@ mod tests {
                 );
                 // Houses and sheds turn their front (+z) to the road:
                 // towards where it is nearer, a few metres ahead.
-                if b.kind == BARN {
+                if [BARN, LAKE_BARN].contains(&b.kind) {
                     continue;
                 }
                 let (c, s) = (b.rot.cos() as f64, b.rot.sin() as f64);

@@ -12,9 +12,17 @@ const GLASS: V3 = [0.03, 0.04, 0.055];
 /// of its ground, and the footing shows below it on the downhill side.
 pub const FOUNDATION: f32 = 3.5;
 
+/// What a building is made of: materials for its walls and its roof, and the
+/// colour and material of its footing.
+pub(super) struct Stuff {
+    pub walls: f32,
+    pub roof: f32,
+    pub footing: (V3, f32),
+}
+
 /// A side of a building, seen from outside.
 #[derive(Clone, Copy, PartialEq)]
-enum Side {
+pub(super) enum Side {
     /// The long sides: +z (front, towards the road) and -z.
     Front,
     Back,
@@ -37,7 +45,16 @@ fn at(side: Side, u: f32, v: f32, d: f32) -> V3 {
 impl Mesh {
     /// A flat rectangle on a wall, facing out.
     #[allow(clippy::too_many_arguments)]
-    fn panel(&mut self, side: Side, u0: f32, u1: f32, v0: f32, v1: f32, d: f32, col: V3) {
+    pub(super) fn panel(
+        &mut self,
+        side: Side,
+        u0: f32,
+        u1: f32,
+        v0: f32,
+        v1: f32,
+        d: f32,
+        col: V3,
+    ) {
         self.quad(
             at(side, u0, v0, d),
             at(side, u1, v0, d),
@@ -51,7 +68,7 @@ impl Mesh {
     /// frame, glass (lit at night when `lit`), a cross of glazing bars, a
     /// sill and, when given their colour, shutters.
     #[allow(clippy::too_many_arguments)]
-    fn window(
+    pub(super) fn window(
         &mut self,
         side: Side,
         u: f32,
@@ -113,7 +130,16 @@ impl Mesh {
     /// A door centred at `u`, `w` wide and `h` high, with its frame, a
     /// step in front and, if `canopy`, a little roof over it.
     #[allow(clippy::too_many_arguments)]
-    fn door(&mut self, side: Side, u: f32, w: f32, h: f32, d: f32, col: V3, canopy: bool) {
+    pub(super) fn door(
+        &mut self,
+        side: Side,
+        u: f32,
+        w: f32,
+        h: f32,
+        d: f32,
+        col: V3,
+        canopy: bool,
+    ) {
         let (a, b) = (u - w / 2.0, u + w / 2.0);
         self.panel(side, a - 0.1, b + 0.1, 0.0, h + 0.1, d + 0.04, FRAME);
         self.panel(side, a, b, 0.0, h, d + 0.07, col);
@@ -151,7 +177,17 @@ impl Mesh {
     /// A box standing out from a wall: `u0..u1` along it, `v0..v1` up,
     /// `d0..d1` out from the building's centre.
     #[allow(clippy::too_many_arguments)]
-    fn block(&mut self, side: Side, u0: f32, u1: f32, v0: f32, v1: f32, d0: f32, d1: f32, col: V3) {
+    pub(super) fn block(
+        &mut self,
+        side: Side,
+        u0: f32,
+        u1: f32,
+        v0: f32,
+        v1: f32,
+        d0: f32,
+        d1: f32,
+        col: V3,
+    ) {
         let (p, q) = (at(side, u0, v0, d0), at(side, u1, v1, d1));
         self.cuboid(
             [p[0].min(q[0]), p[1], p[2].min(q[2])],
@@ -161,7 +197,7 @@ impl Mesh {
     }
 
     /// A box of flowers under a window centred at `u`, its top at `v`.
-    fn flower_box(&mut self, side: Side, u: f32, w: f32, v: f32, d: f32, seed: u32) {
+    pub(super) fn flower_box(&mut self, side: Side, u: f32, w: f32, v: f32, d: f32, seed: u32) {
         let (a, b) = (u - w / 2.0 - 0.1, u + w / 2.0 + 0.1);
         self.block(side, a, b, v - 0.3, v, d, d + 0.32, [0.3, 0.17, 0.08]);
         self.block(
@@ -200,7 +236,7 @@ impl Mesh {
     }
 
     /// A wooden bench against a wall, centred at `u`.
-    fn bench(&mut self, side: Side, u: f32, d: f32) {
+    pub(super) fn bench(&mut self, side: Side, u: f32, d: f32) {
         let wood = [0.33, 0.2, 0.1];
         self.block(side, u - 0.8, u + 0.8, 0.42, 0.5, d + 0.12, d + 0.55, wood);
         self.block(side, u - 0.8, u + 0.8, 0.6, 0.95, d + 0.1, d + 0.17, wood);
@@ -219,7 +255,7 @@ impl Mesh {
     }
 
     /// A terracotta pot with a plant, at `u` in front of a wall.
-    fn pot(&mut self, side: Side, u: f32, d: f32) {
+    pub(super) fn pot(&mut self, side: Side, u: f32, d: f32) {
         self.block(
             side,
             u - 0.2,
@@ -253,7 +289,7 @@ impl Mesh {
     }
 
     /// A lamp on a bracket, lit after dark.
-    fn lamp(&mut self, side: Side, u: f32, v: f32, d: f32) {
+    pub(super) fn lamp(&mut self, side: Side, u: f32, v: f32, d: f32) {
         self.block(
             side,
             u - 0.04,
@@ -289,7 +325,7 @@ impl Mesh {
     }
 
     /// A bicycle leaning on a wall, centred at `u`.
-    fn bicycle(&mut self, side: Side, u: f32, d: f32) {
+    pub(super) fn bicycle(&mut self, side: Side, u: f32, d: f32) {
         let tyre = [0.04, 0.04, 0.04];
         let frame = [0.55, 0.08, 0.06];
         let dd = d + 0.3;
@@ -357,7 +393,7 @@ impl Mesh {
     /// A white picket fence around the front garden, `len` wide and `deep`
     /// out from the front wall at `d`, with an open gate before the door at
     /// `door` and a stone path from it to the door.
-    fn front_garden(&mut self, len: f32, d: f32, deep: f32, door: f32) {
+    pub(super) fn front_garden(&mut self, len: f32, d: f32, deep: f32, door: f32) {
         let white = [0.66, 0.65, 0.6];
         let (x0, x1, z) = (-len / 2.0 - 0.6, len / 2.0 + 0.6, d + deep);
         // A picket: a thin board, both faces, between the ground and `h`.
@@ -433,7 +469,7 @@ impl Mesh {
     }
 
     /// A garden table with two chairs under a striped parasol, at (x, z).
-    fn garden_table(&mut self, x: f32, z: f32) {
+    pub(super) fn garden_table(&mut self, x: f32, z: f32) {
         let wood = [0.42, 0.28, 0.15];
         self.cuboid([x - 0.5, 0.72, z - 0.5], [x + 0.5, 0.78, z + 0.5], wood);
         for (dx, dz) in [(-0.42, -0.42), (0.36, -0.42), (-0.42, 0.36), (0.36, 0.36)] {
@@ -495,7 +531,7 @@ impl Mesh {
     /// up to the ridge at `ridge`, the roof overhanging by `over`, with
     /// thickness, fascia boards and a ridge cap. The roof takes the tint.
     #[allow(clippy::too_many_arguments)]
-    fn gabled(
+    pub(super) fn gabled(
         &mut self,
         len: f32,
         dep: f32,
@@ -505,19 +541,45 @@ impl Mesh {
         walls: V3,
         plinth: f32,
     ) {
+        let plain = Stuff {
+            walls: MAT_MATT,
+            roof: MAT_MATT,
+            footing: (STONE, MAT_MATT),
+        };
+        self.gabled_in(len, dep, wall, ridge, over, walls, plinth, &plain);
+        self.tile_rows(len, dep, wall, ridge, over);
+    }
+
+    /// The same, built of `stuff`, and without the rows of tiles, which its
+    /// roof has in its pattern.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn gabled_in(
+        &mut self,
+        len: f32,
+        dep: f32,
+        wall: f32,
+        ridge: f32,
+        over: f32,
+        walls: V3,
+        plinth: f32,
+        stuff: &Stuff,
+    ) {
         let (hx, hz) = (len / 2.0, dep / 2.0);
         // A stone footing, then the walls.
+        self.mat = stuff.footing.1;
         self.cuboid(
             [-hx - 0.06, -FOUNDATION, -hz - 0.06],
             [hx + 0.06, plinth, hz + 0.06],
-            STONE,
+            stuff.footing.0,
         );
+        self.mat = stuff.walls;
         self.cuboid([-hx, plinth, -hz], [hx, wall, hz], walls);
         // The gables.
         for (x, s) in [(hx, 1.0f32), (-hx, -1.0)] {
             let (a, b) = ([x, wall, -hz * s], [x, wall, hz * s]);
             self.tri(a, [x, ridge, 0.0], b, walls);
         }
+        self.mat = MAT_MATT;
         // Each side of the roof: the top, the underside, the fascia board
         // along the eaves and the boards along the gable edges.
         let roof = tinted([1.0, 1.0, 1.0]);
@@ -530,7 +592,9 @@ impl Mesh {
             let eave = |x: f32, dy: f32| [x, ey + dy, ez * s];
             let top = |x: f32, dy: f32| [x, ridge + dy, 0.0];
             if s > 0.0 {
+                self.mat = stuff.roof;
                 self.quad(eave(-ex, t), eave(ex, t), top(ex, t), top(-ex, t), roof);
+                self.mat = MAT_MATT;
                 self.quad(
                     eave(-ex, 0.0),
                     top(-ex, 0.0),
@@ -546,7 +610,9 @@ impl Mesh {
                     TIMBER,
                 );
             } else {
+                self.mat = stuff.roof;
                 self.quad(eave(ex, t), eave(-ex, t), top(-ex, t), top(ex, t), roof);
+                self.mat = MAT_MATT;
                 self.quad(
                     eave(ex, 0.0),
                     top(ex, 0.0),
@@ -574,8 +640,20 @@ impl Mesh {
                 }
             }
         }
-        // Rows of tiles across each slope, a little darker at each row's
-        // lower edge.
+        // The ridge cap.
+        self.cuboid(
+            [-ex, ridge + t - 0.05, -0.16],
+            [ex, ridge + t + 0.12, 0.16],
+            scale(roof, 0.8),
+        );
+    }
+
+    /// Rows of tiles on both slopes of the roof `gabled_in` makes of the
+    /// same sizes, a little darker at each row's lower edge.
+    fn tile_rows(&mut self, len: f32, dep: f32, wall: f32, ridge: f32, over: f32) {
+        let t = 0.18;
+        let (ex, ez) = (len / 2.0 + over, dep / 2.0 + over);
+        let ey = wall - over * (ridge - wall) / (dep / 2.0);
         let rows = ((ridge - ey) / 0.42).round().max(3.0) as usize;
         let edge = tinted([0.78, 0.78, 0.78]);
         for s in [1.0f32, -1.0] {
@@ -607,16 +685,10 @@ impl Mesh {
                 }
             }
         }
-        // The ridge cap.
-        self.cuboid(
-            [-ex, ridge + t - 0.05, -0.16],
-            [ex, ridge + t + 0.12, 0.16],
-            scale(roof, 0.8),
-        );
     }
 
     /// A chimney through the roof at (x, z), up to `top`.
-    fn chimney(&mut self, x: f32, z: f32, from: f32, top: f32) {
+    pub(super) fn chimney(&mut self, x: f32, z: f32, from: f32, top: f32) {
         self.smoke([x, top + 0.3, z]);
         self.mat = MAT_MATT;
         let w = 0.32;

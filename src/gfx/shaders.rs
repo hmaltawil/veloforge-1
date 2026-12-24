@@ -743,9 +743,22 @@ void main() {
     // cherries (how many: the forest's share, negative; see `terrain.rs`).
     if (v_dist < 31.0) {
         float tall;
-        vec4 bed = flower_bed(w, v_dist, tall);
-        float bloom = bed.a * (0.62 + 0.38 * smoothstep(0.25, 0.6, 0.5 * n3 + 0.5 * n4));
-        col = mix(col, bed.rgb * (0.7 + 0.5 * n3), bloom * (1.0 - 0.3 * tall));
+        vec4 bed = flower_bed(w, v_dist, flower_land(v_pos.y - u_water, n.y), tall);
+        if (bed.a > 0.0) {
+            // Cushions half a metre across with leaves between them, and the
+            // flowers on them; from further off, what they come to together.
+            float cushion = near > 0.0 ? mix(0.5, vnoise(w * 2.7 + 9.0), near) : 0.5;
+            // (Finer than a pixel sooner: it would glitter as you ride.)
+            float close = near * smoothstep(24.0, 9.0, dcam);
+            float speck = close > 0.0 ? mix(0.5, vnoise(w * 17.0), close) : 0.5;
+            vec3 leaf = grass * vec3(0.62, 0.66, 0.6) * (0.55 + 0.9 * cushion);
+            float full = mix(0.72, smoothstep(0.27, 0.5, cushion + 0.3 * (n4 - 0.5)), near);
+            full *= mix(0.9, 0.4 + 0.6 * smoothstep(0.28, 0.5, speck), close);
+            vec3 petals = bed.rgb * (0.22 + 0.85 * cushion + 0.6 * speck) * (0.85 + 0.3 * n3);
+            // Under rape it is mostly leaves; its flowers stand above.
+            full *= 1.0 - tall * mix(0.35, 0.75, near);
+            col = mix(col, mix(leaf, petals, full), smoothstep(0.15, 0.75, bed.a + 0.4 * (n4 - 0.5)));
+        }
         float fallen = clamp(-v_forest * 1.6, 0.0, 1.0);
         fallen *= smoothstep(0.7 - 0.3 * fallen, 0.98 - 0.3 * fallen, 0.3 * n2 + 0.3 * n3 + 0.4 * n4 + 0.12);
 #ifdef LAKESIDE
@@ -1238,15 +1251,18 @@ in vec3 v_tint;
 in vec2 v_lod;
 out vec4 frag;
 void main() {
-    if (!lod_keep(v_lod)) discard;
     vec3 col;
     vec3 n;
     float leaf;
     vec3 front;
     float cov = imp_surface(col, n, leaf, front);
+    float edge = fwidth(cov);
+    // (Left out only once the picture is read: what a neighbouring pixel
+    // that has been left out reads is anyone's guess.)
+    if (!lod_keep(v_lod)) discard;
     if (u_a2c > 0.5) {
         // Sharp, smooth edges at any size: coverage turned into samples.
-        cov = (cov - 0.5) / max(fwidth(cov), 1.0e-4) + 0.5;
+        cov = (cov - 0.5) / max(edge, 1.0e-4) + 0.5;
         if (cov <= 0.0) discard;
     } else if (cov < 0.5) {
         discard;
@@ -1324,6 +1340,7 @@ out vec3 v_nrm;
 out vec3 v_col;
 out float v_mat;
 out float v_h;
+out vec2 v_tex;
 #ifdef LOD_FADE
 in vec2 i_lod;
 out vec2 v_lod;
@@ -1368,6 +1385,13 @@ void main() {
     v_col = a_mat > 7.5 && a_mat < 9.5 ? vec3(0.5, 0.5, 0.5) : a_col.r < 0.0 ? -a_col * i_tint : a_col;
     v_mat = a_mat;
     v_h = a_pos.y;
+    // Where on its surface a point of a house is, in metres: along it, and
+    // up it (`house_stuff`).
+    v_tex = vec2(0.0);
+    if (a_mat > 0.1 && a_mat < 0.5) {
+        vec3 along = abs(a_nrm.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : normalize(vec3(a_nrm.z, 0.0, -a_nrm.x));
+        v_tex = vec2(dot(a_pos, along), dot(a_pos, cross(a_nrm, along)));
+    }
 #ifdef LOD_FADE
     v_lod = i_lod;
 #endif
@@ -1387,7 +1411,8 @@ void main() {
 }
 "#;
 
-/// Materials (`a_mat`): 0 matt, 1 window (lit at night), 1.25 paper screen
+/// Materials (`a_mat`): 0 matt, 0.11 to 0.41 what mountain houses are built
+/// of (`house_stuff`), 1 window (lit at night), 1.25 paper screen
 /// (lit at night, matt by day), 2 lamp, 2.9 a bike's lacquered paint,
 /// 3 glossy, 3.25 polished metal,
 /// 4 reflector, 5 leaves, 7 fabric, 8 smoke.
@@ -1397,6 +1422,7 @@ in vec3 v_nrm;
 in vec3 v_col;
 in float v_mat;
 in float v_h;
+in vec2 v_tex;
 #ifdef JAPAN
 in vec4 v_leaf;
 in vec2 v_spray;
@@ -1405,13 +1431,158 @@ in vec2 v_spray;
 in vec2 v_lod;
 #endif
 out vec4 frag;
-void main() {
-#ifdef LOD_FADE
-    if (!lod_keep(v_lod)) discard;
+#ifndef OTHERWORLD
+// How much of a pattern to show whose parts are `size` metres across, when
+// a pixel covers `px` metres: it gives way to its average before it could
+// shimmer (where it darkens its surface, to one as dark, so a house does not
+// change as you ride up to it).
+float seen(float size, float px) { return 1.0 - smoothstep(0.25, 0.7, px / size); }
+
+// What the mountain houses are built of (`MAT_PLASTER` to `MAT_RUBBLE` in
+// `mesh.rs`): the colour at `t` (metres along the surface and up it) for a
+// surface painted `col`, turning `n` with its relief.
+vec3 house_stuff(vec2 t, vec3 col, vec3 view, float far, inout vec3 n) {
+    vec3 along = abs(n.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x));
+    vec3 up = cross(n, along);
+    // What a pixel covers along the surface and up it: about a thousandth of
+    // how far off it is, and more the way the surface leans from you.
+    float facing = max(dot(view, n), 0.04);
+    float lean = 1.0 / (facing * facing) - 1.0;
+    vec2 g = vec2(dot(view, along), dot(view, up));
+    g *= g / max(g.x * g.x + g.y * g.y, 1e-4);
+    vec2 pp = far * 0.001 * sqrt(1.0 + g * lean);
+    float px = max(pp.x, pp.y);
+    float broad = vnoise(t * 0.55 + 7.3) * 0.6 + vnoise(t * 1.7) * 0.4;
+    if (v_mat < 0.14) {
+        // Plaster: trowelled by hand, streaked by rain, damp at its foot.
+        float near = seen(0.09, px);
+        float mid = seen(0.35, px);
+        vec2 p = t * 5.5;
+        float b = vnoise(p);
+        n = normalize(n + (along * (b - vnoise(p + vec2(0.35, 0.0)))
+                         + up * (b - vnoise(p + vec2(0.0, 0.35)))) * 0.2 * mid);
+        col *= 1.0 + 0.2 * (broad - 0.5) + 0.1 * (b - 0.5) * mid + 0.12 * (vnoise(t * 24.0) - 0.5) * near;
+        float streak = smoothstep(0.62, 0.95, vnoise(vec2(t.x * 3.1, t.y * 0.3)));
+        col *= 1.0 - 0.16 * streak * seen(0.3, px);
+        float damp = 1.0 - smoothstep(0.3, 1.0 + 0.7 * broad, t.y);
+        return mix(col, col * vec3(0.66, 0.65, 0.56), damp * 0.8);
+    }
+    if (v_mat < 0.2) {
+        // Boards: each its own shade, with its grain, darker in the joints
+        // and silvered where the weather reaches it.
+        const float W = 0.23;
+        float id = floor(t.x / W);
+        float f = fract(t.x / W);
+        float k = seen(W, pp.x);
+        float h = hash12(vec2(id, 3.7));
+        float edge = min(f, 1.0 - f) * W;
+        float grain = vnoise(vec2(t.x * 42.0, t.y * 1.9 + id * 9.1)) * 0.6
+                    + vnoise(vec2(t.x * 90.0, t.y * 4.3 + id * 5.3)) * 0.4;
+        float weather = smoothstep(0.35, 0.8, broad + 0.35 * (h - 0.5) * k);
+        col = mix(col, vec3(dot(col, vec3(0.45, 0.4, 0.15))) * vec3(1.45, 1.32, 1.18), weather * 0.5);
+        col *= 1.0 + 0.62 * (h - 0.45) * k;
+        col *= 1.0 + 0.6 * (grain - 0.5) * seen(0.045, pp.x);
+        // Two lengths of board meet somewhere up the wall.
+        float butt = abs(fract((t.y + h * 7.0) / 2.9) - 0.5) * 2.9;
+        float gap = 1.0 - smoothstep(0.008, 0.02 + pp.x, min(edge, butt));
+        n = normalize(n + along * (f - 0.5) * 0.22 * k);
+        return col * mix(0.9, 1.0 - 0.68 * gap, k);
+    }
+    if (v_mat < 0.26) {
+        // Logs: round, moss and lime in the seams between.
+        const float H = 0.3;
+        float id = floor(t.y / H);
+        float f = fract(t.y / H) * 2.0 - 1.0;
+        float k = seen(H, pp.y);
+        float h = hash12(vec2(id, 11.3));
+        float grain = vnoise(vec2(t.x * 1.3 + id * 7.7, t.y * 40.0)) * 0.6
+                    + vnoise(vec2(t.x * 3.7 + id * 3.1, t.y * 85.0)) * 0.4;
+        col *= (0.86 + 0.3 * broad) * (1.0 + 0.45 * (h - 0.5) * k);
+        col *= 1.0 + 0.6 * (grain - 0.5) * seen(0.05, pp.y);
+        float seam = smoothstep(0.78, 0.97, abs(f));
+        n = normalize(n + up * f * 0.95 * k);
+        return col * mix(0.92, 1.0 - 0.62 * seam, k);
+    }
+    if (v_mat < 0.32) {
+        // Shingles: split by hand, no two the same grey, in courses that
+        // shade the one below; lichen where they stay damp.
+        const float H = 0.3;
+        float row = floor(t.y / H);
+        float f = fract(t.y / H);
+        float x = t.x / 0.21 + hash12(vec2(row, 1.9)) * 9.0;
+        x += 0.28 * sin(x * 1.7 + row);
+        float id = floor(x);
+        float s = fract(x);
+        float k = seen(0.21, px);
+        float h = hash12(vec2(id, row) + 0.5);
+        float grain = vnoise(vec2(x * 7.0, t.y * 2.2 + h * 30.0));
+        col *= 1.0 + 0.85 * (h - 0.45) * k;
+        col = mix(col, col * vec3(1.18, 0.98, 0.8), hash12(vec2(row, id)) * 0.6 * k);
+        col *= 1.0 + 0.5 * (grain - 0.5) * seen(0.05, px);
+        // Streaks the rain has washed down the roof: what still shows of it
+        // seen along its slope.
+        float wash = vnoise(vec2(t.x * 2.6, t.y * 0.35)) * 0.6 + vnoise(vec2(t.x * 6.5 + 4.0, t.y * 0.5)) * 0.4;
+        col *= 1.0 + 0.75 * (wash - 0.5) * seen(0.2, pp.x);
+        // The foot of a shingle is uneven, and shades the course below it.
+        float foot = f + 0.12 * (h - 0.5);
+        float shade = smoothstep(0.76, 0.98, foot) * 0.55;
+        float split = 1.0 - smoothstep(0.03, 0.09 + px * 4.0, min(s, 1.0 - s));
+        n = normalize(n + up * (f - 0.6) * 0.3 * seen(H, pp.y) + along * (h - 0.5) * 0.2 * k);
+        col *= mix(0.9, 1.0 - shade, seen(H, pp.y)) * mix(0.93, 1.0 - 0.5 * split, k);
+        float lichen = smoothstep(0.55, 0.8, broad + 0.25 * (h - 0.5) * k);
+        return mix(col, vec3(0.13, 0.145, 0.07), lichen * 0.45);
+    }
+    if (v_mat < 0.38) {
+        // Clay tiles: rounded, in courses, some paler, some burnt dark.
+        const float W = 0.26;
+        const float H = 0.38;
+        float row = floor(t.y / H);
+        float f = fract(t.y / H);
+        float id = floor(t.x / W);
+        float s = fract(t.x / W);
+        float k = seen(W, px);
+        float h = hash12(vec2(id, row) + 0.5);
+        col *= 1.0 + 0.75 * (h - 0.45) * k;
+        col = mix(col, col * vec3(0.8, 0.95, 1.05), hash12(vec2(row, id)) * 0.5 * k);
+        n = normalize(n + along * cos(s * 3.14159) * -0.75 * seen(W, pp.x) + up * (f - 0.6) * 0.2 * k);
+        float ku = seen(W, pp.x);
+        col *= mix(0.95, 1.0 - 0.5 * smoothstep(0.8, 1.0, f), seen(H, pp.y));
+        col *= mix(0.92, 0.4 + 0.6 * smoothstep(0.02, 0.14, min(s, 1.0 - s)), ku);
+        col *= 1.0 + 0.5 * (vnoise(vec2(t.x * 2.2, t.y * 0.4)) - 0.5) * seen(0.25, pp.x);
+        col *= 0.88 + 0.24 * vnoise(t * 11.0);
+        float moss = smoothstep(0.6, 0.85, broad);
+        return mix(col, vec3(0.12, 0.12, 0.06), moss * 0.35);
+    }
+    // Rubble: stones of all widths in uneven courses, pale mortar between.
+    const float H = 0.33;
+    vec2 q = t + 0.1 * vec2(vnoise(t * 2.3) - 0.5, vnoise(t * 2.3 + 31.0) - 0.5);
+    float row = floor(q.y / H);
+    float f = fract(q.y / H);
+    float w = 0.36 + 0.3 * hash12(vec2(row, 5.1));
+    float x = q.x / w + hash12(vec2(row, 8.3)) * 9.0;
+    x += 0.24 * sin(x * 2.1 + row * 1.3);
+    float id = floor(x);
+    float s = fract(x);
+    float k = seen(H, px);
+    float h = hash12(vec2(id, row) + 0.5);
+    float e = min(min(f, 1.0 - f) * H, min(s, 1.0 - s) * w);
+    float stone = smoothstep(0.012, 0.05, e);
+    vec3 c = col * (1.0 + 0.8 * (h - 0.45) * k);
+    c = mix(c, c * vec3(1.2, 1.0, 0.78), hash12(vec2(row, id)) * k);
+    c *= 0.8 + 0.4 * mix(0.5, vnoise(t * 13.0), seen(0.08, px));
+    n = normalize(n + (along * (s - 0.5) * (1.0 - smoothstep(0.02, 0.14, min(s, 1.0 - s) * w))
+                     + up * (f - 0.5) * (1.0 - smoothstep(0.02, 0.12, min(f, 1.0 - f) * H))) * 1.3 * k);
+    c = mix(c, vec3(0.33, 0.31, 0.27), (1.0 - stone) * 0.75 * k);
+    return c * (0.85 + 0.3 * broad);
+}
 #endif
+void main() {
     vec3 n = normalize(v_nrm);
     vec3 view = normalize(u_cam - v_pos);
     vec3 col = v_col;
+    // (A tree changing level is left out of its other level's pixels only
+    // once its textures are read: a pixel left out sooner gives its
+    // neighbours nothing to tell the size of theirs by.)
 #ifdef JAPAN
     float bloom = 0.0;
     float vis;
@@ -1422,6 +1593,9 @@ void main() {
         bloom = blossom(v_col);
         if (v_mat > 5.3) {
             vec4 spray = spray_at(v_spray);
+#ifdef LOD_FADE
+    if (!lod_keep(v_lod)) discard;
+#endif
             float s = mix(0.5, spray.x, near);
             col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
             // A spray's card, cut to the shape of what grows on it, by how
@@ -1435,6 +1609,9 @@ void main() {
         }
         vec3 gn = normalize(cross(dFdx(v_pos), dFdy(v_pos)) + vec3(0.0, 1.0e-9, 0.0));
         vec4 spray = sprays(v_pos, gn);
+#ifdef LOD_FADE
+    if (!lod_keep(v_lod)) discard;
+#endif
         float s = mix(0.5, spray.x, near);
         col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
         n = normalize(n + spray.yzw * near);
@@ -1443,9 +1620,15 @@ void main() {
         if (abs(dot(gn, view)) < (0.72 - s) * 0.95 * near) discard;
         vis = leaf_shadow(v_pos, n) * cloud_shadow(v_pos);
     } else {
+#ifdef LOD_FADE
+    if (!lod_keep(v_lod)) discard;
+#endif
         vis = sun_vis(v_pos, n);
     }
 #else
+#ifdef LOD_FADE
+    if (!lod_keep(v_lod)) discard;
+#endif
     float vis = sun_vis(v_pos, n);
 #endif
     vec3 lamp = lamp_light(v_pos, n);
@@ -1484,6 +1667,12 @@ void main() {
         lit += sky_color(reflect(-view, n)) * (0.05 + 0.8 * rim * rim * rim);
         float breath = 0.75 + 0.25 * sin(u_time * 0.55 + w.x * 0.2);
         lit += v_col * u_life * breath * (0.7 + 1.6 * rim) + v_col * pulse_wave(v_pos) * 6.0;
+    } else
+#endif
+#ifndef OTHERWORLD
+    if (v_mat > 0.1 && v_mat < 0.5) {
+        col = house_stuff(v_tex, col, view, length(u_cam - v_pos), n);
+        lit = shade(col, n, 1.0, vis) + col * lamp;
     } else
 #endif
     if (v_mat > 7.5) {
@@ -1866,10 +2055,13 @@ void main() {
 #ifdef JAPAN
     // In a flower bed: low cushions of phlox, or rape standing tall.
     float tall;
-    vec4 bed = flower_bed(w, g.y, tall);
-    if (bed.a > 0.5) {
-        t_base.w *= tall > 0.5 ? 1.5 : 0.62;
-        t_blade = vec4(tall > 0.5 ? t_blade.rgb : bed.rgb * (0.85 + 0.4 * rnd), 1.0 + tall);
+    vec4 bed = flower_bed(w, g.y, flower_land(g.x - u_water, 1.0 / sqrt(1.0 + steep * steep)), tall);
+    if (bed.a > 0.3 + 0.4 * fract(rnd * 5.3)) {
+        t_base.w *= tall > 0.5 ? 1.4 : 0.3;
+        // Rape's blades are its stems; one phlox in four shows its leaves.
+        bool leaves = tall < 0.5 && fract(rnd * 9.7) < 0.25;
+        t_blade = vec4(tall > 0.5 || leaves ? t_blade.rgb * 0.8 : bed.rgb * (0.75 + 0.45 * rnd),
+                       leaves ? 0.0 : 1.0 + tall);
     }
 #endif
 }
@@ -1930,6 +2122,10 @@ void main() {
 #ifdef OTHERWORLD
         v_col = rnd < 0.4 ? vec3(0.7, 0.55, 0.42) : (rnd < 0.7 ? vec3(0.62, 0.16, 0.34) : vec3(0.3, 0.6, 0.62));
 #else
+#ifdef JAPAN
+        if (i_blade.w > 0.5) v_col = i_blade.w > 1.5 ? vec3(0.7, 0.5, 0.03) : blade * 1.1;
+        else
+#endif
         v_col = rnd < 0.3 ? vec3(0.6, 0.59, 0.55) : (rnd < 0.58 ? vec3(0.62, 0.43, 0.03) : (rnd < 0.82 ? vec3(0.33, 0.16, 0.5) : vec3(0.55, 0.05, 0.035)));
 #endif
     } else if (a_col.r < 0.0) {
@@ -1937,7 +2133,7 @@ void main() {
         v_col = blade * (-a_col) * mix(0.55, 1.12, a_pos.y);
 #ifdef JAPAN
         if (i_blade.w > 1.5) {
-            v_col = mix(v_col, vec3(0.72, 0.53, 0.02), smoothstep(0.38, 0.6, a_pos.y));
+            v_col = mix(v_col, vec3(0.7, 0.5, 0.03), smoothstep(0.42, 0.72, a_pos.y));
         } else if (i_blade.w > 0.5) {
             v_col = blade * mix(0.75, 1.1, a_pos.y);
         }
@@ -2094,6 +2290,27 @@ vec3 lake_mirror(vec3 sky, vec3 r, float dist) {
     vec4 m = texture(u_mirror, uv);
     return sky * (1.0 - 0.94 * m.a) + m.rgb * 0.94;
 }
+#ifdef LAKESIDE
+// The same, drawn out down the water by `smear` (a share of the picture's
+// height): what ripples too small to see one by one do to a reflection.
+// Each of them moved on its own would only flicker.
+vec3 lake_smear(vec3 sky, vec3 r, float dist, float smear) {
+    float reach = 30.0 + 0.8 * dist;
+    vec4 q = u_mirror_vp * vec4(v_pos + vec3(r.x, -r.y, r.z) * reach, 1.0);
+    if (q.w <= 0.1) return sky;
+    vec2 uv = q.xy / q.w * 0.5 + 0.5;
+    float apart = smear / 3.0;
+    float lod = max(log2(apart * float(textureSize(u_mirror, 0).y)), 0.0);
+    vec4 m = vec4(0.0);
+    for (int i = -3; i <= 3; i++) {
+        float k = float(i) / 3.0;
+        vec2 at = clamp(uv + vec2(0.0, k * smear), 0.002, 0.998);
+        m += textureLod(u_mirror, at, lod) * (1.0 - 0.75 * k * k);
+    }
+    m /= 4.6667;
+    return sky * (1.0 - 0.94 * m.a) + m.rgb * 0.94;
+}
+#endif
 #endif
 
 void main() {
@@ -2105,8 +2322,21 @@ void main() {
     float calm = 1.0 / (1.0 + dist * 0.004);
     float swell = mix(0.7, 1.6, u_sea);
     vec2 g = vec2(fbm_hash(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm_hash(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
-    g += 0.55 * (vec2(vnoise_hash(w * 0.55 + u_time * 0.45), vnoise_hash(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
-    g += 0.3 * (vec2(vnoise_hash(w * 2.3 - u_time * 0.9), vnoise_hash(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
+#ifdef LAKESIDE
+    // Each size of ripple only where a pixel is fine enough to show it.
+    vec2 fx = dFdx(w);
+    vec2 fy = dFdy(w);
+    float px = sqrt(max(dot(fx, fx), dot(fy, fy)));
+    vec2 all = g;
+    float fine = 1.0 - smoothstep(0.1, 0.4, px);
+    float mid = 1.0 - smoothstep(0.35, 1.3, px);
+    g *= 1.0 - smoothstep(0.8, 5.0, px);
+#else
+    const float fine = 1.0;
+    const float mid = 1.0;
+#endif
+    g += 0.55 * mid * (vec2(vnoise_hash(w * 0.55 + u_time * 0.45), vnoise_hash(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
+    g += 0.3 * fine * (vec2(vnoise_hash(w * 2.3 - u_time * 0.9), vnoise_hash(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
     // Long swell rolling in from the open sea.
     g += u_sea * 0.25 * vec2(cos(dot(w, vec2(0.05, 0.03)) + u_time * 0.8), cos(dot(w, vec2(-0.03, 0.06)) + u_time * 0.6));
     vec3 n = normalize(vec3(g.x * 0.3 * swell, 1.0, g.y * 0.3 * swell));
@@ -2121,6 +2351,11 @@ void main() {
     // wind roughening it in patches.
     float breeze = smoothstep(0.42, 0.7, vnoise(w * 0.006 + u_time * 0.01));
     float rough = mix(0.16, 0.42, breeze) * (0.35 + 0.65 / (1.0 + dist * 0.012));
+#ifdef LAKESIDE
+    // The sun glitters on all of them, though.
+    vec3 glint = normalize(vec3((g.x + all.x) * 0.1 * rough, 1.0, (g.y + all.y) * 0.1 * rough));
+    rough *= 0.6;
+#endif
     n = normalize(vec3(n.x * rough, n.y, n.z * rough));
 #ifdef LAKESIDE
     // Meltwater: a clear, deep turquoise.
@@ -2174,7 +2409,11 @@ void main() {
     if (u_has_scene > 0.5) sky = mirrored(sky, r, dist);
 #elif defined(JAPAN)
     sky = mix(sky, u_cloud_lit * 0.9, cov * 0.6);
+#ifdef LAKESIDE
+    if (u_mirrored > 0.5) sky = lake_smear(sky, r, dist, mix(0.012, 0.03, breeze) * (1.0 - 0.7 * fine));
+#else
     if (u_mirrored > 0.5) sky = lake_mirror(sky, r, dist);
+#endif
 #ifdef LAKESIDE
     // The water's own colour in what it mirrors.
     sky *= vec3(0.66, 0.9, 0.95);
@@ -2186,6 +2425,9 @@ void main() {
     float vis = cloud_shadow(v_pos);
     // The sun's glitter path.
     vec3 h = normalize(u_sun - vdir);
+#ifdef LAKESIDE
+    n = glint;
+#endif
     col += u_sun_col * vis * (pow(max(dot(n, h), 0.0), 900.0) * 14.0 + pow(max(dot(n, h), 0.0), 90.0) * 0.25);
     vec3 foam_col = vec3(0.8, 0.85, 0.88) * (u_sun_col * max(u_sun.y, 0.0) * vis * 1.2 + ambient(vec3(0.0, 1.0, 0.0)));
 #ifdef OTHERWORLD

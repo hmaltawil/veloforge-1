@@ -1,6 +1,6 @@
 //! The Lakeside scenery's own things: an alpine lake in the first gold of
 //! autumn. Its trees (lindens, weeping willows) and reeds; what stands in
-//! and round the lake (an island with a church, wooded islets, boathouses on
+//! and round the lake (an island with a castle, wooded islets, boathouses on
 //! stilts, jetties, rowing and sailing boats, swans, water lilies); the
 //! timber gates that carry the kilometres and the lamps along the avenues;
 //! where all of it goes along a route; and the colours its woods turn.
@@ -12,8 +12,8 @@
 use super::landmarks::{turned, Kind, Stretch};
 use super::math::*;
 use super::mesh::{
-    self, hued, rnd, rough, tinted, Crown, Mesh, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_MATT,
-    MAT_WINDOW, VERTEX_STRIDE,
+    self, hued, rnd, rough, tinted, Crown, Mesh, MAT_BOARDS, MAT_GLOSS, MAT_LAMP, MAT_LEAF,
+    MAT_MATT, MAT_SHINGLES, MAT_WINDOW, VERTEX_STRIDE,
 };
 use super::terrain::{self, RouteGeo};
 use super::wonders::{self, Rng, Wonder};
@@ -332,22 +332,19 @@ pub fn reeds() -> Mesh {
 
 // ---- building blocks --------------------------------------------------------
 
-const PLASTER: V3 = [0.72, 0.69, 0.62];
-const STONE: V3 = [0.3, 0.285, 0.26];
-const SHINGLE: V3 = [0.115, 0.068, 0.052];
-const COPPER: V3 = [0.14, 0.3, 0.25];
-const GOLD: V3 = [0.75, 0.52, 0.16];
+pub(super) const STONE: V3 = [0.3, 0.285, 0.26];
+pub(super) const SHINGLE: V3 = [0.115, 0.068, 0.052];
 /// Timber dark with age, and pale where it is new or worn.
-const TIMBER: V3 = [0.12, 0.07, 0.042];
+pub(super) const TIMBER: V3 = [0.12, 0.07, 0.042];
 const PLANK: V3 = [0.27, 0.215, 0.16];
-const GLASS: V3 = [0.05, 0.065, 0.08];
-const IRON: V3 = [0.025, 0.027, 0.03];
+pub(super) const GLASS: V3 = [0.05, 0.065, 0.08];
+pub(super) const IRON: V3 = [0.025, 0.027, 0.03];
 const UP: V3 = [0.0, 1.0, 0.0];
 
 impl Mesh {
     /// A flat face, turned to look towards `out` whichever way round its
     /// corners are given.
-    fn facing(&mut self, mut pts: Vec<V3>, out: V3, col: V3) {
+    pub(super) fn facing(&mut self, mut pts: Vec<V3>, out: V3, col: V3) {
         let n = cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]));
         if dot(n, out) < 0.0 {
             pts.reverse();
@@ -363,9 +360,9 @@ impl Mesh {
 
     /// A gabled roof along x over `x0..x1`, `half` out to its walls, from
     /// `y` up by `rise`, reaching `eave` beyond them; the gables below it
-    /// filled with `gable`.
+    /// filled with `gable`, in the mesh's own material.
     #[allow(clippy::too_many_arguments)]
-    fn shingled(
+    pub(super) fn shingled(
         &mut self,
         x0: f32,
         x1: f32,
@@ -385,19 +382,19 @@ impl Mesh {
                 gable,
             );
         }
+
         let (a, b, t) = (x0 - eave, x1 + eave, 0.16);
         for s in [-1.0f32, 1.0] {
             let up = [0.0, half, s * rise];
             let (lo, hi) = ([ye, s * e], [y + rise, 0.0]);
             let p = |x: f32, q: [f32; 2], d: f32| [x, q[0] + d, q[1]];
-            // Courses of shingles, each a little lighter or darker.
-            let rows = 5;
-            for r in 0..rows {
-                let at = |t: f32| [lo[0] + (hi[0] - lo[0]) * t, lo[1] + (hi[1] - lo[1]) * t];
-                let (u, v) = (at(r as f32 / rows as f32), at((r + 1) as f32 / rows as f32));
-                let c = scale(roof, 0.82 + 0.4 * rnd(521, r, (x1 * 7.0) as u32));
-                self.facing(vec![p(a, u, t), p(b, u, t), p(b, v, t), p(a, v, t)], up, c);
-            }
+            self.mat = MAT_SHINGLES;
+            self.facing(
+                vec![p(a, lo, t), p(b, lo, t), p(b, hi, t), p(a, hi, t)],
+                up,
+                roof,
+            );
+            self.mat = MAT_MATT;
             self.facing(
                 vec![p(a, lo, 0.0), p(b, lo, 0.0), p(b, hi, 0.0), p(a, hi, 0.0)],
                 scale(up, -1.0),
@@ -416,35 +413,6 @@ impl Mesh {
                 );
             }
         }
-    }
-
-    /// A tall window with a round head, `w` wide and `h` high, standing on
-    /// `c`, in a wall that faces `out` (along x or z).
-    fn arched_window(&mut self, c: V3, out: V3, w: f32, h: f32) {
-        let side = [out[2].abs(), 0.0, out[0].abs()];
-        for (grow, d, mat, col) in [
-            (0.14f32, 0.03f32, MAT_MATT, scale(STONE, 1.5)),
-            (0.0, 0.05, MAT_WINDOW, GLASS),
-        ] {
-            self.mat = mat;
-            let (r, base) = (w / 2.0 + grow, add(c, scale(out, d)));
-            let mut pts = vec![
-                add(base, add(scale(side, -r), [0.0, -grow, 0.0])),
-                add(base, add(scale(side, r), [0.0, -grow, 0.0])),
-            ];
-            for i in 0..=6 {
-                let a = i as f32 / 6.0 * std::f32::consts::PI;
-                pts.push(add(
-                    base,
-                    add(
-                        scale(side, a.cos() * r),
-                        [0.0, h - w / 2.0 + a.sin() * r, 0.0],
-                    ),
-                ));
-            }
-            self.facing(pts, out, col);
-        }
-        self.mat = MAT_MATT;
     }
 
     /// A wooden hull along x, `l` half its length, `w` half its beam, its
@@ -574,7 +542,7 @@ impl Mesh {
     }
 
     /// A lantern hung or set at `c`: glass lit after dark in an iron frame.
-    fn lantern(&mut self, c: V3, r: f32) {
+    pub(super) fn lantern(&mut self, c: V3, r: f32) {
         let [x, y, z] = c;
         self.mat = MAT_LAMP;
         self.prism(
@@ -608,221 +576,10 @@ fn turned_tree(tree: &Mesh, turn: f32, tint: V3) -> Mesh {
 
 // ---- what stands in and round the lake --------------------------------------
 
-/// The island: a wooded rock with a white church on it, its tower capped
-/// in green copper, a wall round the churchyard and broad steps down to the
-/// water. About 60 m long, the cross 40 m up. From far off (not `fine`)
-/// its trees are simpler.
-pub fn church_isle(fine: bool) -> Mesh {
-    let mut m = Mesh::default();
-    islet(&mut m, 31.0, 21.0, 5.2, 551, fine);
-    let y = 4.6;
-    // The churchyard's wall and its paving.
-    m.prism([0.0, 0.0], 1.0, y, 16.8, 16.0, 14, 0.2, scale(STONE, 1.1));
-    m.prism(
-        [0.0, 0.0],
-        y,
-        y + 0.7,
-        16.1,
-        16.1,
-        14,
-        0.2,
-        scale(STONE, 1.35),
-    );
-    m.prism(
-        [0.0, 0.0],
-        y + 0.7,
-        y + 0.72,
-        15.5,
-        15.5,
-        14,
-        0.2,
-        [0.1, 0.14, 0.045],
-    );
-    // The steps, down to a landing at the water on +z.
-    for k in 0..16 {
-        let t = k as f32;
-        let top = y + 0.72 - 0.33 * t;
-        m.cuboid(
-            [-2.6, -2.0, 14.0 + 0.62 * t],
-            [2.6, top, 14.0 + 0.62 * (t + 1.0)],
-            scale(STONE, 1.35 + 0.18 * (k % 2) as f32),
-        );
-    }
-    for s in [-1.0f32, 1.0] {
-        m.cuboid(
-            [s * 2.9 - 0.3, -2.0, 14.0],
-            [s * 2.9 + 0.3, 1.1, 24.6],
-            scale(STONE, 1.2),
-        );
-    }
-    let base = y + 0.7;
-    // Nave along x, a round-ended choir at its west, the tower at its east.
-    let (hz, wall, x0, x1) = (4.3f32, 7.2f32, -8.0f32, 6.0f32);
-    m.cuboid([x0, base - 0.4, -hz], [x1, base + wall, hz], PLASTER);
-    m.cuboid(
-        [x0 - 0.12, base - 0.4, -hz - 0.12],
-        [x1, base + 0.7, hz + 0.12],
-        scale(STONE, 1.2),
-    );
-    m.shingled(x0, x1, hz, base + wall, 5.0, 0.5, SHINGLE, PLASTER);
-    m.prism(
-        [x0, 0.0],
-        base - 0.4,
-        base + wall - 1.2,
-        3.5,
-        3.5,
-        10,
-        0.0,
-        PLASTER,
-    );
-    m.prism(
-        [x0, 0.0],
-        base + wall - 1.35,
-        base + wall + 1.9,
-        3.95,
-        0.1,
-        10,
-        0.0,
-        SHINGLE,
-    );
-    for x in [-5.6f32, -2.4, 0.8, 3.8] {
-        for s in [-1.0f32, 1.0] {
-            m.arched_window([x, base + 2.4, s * hz], [0.0, 0.0, s], 1.05, 3.3);
-        }
-    }
-    // The tower: white, banded in stone, a bell opening each way, a clock
-    // below it, and over them the copper cap: a bulb, a lantern, a spire.
-    let (tx, r, top) = (8.2f32, 2.7f32, base + 17.5);
-    m.cuboid([tx - r, base - 0.4, -r], [tx + r, top, r], PLASTER);
-    for (yb, h) in [
-        (base - 0.4, 1.1),
-        (base + 8.4, 0.35),
-        (base + 12.1, 0.35),
-        (top - 0.3, 0.55),
-    ] {
-        m.cuboid(
-            [tx - r - 0.16, yb, -r - 0.16],
-            [tx + r + 0.16, yb + h, r + 0.16],
-            scale(STONE, 1.6),
-        );
-    }
-    for (out, at) in [
-        ([0.0, 0.0, 1.0], [tx, 0.0, r]),
-        ([0.0, 0.0, -1.0], [tx, 0.0, -r]),
-        ([1.0, 0.0, 0.0], [tx + r, 0.0, 0.0]),
-        ([-1.0, 0.0, 0.0], [tx - r, 0.0, 0.0]),
-    ] {
-        m.arched_window(add(at, [0.0, base + 13.2, 0.0]), out, 1.3, 3.0);
-        let c = add(add(at, scale(out, 0.04)), [0.0, base + 10.5, 0.0]);
-        m.disc(c, 1.12, out, 16, GOLD);
-        m.disc(add(c, scale(out, 0.02)), 0.95, out, 16, [0.03, 0.035, 0.05]);
-        let side = [out[2].abs(), 0.0, out[0].abs()];
-        let hand = add(c, scale(out, 0.04));
-        for (dx, dy) in [(0.32f32, 0.38f32), (-0.1, 0.72)] {
-            let tip = add(hand, add(scale(side, dx), [0.0, dy, 0.0]));
-            m.tube(hand, tip, 0.05, 0.035, 4, GOLD);
-        }
-    }
-    m.mat = MAT_GLOSS;
-    let bulb = [
-        (0.0f32, 3.1f32),
-        (0.5, 2.9),
-        (1.2, 3.05),
-        (2.2, 2.75),
-        (3.1, 1.75),
-        (3.7, 1.1),
-        (4.1, 1.05),
-        (5.6, 1.0),
-        (5.8, 1.35),
-        (6.4, 1.1),
-        (7.4, 0.42),
-        (10.6, 0.07),
-    ];
-    for w in bulb.windows(2) {
-        let c = scale(COPPER, 0.85 + 0.03 * w[0].0);
-        m.prism(
-            [tx, 0.0],
-            top + 0.25 + w[0].0,
-            top + 0.25 + w[1].0,
-            w[0].1,
-            w[1].1,
-            10,
-            0.0,
-            c,
-        );
-    }
-    let cross_y = top + 10.8;
-    m.ellipsoid_in(
-        [tx, cross_y + 0.1, 0.0],
-        [[1.0, 0.0, 0.0], UP, [0.0, 0.0, 1.0]],
-        [0.26, 0.26, 0.26],
-        4,
-        6,
-        GOLD,
-    );
-    m.cuboid(
-        [tx - 0.07, cross_y, -0.07],
-        [tx + 0.07, cross_y + 2.0, 0.07],
-        GOLD,
-    );
-    m.cuboid(
-        [tx - 0.07, cross_y + 1.25, -0.55],
-        [tx + 0.07, cross_y + 1.4, 0.55],
-        GOLD,
-    );
-    m.mat = MAT_MATT;
-    // A low priest's house at the other end, and lanterns by the steps.
-    m.cuboid(
-        [-13.0, base - 0.4, -11.0],
-        [-6.0, base + 3.4, -6.4],
-        scale(PLASTER, 0.92),
-    );
-    let mut house = Mesh::default();
-    house.shingled(
-        -3.5,
-        3.5,
-        2.3,
-        0.0,
-        2.6,
-        0.45,
-        SHINGLE,
-        scale(PLASTER, 0.92),
-    );
-    m.place(&house, [-9.5, base + 3.4, -8.7], 1.0);
-    for x in [-11.4f32, -9.5, -7.6] {
-        m.arched_window([x, base + 1.0, -6.4], [0.0, 0.0, 1.0], 0.8, 1.5);
-    }
-    for s in [-1.0f32, 1.0] {
-        m.cuboid(
-            [s * 2.9 - 0.2, 1.0, 24.0],
-            [s * 2.9 + 0.2, 1.7, 24.4],
-            scale(STONE, 1.5),
-        );
-        m.lantern([s * 2.9, 2.05, 24.2], 0.3);
-    }
-    // Trees round the churchyard, gold and green, clear of the steps.
-    let spots = [
-        (-22.0f32, 5.0f32, 13.0f32, 0),
-        (-19.0, -8.5, 15.5, 1),
-        (-24.5, -2.5, 10.5, 2),
-        (-11.0, -15.0, 13.5, 0),
-        (-2.0, -17.5, 14.5, 1),
-        (8.0, -15.5, 12.5, 2),
-        (17.5, -8.0, 14.0, 0),
-        (22.5, 1.0, 11.5, 1),
-        (16.0, 9.5, 11.0, 2),
-        (-15.0, 11.5, 10.5, 1),
-        (-8.0, 15.2, 8.5, 0),
-        (9.5, 15.0, 8.0, 0),
-    ];
-    trees(&mut m, &spots, 2.4, fine);
-    m
-}
-
 /// A small wooded islet, about 26 m across.
 pub fn wood_isle(fine: bool) -> Mesh {
     let mut m = Mesh::default();
-    islet(&mut m, 12.5, 9.0, 2.6, 577, fine);
+    islet(&mut m, 12.5, 9.0, 2.6, 577, fine, 0.0);
     let spots = [
         (-4.5f32, -1.0f32, 14.0f32, 1),
         (1.5, 1.8, 11.0, 0),
@@ -834,13 +591,17 @@ pub fn wood_isle(fine: bool) -> Mesh {
     m
 }
 
-/// The rock and grass of an islet, `rx` by `rz` metres and `h` high.
-fn islet(m: &mut Mesh, rx: f32, rz: f32, h: f32, seed: u32, fine: bool) {
+/// The rock and grass of an islet, `rx` by `rz` metres and `h` high, the
+/// rocks round it leaving `gap` metres either side of its landing (+z).
+pub(super) fn islet(m: &mut Mesh, rx: f32, rz: f32, h: f32, seed: u32, fine: bool, gap: f32) {
     let n = (rx * 1.05) as u32 + 6;
     for k in 0..n {
         let q = |i: u32| rnd(seed, k, i);
         let a = (k as f32 + 0.5 * q(1)) / n as f32 * std::f32::consts::TAU;
         let size = (0.07 + 0.06 * q(2)) * rx + 0.6;
+        if a.sin() > 0.0 && (a.cos() * rx).abs() < gap + size {
+            continue;
+        }
         m.boulder(
             [a.cos() * rx * 0.93, -0.2 + 0.4 * q(3), a.sin() * rz * 0.93],
             [size * 1.2, size * (0.5 + 0.4 * q(4)), size],
@@ -863,7 +624,7 @@ fn islet(m: &mut Mesh, rx: f32, rz: f32, h: f32, seed: u32, fine: bool) {
 
 /// Trees at `spots` (x, z, height, kind: linden, pine, or birch turned
 /// gold), their feet at `y`.
-fn trees(m: &mut Mesh, spots: &[(f32, f32, f32, usize)], y: f32, fine: bool) {
+pub(super) fn trees(m: &mut Mesh, spots: &[(f32, f32, f32, usize)], y: f32, fine: bool) {
     let kinds = if fine {
         [linden(), mesh::pine(), birch()]
     } else {
@@ -902,28 +663,20 @@ pub fn boathouse() -> Mesh {
             m.tube([x, -5.0, z], [x, y, z], 0.16, 0.15, 7, scale(TIMBER, 0.8));
         }
     }
-    // Boards, each its own shade; the end towards the lake open below.
+    // Boards; the end towards the lake open below.
     let boards = |m: &mut Mesh, a: V3, b: V3, out: V3, y0: f32, y1: f32| {
-        let l = len(sub(b, a));
-        let n = (l / 0.42) as usize;
-        for k in 0..n {
-            let at = |i: usize| lerp(a, b, i as f32 / n as f32);
-            let (p, q) = (at(k), at(k + 1));
-            let c = scale(
-                TIMBER,
-                0.75 + 0.6 * rnd(601, k as u32, (y0 * 10.0 + a[2] * 3.0 + 40.0) as u32),
-            );
-            m.facing(
-                vec![
-                    [p[0], y0, p[2]],
-                    [q[0], y0, q[2]],
-                    [q[0], y1, q[2]],
-                    [p[0], y1, p[2]],
-                ],
-                out,
-                c,
-            );
-        }
+        m.mat = MAT_BOARDS;
+        m.facing(
+            vec![
+                [a[0], y0, a[2]],
+                [b[0], y0, b[2]],
+                [b[0], y1, b[2]],
+                [a[0], y1, a[2]],
+            ],
+            out,
+            scale(TIMBER, 1.35),
+        );
+        m.mat = MAT_MATT;
     };
     let (yt, ym) = (y + wall, y + 1.0);
     for s in [-1.0f32, 1.0] {
@@ -973,7 +726,8 @@ pub fn boathouse() -> Mesh {
         [1.0, 0.0, 0.0],
         [0.012, 0.01, 0.009],
     );
-    m.shingled(x0, x1, hz, yt, 3.0, 0.8, SHINGLE, scale(TIMBER, 1.2));
+    m.mat = MAT_BOARDS;
+    m.shingled(x0, x1, hz, yt, 3.0, 0.8, SHINGLE, scale(TIMBER, 1.35));
     // Windows: white frames, shutters, flowers.
     let window = |m: &mut Mesh, c: V3, out: V3| {
         let side = [out[2].abs(), 0.0, out[0].abs()];
@@ -1461,7 +1215,7 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
         out.iter()
             .all(|w| (x - w.at[0]).hypot(z - w.at[2]) > r + w.reach as f64)
     };
-    // The church's island: ahead across the water as the ride sets out, and
+    // The castle's island: ahead across the water as the ride sets out, and
     // again every six kilometres or so.
     let mut d = 330.0;
     while d < route.length - 300.0 {
@@ -1474,7 +1228,7 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
         });
         if let Some((at, x, z)) = spot {
             out.push(Wonder {
-                model: wonders::CHURCH_ISLE,
+                model: wonders::CASTLE_ISLE,
                 at: [x, level, z],
                 // The steps towards the road, a little turned.
                 rot: facing(at) - std::f32::consts::FRAC_PI_2 + 0.35,
@@ -1581,6 +1335,7 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::lake_houses;
     use super::*;
     use crate::route::Scenery;
     use crate::routegen::{Hills, RandomRoute};
@@ -1611,7 +1366,7 @@ mod tests {
     fn the_lake_route_has_its_things() {
         let geo = RouteGeo::new(&routes()[0]);
         for (model, lo, hi) in [
-            (wonders::CHURCH_ISLE, 2, 4),
+            (wonders::CASTLE_ISLE, 2, 4),
             (wonders::WOOD_ISLE, 4, 40),
             (wonders::BOATHOUSE, 4, 25),
             (wonders::JETTY, 6, 50),
@@ -1673,8 +1428,12 @@ mod tests {
             ("maple", maple(), 1100),
             ("oak", oak(), 1500),
             ("broadleaf", broadleaf(), 1100),
-            ("church isle", church_isle(true), 24000),
-            ("church isle far off", church_isle(false), 6500),
+            ("castle isle", lake_houses::castle_isle(true), 24000),
+            ("castle isle far off", lake_houses::castle_isle(false), 8500),
+            ("farmhouse", lake_houses::farmhouse(), 7000),
+            ("town house", lake_houses::townhouse(), 7000),
+            ("barn", lake_houses::barn(), 3000),
+            ("shed", lake_houses::shed(), 500),
             ("wooded isle", wood_isle(true), 9000),
             ("wooded isle far off", wood_isle(false), 2000),
             ("boathouse", boathouse(), 5500),
@@ -1689,7 +1448,9 @@ mod tests {
             let tris = m.vertex_count() / 3;
             println!("{name}: {tris} triangles");
             assert!(tris <= budget, "{name}: {tris} triangles");
-            for v in m.v.chunks(VERTEX_STRIDE) {
+            // (Smoke carries where it leaves the chimney in its normal.)
+            let solid = m.v.chunks(VERTEX_STRIDE).filter(|v| v[9] < 7.5);
+            for v in solid {
                 assert!(v.iter().all(|x| x.is_finite()), "{name}");
                 let l = len([v[3], v[4], v[5]]);
                 assert!((l - 1.0).abs() < 0.01, "{name}: normal {l}");

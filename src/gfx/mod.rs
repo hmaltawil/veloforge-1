@@ -16,6 +16,7 @@ mod hands;
 mod impostor;
 mod japan_shaders;
 mod japanese;
+mod lake_houses;
 mod lakeside;
 mod landmarks;
 mod lettering;
@@ -191,14 +192,7 @@ impl Graphics {
     /// tree's own is shifted by up to `LOD_JITTER` either way).
     /// `VELOFORGE_CARD_AT=metres` overrides it, for trying distances.
     fn tree_lod(self) -> TreeLod {
-        static CARD_AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
-        let card_at = *CARD_AT.get_or_init(|| {
-            std::env::var("VELOFORGE_CARD_AT")
-                .ok()
-                .and_then(|v| v.parse::<f32>().ok())
-                .filter(|m| (20.0..1500.0).contains(m))
-        });
-        if let Some(card) = card_at {
+        if let Some(card) = card_at() {
             return TreeLod { card };
         }
         let card = match self.trees {
@@ -2461,10 +2455,14 @@ impl Made {
 }
 
 /// The picture the lake mirrors: a third of the view's size each way.
+/// Drawn with four samples to a pixel (`fbo`, then made one into `flat`)
+/// and with smaller copies, so the edges and the small things in it keep
+/// still as you ride.
 struct Mirror {
     w: i32,
     h: i32,
     fbo: glow::Framebuffer,
+    flat: glow::Framebuffer,
     tex: glow::Texture,
     made: Made,
 }
@@ -3109,8 +3107,17 @@ const STILL: [usize; terrain::count_in(&[Group::Still])] = terrain::kinds_in(&[G
 /// Everything standing still, buildings and small things, in kind order.
 const STANDING: [usize; terrain::count_in(&[Group::Building, Group::Still])] =
     terrain::kinds_in(&[Group::Building, Group::Still]);
-/// The furthest a tree in Japan keeps its full mesh (m).
-const JAPAN_CARD: f32 = 95.0;
+/// `VELOFORGE_CARD_AT=<metres>`: how far trees keep their full mesh, in
+/// every scenery, for trying other distances.
+fn card_at() -> Option<f32> {
+    static CARD_AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *CARD_AT.get_or_init(|| {
+        std::env::var("VELOFORGE_CARD_AT")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|m| (20.0..1500.0).contains(m))
+    })
+}
 
 /// Distances where trees change level of detail (`Quality::tree_lod`).
 #[derive(Clone, Copy)]
@@ -4448,13 +4455,7 @@ impl GlState {
         let m = &f.vp;
         let reach_x = len([m[0], m[4], m[8]]);
         let reach_y = len([m[1], m[5], m[9]]);
-        let mut lod = f.graphics.tree_lod();
-        if f.world.still_lake() {
-            // Its avenues stand hundreds of trees in one line of sight, and
-            // their ragged sprays look the same as cards from nearer than
-            // the other sceneries' solid crowns do.
-            lod.card = lod.card.min(JAPAN_CARD);
-        }
+        let lod = f.graphics.tree_lod();
         let cards = self.card_tex.is_some();
         // Dissolves take real time, whatever the frame rate.
         let now = self
@@ -5770,7 +5771,8 @@ impl GlState {
                 }
                 self.mirror = Self::make_mirror(gl, w, h).ok();
             }
-            let Some(fbo) = self.mirror.as_ref().map(|m| m.fbo) else {
+            let Some((fbo, flat, tex)) = self.mirror.as_ref().map(|m| (m.fbo, m.flat, m.tex))
+            else {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
                 return;
             };
@@ -5802,14 +5804,19 @@ impl GlState {
                         } else {
                             self.draw_instanced(gl, &STANDING);
                         }
-                        for b in self.wonders[f.world.solid()].iter().flatten() {
-                            Self::draw_object(gl, b, b.instances);
+                        for (k, b) in f.world.solid().zip(&self.wonders[f.world.solid()]) {
+                            // (Lilies lie on the water itself.)
+                            if let Some(b) = b.as_ref().filter(|_| k != wonders::LILIES) {
+                                Self::draw_object(gl, b, b.instances);
+                            }
                         }
                     }
                     "object_fade" => self.draw_instanced(gl, &TREE_FADES),
                     _ if self.card_tex.is_some() => {
-                        p.f1(gl, "u_a2c", 0.0);
+                        p.f1(gl, "u_a2c", 1.0);
+                        gl.enable(glow::SAMPLE_ALPHA_TO_COVERAGE);
                         self.draw_cards(gl, "card", [0.0; 3]);
+                        gl.disable(glow::SAMPLE_ALPHA_TO_COVERAGE);
                     }
                     _ => {}
                 }
@@ -5838,6 +5845,24 @@ impl GlState {
             self.mirror_common(gl, "mountain", f, &vp, cam);
             self.draw_mountains(gl, f, &vp, cam);
 
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(flat));
+            gl.blit_framebuffer(
+                0,
+                0,
+                w,
+                h,
+                0,
+                0,
+                w,
+                h,
+                glow::COLOR_BUFFER_BIT,
+                glow::NEAREST,
+            );
+            gl.active_texture(glow::TEXTURE0 + UNIT_MIRROR);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.generate_mipmap(glow::TEXTURE_2D);
+            gl.active_texture(glow::TEXTURE0);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
             gl.viewport(0, 0, tw, th);
         }
@@ -5863,41 +5888,60 @@ impl GlState {
 
     unsafe fn make_mirror(gl: &glow::Context, w: i32, h: i32) -> Result<Mirror, String> {
         unsafe {
+            let samples = gl.get_parameter_i32(glow::MAX_SAMPLES).clamp(1, 4);
             let t = Self::target(gl, w, h, Colour::Half)?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(t.tex));
+            gl.generate_mipmap(glow::TEXTURE_2D);
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::LINEAR_MIPMAP_LINEAR as i32,
+            );
+            gl.bind_texture(glow::TEXTURE_2D, None);
             let mut made = Made {
                 fbos: vec![t.fbo],
                 textures: vec![t.tex],
                 renderbuffers: Vec::new(),
             };
-            let depth = match gl.create_renderbuffer() {
-                Ok(d) => d,
+            let drawn = (|made: &mut Made| {
+                let fbo = gl.create_framebuffer()?;
+                made.fbos.push(fbo);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+                for (format, part) in [
+                    (Colour::Half.texture().0, glow::COLOR_ATTACHMENT0),
+                    (glow::DEPTH_COMPONENT24, glow::DEPTH_ATTACHMENT),
+                ] {
+                    let b = gl.create_renderbuffer()?;
+                    made.renderbuffers.push(b);
+                    gl.bind_renderbuffer(glow::RENDERBUFFER, Some(b));
+                    gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, format, w, h);
+                    gl.framebuffer_renderbuffer(
+                        glow::FRAMEBUFFER,
+                        part,
+                        glow::RENDERBUFFER,
+                        Some(b),
+                    );
+                }
+                gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+                if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+                    return Err("the lake's mirror".to_string());
+                }
+                Ok(fbo)
+            })(&mut made);
+            match drawn {
+                Ok(fbo) => Ok(Mirror {
+                    w,
+                    h,
+                    fbo,
+                    flat: t.fbo,
+                    tex: t.tex,
+                    made,
+                }),
                 Err(e) => {
                     made.delete(gl);
-                    return Err(e);
+                    Err(e)
                 }
-            };
-            made.renderbuffers.push(depth);
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.fbo));
-            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, w, h);
-            gl.bind_renderbuffer(glow::RENDERBUFFER, None);
-            gl.framebuffer_renderbuffer(
-                glow::FRAMEBUFFER,
-                glow::DEPTH_ATTACHMENT,
-                glow::RENDERBUFFER,
-                Some(depth),
-            );
-            if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
-                made.delete(gl);
-                return Err("the lake's mirror".into());
             }
-            Ok(Mirror {
-                w,
-                h,
-                fbo: t.fbo,
-                tex: t.tex,
-                made,
-            })
         }
     }
 

@@ -6,7 +6,7 @@
 
 use super::otherworld as ow;
 use super::terrain::{Near, RouteGeo};
-use super::{lakeside, landmarks};
+use super::{lake_houses, lakeside, landmarks};
 use std::f64::consts::TAU;
 
 /// The models, each a number: islands and spires in `SHAPES` shapes, each
@@ -21,7 +21,7 @@ pub const GREAT: usize = GATE + 1;
 pub const FILM: usize = GREAT + 1;
 pub const FALL: usize = FILM + 1;
 /// How many of the models are Otherworld's; the rest are Japan's
-/// (`landmarks.rs`) and the lake's (`lakeside.rs`), all solid.
+/// (`landmarks.rs`) and the lake's (`lakeside.rs`, `lake_houses.rs`), all solid.
 pub const OTHERS: usize = FALL + 1;
 /// How many of Otherworld's are solid (the rest are drawn see-through,
 /// last).
@@ -40,8 +40,8 @@ pub const LANE_LAMPS: usize = OTHERS + 10;
 pub const PINE_ISLE_FAR: usize = OTHERS + 11;
 /// Where Japan's end and the Lakeside scenery's (`lakeside.rs`) begin.
 pub const LAKES: usize = OTHERS + 12;
-pub const CHURCH_ISLE: usize = LAKES;
-pub const CHURCH_ISLE_FAR: usize = LAKES + 1;
+pub const CASTLE_ISLE: usize = LAKES;
+pub const CASTLE_ISLE_FAR: usize = LAKES + 1;
 pub const WOOD_ISLE: usize = LAKES + 2;
 pub const WOOD_ISLE_FAR: usize = LAKES + 3;
 pub const BOATHOUSE: usize = LAKES + 4;
@@ -78,8 +78,8 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         LANE_HEAD => landmarks::lane_head(),
         LANE_LAMPS => landmarks::lane_lamps(),
         CASTLE => landmarks::castle(),
-        CHURCH_ISLE => lakeside::church_isle(true),
-        CHURCH_ISLE_FAR => lakeside::church_isle(false),
+        CASTLE_ISLE => lake_houses::castle_isle(true),
+        CASTLE_ISLE_FAR => lake_houses::castle_isle(false),
         WOOD_ISLE => lakeside::wood_isle(true),
         WOOD_ISLE_FAR => lakeside::wood_isle(false),
         BOATHOUSE => lakeside::boathouse(),
@@ -117,8 +117,8 @@ impl Wonder {
             Some((LANE_GATE_FAR, 55.0))
         } else if self.model == PINE_ISLE {
             Some((PINE_ISLE_FAR, 300.0))
-        } else if self.model == CHURCH_ISLE {
-            Some((CHURCH_ISLE_FAR, 480.0))
+        } else if self.model == CASTLE_ISLE {
+            Some((CASTLE_ISLE_FAR, 480.0))
         } else if self.model == WOOD_ISLE {
             Some((WOOD_ISLE_FAR, 330.0))
         } else {
