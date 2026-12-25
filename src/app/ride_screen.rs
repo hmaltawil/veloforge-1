@@ -798,7 +798,7 @@ impl App {
         if self.looking.is_some() {
             // Nothing over the view but where it is, and with the debugging
             // menu a mark in the middle, for what is named there.
-            if self.debug.open {
+            if self.debug.open && !(self.taking_spot() && self.bare_view().is_some()) {
                 let c = view.center();
                 for (r, colour) in [(4.0, Color32::BLACK), (3.0, Color32::WHITE)] {
                     painter.circle_stroke(c, r, Stroke::new(1.0, colour));
@@ -1023,7 +1023,7 @@ impl App {
         let mut riders = vec![Figure {
             key: crate::world::YOU,
             d: self.ride.route_pos(),
-            lateral: mine,
+            lateral: mine + self.rider_aside(),
             crank: self.ride.crank_angle,
             speed: self.ride.speed,
             effort: self.ride.effort,

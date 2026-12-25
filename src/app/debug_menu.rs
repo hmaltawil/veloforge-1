@@ -142,6 +142,15 @@ impl App {
                 self.look_at_rider();
             }
         });
+        ui.weak(format!(
+            "Hold {} / {} to roll them back or on, {} / {} for left or right, {} to turn the \
+             pedals. A tap is a centimetre or two; Shift is faster.",
+            self.debug.keys.words(Do::RiderBack),
+            self.debug.keys.words(Do::RiderOn),
+            self.debug.keys.words(Do::RiderLeft),
+            self.debug.keys.words(Do::RiderRight),
+            self.debug.keys.words(Do::Pedals),
+        ));
         if !can {
             ui.weak("They stay where they are in a real ride, which is recorded.");
         }
@@ -418,6 +427,12 @@ impl App {
             return;
         };
         let place = spot.place.clone();
+        // With the panels away (H), the view alone: a photograph.
+        let bare = self.bare_view();
+        let picture = match bare {
+            Some(view) => std::sync::Arc::new(picture.region(&view, Some(ctx.pixels_per_point()))),
+            None => picture,
+        };
         let look = self.look();
         let route = &self.routes[self.route_idx];
         let km = look.map_or(0.0, |l| route.along(l.d) / 1000.0);
@@ -435,6 +450,7 @@ impl App {
             .and_then(|_| write_png(&file, &picture, &place));
         self.debug.spot = None;
         self.notify(match saved {
+            Ok(()) if bare.is_some() => format!("Saved {} (its place is copied)", file.display()),
             Ok(()) => format!(
                 "Saved {} (its place is in the picture, and copied)",
                 file.display()

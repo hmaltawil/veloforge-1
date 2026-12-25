@@ -27,6 +27,9 @@ pub(super) enum Do {
     ToRider,
     RiderOn,
     RiderBack,
+    RiderLeft,
+    RiderRight,
+    Pedals,
     Ride,
     Time,
     Report,
@@ -35,7 +38,7 @@ pub(super) enum Do {
 
 /// Each with the name it is saved under, what the menu calls it, and its
 /// usual keys.
-const ALL: [(Do, &str, &str, &[Key]); 22] = [
+const ALL: [(Do, &str, &str, &[Key]); 25] = [
     (Do::Ahead, "ahead", "Fly ahead", &[Key::W]),
     (Do::Back, "back", "Fly back", &[Key::S]),
     (Do::Left, "left", "Fly left", &[Key::A]),
@@ -77,13 +80,26 @@ const ALL: [(Do, &str, &str, &[Key]); 22] = [
         &[Key::R],
     ),
     (Do::ToRider, "to-rider", "Jump to the rider", &[Key::G]),
-    (Do::RiderOn, "rider-on", "Rider 50 m on", &[Key::Period]),
+    (Do::RiderOn, "rider-on", "Roll the rider on", &[Key::Period]),
     (
         Do::RiderBack,
         "rider-back",
-        "Rider 50 m back",
+        "Roll the rider back",
         &[Key::Comma],
     ),
+    (
+        Do::RiderLeft,
+        "rider-left",
+        "Rider to their left",
+        &[Key::J],
+    ),
+    (
+        Do::RiderRight,
+        "rider-right",
+        "Rider to their right",
+        &[Key::K],
+    ),
+    (Do::Pedals, "pedals", "Turn their pedals", &[Key::O]),
     (Do::Ride, "ride", "Ride on / pause", &[Key::Space]),
     (Do::Time, "time", "Time of day", &[Key::T]),
     (Do::Report, "report", "Report this spot", &[Key::P]),

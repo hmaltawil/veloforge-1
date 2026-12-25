@@ -71,10 +71,12 @@ is made on a branch of its own from `main`.
   the flicker finder (surfaces within a few depth steps of each other).
 - The camera's keys can be changed in the menu (`src/app/debug_keys.rs`, saved
   as `debug-keys.json` in the data folder). **R** brings the rider to the
-  camera, **G** flies to the rider, `,` and `.` move them (`Ride::move_to`;
-  not in a real ride).
+  camera, **G** flies to the rider; held, `,` `.` `J` `K` roll them back, on,
+  left and right by centimetres and **O** turns the pedals (`look::Nudge`).
+  In a real ride they stay on their spot (`Ride::move_to`).
 - **P** reports a spot: a picture in `Pictures/VeloForge` (its place written
   in it) and the place copied as `--route … --look east,up,north,facing,tilt`.
+  With the panels away (H) the picture is of the view alone.
   Opening the app with those arguments shows the same spot, under Xvfb too.
   `--flicker [steps]` starts with the flicker finder on. A fresh
   `VELOFORGE_DATA` needs `settings.onboarded` true in its `state.json`, or no

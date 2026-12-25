@@ -704,6 +704,11 @@ impl Ride {
         }
     }
 
+    /// Turn the pedals by `angle` (radians), nobody riding.
+    pub fn turn_pedals(&mut self, angle: f32) {
+        self.crank_angle = (self.crank_angle + angle) % std::f32::consts::TAU;
+    }
+
     /// The companion's distance ridden, in metres.
     pub fn companion_distance(&self) -> Option<f64> {
         match self.companion.as_ref()? {

@@ -48,6 +48,45 @@ pub struct Wish {
     pub hurry: bool,
 }
 
+/// What the keys held ask of the rider: along the road and across it, each
+/// from -1 to 1, and whether the pedals turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Nudge {
+    pub on: f64,
+    pub right: f64,
+    pub pedals: bool,
+    pub hurry: bool,
+}
+
+/// How far a nudge moves the rider in one frame (metres), and how far it
+/// turns the pedals (radians).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Moved {
+    pub on: f64,
+    pub right: f64,
+    pub pedals: f64,
+}
+
+impl Nudge {
+    pub fn moves(&self) -> bool {
+        self.on != 0.0 || self.right != 0.0 || self.pedals
+    }
+
+    /// The move in a frame of `dt` seconds, the keys held for `held`
+    /// seconds: a tap is a centimetre or two, and holding on goes faster
+    /// and faster.
+    pub fn step(&self, held: f64, dt: f64) -> Moved {
+        let hurry = if self.hurry { HURRY } else { 1.0 };
+        let on = (0.25 + 1.5 * (held - 0.4).max(0.0).powi(2)).min(12.0);
+        let right = (0.25 + 0.5 * (held - 0.4).max(0.0)).min(1.0);
+        Moved {
+            on: self.on * on * hurry * dt,
+            right: self.right * right * hurry * dt,
+            pedals: if self.pedals { 1.5 * hurry * dt } else { 0.0 },
+        }
+    }
+}
+
 /// The free camera in flight.
 #[derive(Debug, Clone)]
 pub struct Flight {
@@ -374,6 +413,24 @@ mod tests {
             f.step(r, ahead, 1.0 / 30.0, ground);
         }
         assert!((f.look.eye[1] - (eye[1] - 5.0 + CLEARANCE)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_tap_nudges_the_rider_a_little_and_holding_moves_them_far() {
+        let on = Nudge {
+            on: 1.0,
+            ..Default::default()
+        };
+        let after = |secs: f64| {
+            let dt = 1.0 / 60.0;
+            let frames = (secs / dt).round() as usize;
+            (0..frames)
+                .map(|i| on.step(i as f64 * dt, dt).on)
+                .sum::<f64>()
+        };
+        assert!((0.01..0.04).contains(&after(0.1)), "{}", after(0.1));
+        assert!((0.3..1.5).contains(&after(1.0)), "{}", after(1.0));
+        assert!((20.0..60.0).contains(&after(5.0)), "{}", after(5.0));
     }
 
     #[test]

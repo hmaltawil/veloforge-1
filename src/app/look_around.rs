@@ -5,13 +5,20 @@
 use super::debug_keys::{Do, Keys};
 use super::*;
 use crate::gfx::Glass;
-use crate::look::{Flight, Look, Wish};
+use crate::look::{Flight, Look, Nudge, Wish};
 
 /// The free camera, from L until L again.
 pub(super) struct LookAround {
     flight: Flight,
     /// What the keys held ask for this frame.
     wish: Wish,
+    /// What they ask of the rider, and for how long now (seconds).
+    nudge: Nudge,
+    nudged: f64,
+    /// How far to the right of their lane the rider was put.
+    aside: f64,
+    /// Where the 3D view is in the window.
+    view: Rect,
     /// The route looked at; choosing another ends it.
     route_id: String,
     /// It paused the ride, which goes on afterwards.
@@ -22,8 +29,8 @@ pub(super) struct LookAround {
 
 /// How far one press moves along the road (metres).
 const JUMP: f64 = 250.0;
-/// How far one press moves the rider along it.
-const NUDGE: f64 = 50.0;
+/// How far to either side of the middle of the road the rider may be put.
+const ASIDE: f64 = 2.8;
 /// How near the camera may be to the spot the rider is brought to: nearer,
 /// they are put as far ahead of it as `IN_VIEW`.
 const TOO_NEAR: f64 = 5.0;
@@ -62,6 +69,10 @@ impl App {
         self.looking = Some(LookAround {
             flight: Flight::new(look),
             wish: Wish::default(),
+            nudge: Nudge::default(),
+            nudged: 0.0,
+            aside: 0.0,
+            view: Rect::NOTHING,
             route_id: self.routes[self.route_idx].id.clone(),
             paused,
             bare: false,
@@ -88,7 +99,7 @@ impl App {
     pub(super) fn look_moves(&self) -> bool {
         self.looking
             .as_ref()
-            .is_some_and(|l| l.flight.moving() || l.wish != Wish::default())
+            .is_some_and(|l| l.flight.moving() || l.wish != Wish::default() || l.nudge.moves())
     }
 
     /// Another route, or no 3D view any more: nothing to look around in.
@@ -108,6 +119,7 @@ impl App {
             return;
         };
         l.wish = Wish::default();
+        l.nudge = Nudge::default();
         if !listen {
             return;
         }
@@ -123,25 +135,31 @@ impl App {
                     .sum::<usize>() as i32
             })
         };
-        l.wish = ctx.input(|i| {
+        (l.wish, l.nudge) = ctx.input(|i| {
             let held = |what: Do| f64::from(u8::from(keys.of(what).iter().any(|&k| i.key_down(k))));
             // Ctrl+C and the like are not for flying.
             if i.modifiers.command || i.modifiers.alt {
-                return Wish::default();
+                return Default::default();
             }
-            Wish {
+            let wish = Wish {
                 ahead: held(Do::Ahead) - held(Do::Back),
                 right: held(Do::Right) - held(Do::Left),
                 up: held(Do::Up) - held(Do::Down),
                 turn: held(Do::TurnRight) - held(Do::TurnLeft),
                 tilt: held(Do::LookUp) - held(Do::LookDown),
                 hurry: i.modifiers.shift,
-            }
+            };
+            let nudge = Nudge {
+                on: held(Do::RiderOn) - held(Do::RiderBack),
+                right: held(Do::RiderRight) - held(Do::RiderLeft),
+                pedals: held(Do::Pedals) > 0.0,
+                hurry: i.modifiers.shift,
+            };
+            (wish, nudge)
         });
         l.flight
             .change_speed(pressed(Do::Faster) - pressed(Do::Slower));
         let jumps = pressed(Do::RoadOn) - pressed(Do::RoadBack);
-        let nudges = pressed(Do::RiderOn) - pressed(Do::RiderBack);
         let bring = pressed(Do::BringRider) > 0;
         let to_rider = pressed(Do::ToRider) > 0;
         let hide = pressed(Do::Hide) % 2 == 1;
@@ -156,10 +174,6 @@ impl App {
         });
         if jumps != 0 {
             self.look_along(JUMP * jumps as f64);
-        }
-        if nudges != 0 {
-            let d = self.ride.route_pos() + NUDGE * nudges as f64;
-            self.move_rider(d);
         }
         if bring {
             self.bring_rider();
@@ -236,6 +250,37 @@ impl App {
         self.move_rider(d);
     }
 
+    /// Move the rider as the keys held ask, `dt` seconds on.
+    fn nudge_rider(&mut self, dt: f64) {
+        let Some(l) = &mut self.looking else {
+            return;
+        };
+        if !l.nudge.moves() {
+            l.nudged = 0.0;
+            return;
+        }
+        let by = l.nudge.step(l.nudged, dt);
+        l.nudged += dt;
+        let lane = crate::world::LANE;
+        l.aside = (l.aside + by.right).clamp(-ASIDE - lane, ASIDE - lane);
+        self.ride.turn_pedals(by.pedals as f32);
+        if by.on != 0.0 {
+            self.move_rider(self.ride.route_pos() + by.on);
+        }
+    }
+
+    /// How far to the right of their lane the rider was put.
+    pub(super) fn rider_aside(&self) -> f64 {
+        self.looking.as_ref().map_or(0.0, |l| l.aside)
+    }
+
+    /// Where the 3D view is in the window, if its panels are put away: a
+    /// picture taken is then of the view alone.
+    pub(super) fn bare_view(&self) -> Option<Rect> {
+        let l = self.looking.as_ref()?;
+        l.bare.then_some(l.view)
+    }
+
     /// Fly the free camera to just behind the rider.
     pub(super) fn look_at_rider(&mut self) {
         let d = self.ride.route_pos();
@@ -288,9 +333,11 @@ impl App {
 
     /// Fly on for this frame, `dt` seconds.
     pub(super) fn fly(&mut self, ui: &egui::Ui, view: Rect, dt: f64) {
+        self.nudge_rider(dt);
         let Some(l) = &mut self.looking else {
             return;
         };
+        l.view = view;
         let drag = ui.interact(view, ui.scope_id().with("look-around"), Sense::drag());
         if drag.dragged() {
             let by = drag.drag_delta();
@@ -417,10 +464,17 @@ fn keys_text(painter: &egui::Painter, view: Rect, keys: &Keys) -> std::sync::Arc
         format!("{} / {}: along the road", k(Do::RoadOn), k(Do::RoadBack)),
         format!("{}: bring the rider here", k(Do::BringRider)),
         format!("{}: go to the rider", k(Do::ToRider)),
-        format!("{} / {}: move the rider", k(Do::RiderBack), k(Do::RiderOn)),
+        format!(
+            "hold {} / {} / {} / {}: roll the rider back / on / left / right",
+            k(Do::RiderBack),
+            k(Do::RiderOn),
+            k(Do::RiderLeft),
+            k(Do::RiderRight)
+        ),
+        format!("{}: turn their pedals", k(Do::Pedals)),
         format!("{}: ride on / pause", k(Do::Ride)),
         format!("{}: time of day", k(Do::Time)),
-        format!("{}: report this spot", k(Do::Report)),
+        format!("{}: picture and place of this spot", k(Do::Report)),
         format!("{}: hide these", k(Do::Hide)),
         "B: debugging menu, where the keys can be changed".into(),
         "L: leave".into(),
