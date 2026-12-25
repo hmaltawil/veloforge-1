@@ -48,7 +48,8 @@ impl App {
         };
         let (pos, t) = (self.ride.route_pos(), self.ride.elapsed);
         let segs = self.route_segments().to_vec();
-        let done = self.seg_tracker.update(&segs, length, pos, t, power, hr);
+        let id = &self.routes[self.route_idx].id;
+        let done = (self.seg_tracker).update(id, &segs, length, pos, t, power, hr);
         for (i, secs, avg_power, avg_hr) in done {
             let seg = &segs[i];
             let best = self.segment_best(&seg.key);

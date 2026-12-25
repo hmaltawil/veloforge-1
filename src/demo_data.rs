@@ -135,6 +135,7 @@ fn ride_one(
         };
         ride.update(1.0, live, route, phys, ftp, s.difficulty, false);
         for (i, secs, avg_power, avg_hr) in tracker.update(
+            &route.id,
             &segs,
             route.length,
             ride.route_pos(),
