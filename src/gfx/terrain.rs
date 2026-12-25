@@ -4689,11 +4689,12 @@ impl Worker {
                     }
                     // The distant land, when the camera has moved far from
                     // where it was last built (or the route changed).
-                    let stale = far_at
-                        .as_ref()
-                        .is_none_or(|(id, x, z): &(String, f64, f64)| {
-                            *id != req.route.id || (req.cx - x).hypot(req.cz - z) > FAR_MOVE
-                        });
+                    let stale = req.hurry
+                        || far_at
+                            .as_ref()
+                            .is_none_or(|(id, x, z): &(String, f64, f64)| {
+                                *id != req.route.id || (req.cx - x).hypot(req.cz - z) > FAR_MOVE
+                            });
                     if stale {
                         let far = g.build_far_on(req.cx, req.cz, threads);
                         far_at = Some((req.route.id.clone(), far.ox, far.oz));

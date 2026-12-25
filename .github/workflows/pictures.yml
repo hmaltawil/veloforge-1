@@ -1,0 +1,56 @@
+# Photograph every scenery before and after a pull request, and flag what
+# looks different (tools/pictures). It fails only when the detailed 3D view
+# does (riders would get the simple one): a picture that changed is for a
+# person to look at, on the page attached to the run.
+name: Scenery pictures
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "assets/**"
+      - "build.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "tools/pictures/**"
+      - ".github/workflows/pictures.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      # The pull request merged into the branch it is for, and that branch
+      # as it is now (its first parent): only what the pull request changes.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Install a screen without a monitor, and drawing without a graphics card
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0 python3-pil
+      - name: Install Rust (the version in rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Take the pictures and compare them
+        run: PATH="/usr/bin:$PATH" tools/pictures/check.sh HEAD^1
+      - name: Attach the page
+        id: page
+        if: hashFiles('target/pictures/report.html') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          # On its own rather than in a .zip, so it opens in the browser.
+          path: target/pictures/report.html
+          archive: false
+          retention-days: 30
+      - name: Link to it
+        if: steps.page.outputs.artifact-url != ''
+        run: echo "[See the pictures](${{ steps.page.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"

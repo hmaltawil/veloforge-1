@@ -1073,6 +1073,8 @@ pub struct GpuWorld {
     land_frames: u32,
     /// When that land was first there.
     land_since: Option<std::time::Instant>,
+    /// Whether the distant land that goes with it is there too.
+    far_there: bool,
 }
 
 /// Frames the route's land is drawn behind the loading card before it
@@ -1114,6 +1116,7 @@ impl Default for GpuWorld {
             crank: 0.0,
             land_frames: 0,
             land_since: None,
+            far_there: false,
         }
     }
 }
@@ -1429,6 +1432,7 @@ impl GpuWorld {
             };
             self.land_frames = 0;
             self.land_since = None;
+            self.far_there = false;
             self.pending = false;
             self.initialised = false;
         }
@@ -1457,6 +1461,37 @@ impl GpuWorld {
     /// is over.
     pub fn land_ready(&self) -> bool {
         self.terrain.is_some() && self.land_frames > LAND_SETTLE_FRAMES
+    }
+
+    /// Forget how the view came to be where it is, and set its clock to
+    /// `time`: what is drawn from here on depends on the place alone, not on
+    /// where you were before (for `--pictures`).
+    pub fn start_afresh(&mut self, time: f64) {
+        // (As if another route had been ridden until now.)
+        self.route = None;
+        self.time = time;
+        self.stances = Stances::default();
+        self.pulse = 0.0;
+        self.rings = 0.0;
+        self.crank = 0.0;
+        if let Ok(mut g) = self.gl.lock() {
+            g.tree_states.clear();
+            g.road_g0 = None;
+            g.ground_min = None;
+            g.ground_todo.clear();
+        }
+    }
+
+    /// Whether all that is built in the background for this place is on the
+    /// screen (for `--pictures`): the land near and far, the trees'
+    /// pictures, the ground's detail, the rider and the bike.
+    pub fn settled(&self) -> bool {
+        self.land_ready()
+            && !self.pending
+            && self.far_there
+            && self.gl.lock().is_ok_and(|g| {
+                g.cards_settled() && g.ground_todo.is_empty() && g.figures_taken == [true; 2]
+            })
     }
 
     pub fn draw(
@@ -1542,6 +1577,7 @@ impl GpuWorld {
                 Built::Far(t) if t.route_id == route.id => {
                     self.wonders = t.wonders.clone();
                     self.volcano = t.volcano;
+                    self.far_there = true;
                     far = Some(Arc::new(t));
                 }
                 _ => {}

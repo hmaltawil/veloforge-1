@@ -724,6 +724,11 @@ impl App {
             return;
         }
 
+        if self.pictures.is_some() {
+            self.picture_frame(ui, avail);
+            return;
+        }
+
         // The 3D world fills the screen; the HUD floats over it on glass.
         let view = avail;
         if let Some(e) = self.gpu.error().filter(|_| !self.gpu_reported) {
