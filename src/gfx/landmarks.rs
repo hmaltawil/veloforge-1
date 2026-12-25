@@ -391,9 +391,9 @@ pub fn road_gate() -> Mesh {
     for x in [-3.6f32, 0.0, 3.6] {
         m.cuboid([x - 0.14, 5.4, -0.11], [x + 0.14, 7.3, 0.11], VERMILION);
     }
-    m.cuboid([-5.3, 5.4, -0.13], [5.3, 7.1, 0.13], GOLD);
+    m.cuboid([-5.3, 5.4, -0.145], [5.3, 7.1, 0.145], GOLD);
     m.mat = MAT_MATT;
-    m.cuboid([-5.22, 5.5, -0.15], [5.22, 7.0, 0.15], BLACK);
+    m.cuboid([-5.22, 5.5, -0.158], [5.22, 7.0, 0.158], BLACK);
     m
 }
 pub const BOARD_Y: f64 = 6.24;
@@ -671,12 +671,14 @@ pub fn boat() -> Mesh {
                 p(xb, 0.0, 0.28),
                 p(xa, 0.0, 0.28),
             );
+            // (Its underside just below it.)
+            let low = |p: V3| [p[0], p[1] - 0.02, p[2]];
             if s > 0.0 {
                 m.quad(a, b, c, d, SLATE);
-                m.quad(b, a, d, c, scale(SLATE, 0.6));
+                m.quad(low(b), low(a), low(d), low(c), scale(SLATE, 0.6));
             } else {
                 m.quad(b, a, d, c, SLATE);
-                m.quad(a, b, c, d, scale(SLATE, 0.6));
+                m.quad(low(a), low(b), low(c), low(d), scale(SLATE, 0.6));
             }
         }
     }
@@ -832,8 +834,11 @@ pub fn castle() -> Mesh {
                 g.mat = MAT_GLOSS;
                 g.quad(l2, a2, back(a2), back(l2), SLATE);
                 g.quad(a2, r2, back(r2), back(a2), scale(SLATE, 0.9));
-                g.quad(a2, l2, back(l2), back(a2), scale(SLATE, 0.5));
-                g.quad(r2, a2, back(a2), back(r2), scale(SLATE, 0.5));
+                // The undersides, a tile's thickness lower.
+                let low = |p: V3| [p[0], p[1] - 0.08, p[2]];
+                let (l3, r3, a3) = (low(l2), low(r2), low(a2));
+                g.quad(a3, l3, back(l3), back(a3), scale(SLATE, 0.5));
+                g.quad(r3, a3, back(a3), back(r3), scale(SLATE, 0.5));
                 for (p, s) in [(l2, 1.0f32), (r2, -1.0)] {
                     // White barge boards along the gable's edges.
                     g.mat = MAT_MATT;

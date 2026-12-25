@@ -29,6 +29,8 @@ mod mesh;
 mod other_shaders;
 mod otherlife;
 mod otherworld;
+#[cfg(test)]
+mod overlaps;
 mod preview;
 pub use preview::Preview;
 pub(crate) mod mountains;
@@ -584,6 +586,11 @@ fn spray_values() -> Vec<u8> {
     out
 }
 
+/// Steps of `DeepDepth` that pull a surface towards the camera as far as one
+/// of 24 bit depth does at about 100 m: each is a sixteen millionth of the
+/// distance, or a little less.
+const DEEP_STEPS: f32 = 500.0;
+
 /// Which shaders and great things a scenery is drawn with: most share the
 /// usual ones and have none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -965,6 +972,9 @@ struct FrameData {
     debug: Debug,
     vp: M4,
     inv_vp: M4,
+    /// What the scene is drawn through: `vp`, or the same view with its
+    /// depth reversed (`DeepDepth`).
+    draw_vp: M4,
     cam: V3,
     /// Camera viewing direction.
     fwd: V3,
@@ -1047,6 +1057,8 @@ pub struct GpuWorld {
     /// What the debugging menu asks of the picture.
     pub debug: Debug,
     gl: Arc<Mutex<GlState>>,
+    /// Whether the graphics card can do `DeepDepth`.
+    deep_depth: bool,
     worker: Worker,
     route: Option<Arc<Route>>,
     terrain: Option<CurrentTerrain>,
@@ -1101,6 +1113,7 @@ impl Default for GpuWorld {
         GpuWorld {
             debug: Debug::default(),
             gl: Arc::new(Mutex::new(GlState::default())),
+            deep_depth: false,
             worker: Worker::spawn(),
             route: None,
             terrain: None,
@@ -1340,7 +1353,69 @@ fn wrap_angle(a: f64) -> f64 {
 
 pub use wonders::gates;
 
+/// Depth that tells apart surfaces a hand's breadth from each other at
+/// kilometres, not only near by: kept as floating point numbers and reversed
+/// (`perspective_reversed`). Fixed 24 bit depth is 0.24 m coarse at 1 km and
+/// 2 m at 3 km, where whatever lies closer than that flickers. It takes
+/// OpenGL 4.5's `glClipControl`, or the extension it came from, which macOS
+/// lacks: there depth stays as it was. `VELOFORGE_DEPTH=24` turns it off
+/// (to compare).
+#[derive(Clone, Copy)]
+struct DeepDepth {
+    clip_control: unsafe extern "system" fn(u32, u32),
+}
+
+impl DeepDepth {
+    fn find(
+        gl: &glow::Context,
+        load: &dyn Fn(&std::ffi::CStr) -> *const std::ffi::c_void,
+    ) -> Option<DeepDepth> {
+        let v = gl.version();
+        let has = !v.is_embedded
+            && ((v.major, v.minor) >= (4, 5)
+                || gl.supported_extensions().contains("GL_ARB_clip_control"));
+        if !has || std::env::var("VELOFORGE_DEPTH").is_ok_and(|v| v == "24") {
+            return None;
+        }
+        let f = load(c"glClipControl");
+        if f.is_null() {
+            return None;
+        }
+        // SAFETY: the driver's own `glClipControl`, which takes two enums.
+        let clip_control = unsafe {
+            std::mem::transmute::<*const std::ffi::c_void, unsafe extern "system" fn(u32, u32)>(f)
+        };
+        Some(DeepDepth { clip_control })
+    }
+
+    /// Depth from 0 to 1 while the scene is drawn (`on`), or from -1 to 1 as
+    /// everything else, the shadow maps and egui among it, expects.
+    unsafe fn turn(self, on: bool) {
+        let range = if on {
+            glow::ZERO_TO_ONE
+        } else {
+            glow::NEGATIVE_ONE_TO_ONE
+        };
+        unsafe { (self.clip_control)(glow::LOWER_LEFT, range) };
+    }
+}
+
 impl GpuWorld {
+    /// Use `DeepDepth` where the graphics card can: call it before the first
+    /// frame, with what finds the driver's functions.
+    pub fn use_deep_depth(
+        &mut self,
+        gl: &glow::Context,
+        load: &dyn Fn(&std::ffi::CStr) -> *const std::ffi::c_void,
+    ) -> bool {
+        let deep = DeepDepth::find(gl, load);
+        self.deep_depth = deep.is_some();
+        if let Ok(mut g) = self.gl.lock() {
+            g.deep_depth = deep;
+        }
+        self.deep_depth
+    }
+
     /// Why the GPU renderer gave up, if it did.
     pub fn error(&self) -> Option<String> {
         self.gl.lock().ok().and_then(|g| g.error.clone())
@@ -1638,9 +1713,15 @@ impl GpuWorld {
             -(self.yaw.cos() * self.pitch.cos()) as f32,
         ];
         let aspect = rect.width() / rect.height().max(1.0);
-        let proj = perspective(55f32.to_radians(), aspect, 0.25, 12000.0);
+        let (fovy, near, far_off) = (55f32.to_radians(), 0.25, 12000.0);
+        let proj = perspective(fovy, aspect, near, far_off);
         let view = look_at(eye, add(eye, fwd), [0.0, 1.0, 0.0]);
         let vp = mul(&proj, &view);
+        let draw_vp = if self.deep_depth {
+            mul(&perspective_reversed(fovy, aspect, near, far_off), &view)
+        } else {
+            vp
+        };
         let inv_vp = invert(&vp).unwrap_or([0.0; 16]);
 
         // --- road ribbon -------------------------------------------------
@@ -2251,6 +2332,7 @@ impl GpuWorld {
             close_vp,
             vp,
             inv_vp,
+            draw_vp,
             cam: eye,
             fwd,
             sun: look.sun_dir,
@@ -2919,6 +3001,9 @@ fn needs_new_window(ahead: (f64, f64), origin: (f64, f64)) -> bool {
 
 #[derive(Default)]
 struct GlState {
+    /// How the scene's depth is kept, where the card can do better than 24
+    /// bits.
+    deep_depth: Option<DeepDepth>,
     ready: bool,
     /// The rider and the race bike, once they are unpacked (and whether
     /// they have been handed over).
@@ -3150,6 +3235,17 @@ fn mirrored_view(vp: &M4, level: f32) -> M4 {
     }
     m[4 + 2] += 1.0;
     m[12 + 2] -= level;
+    m
+}
+
+/// `vp` with its depth, -1 near to 1 far, made 1 near to 0 far (`DeepDepth`).
+/// (Not for the scene, which would lose what reversing gains: see
+/// `perspective_reversed`.)
+fn depth_reversed(vp: &M4) -> M4 {
+    let mut m = *vp;
+    for c in 0..4 {
+        m[c * 4 + 2] = 0.5 * (vp[c * 4 + 3] - vp[c * 4 + 2]);
+    }
     m
 }
 
@@ -4106,6 +4202,8 @@ impl GlState {
             let header = if v.is_embedded {
                 "#version 300 es\nprecision highp float;\nprecision highp int;\n\
                  precision highp sampler2D;\nprecision highp sampler2DShadow;\n"
+            } else if self.deep_depth.is_some() {
+                "#version 330 core\n#define DEEP_DEPTH\n"
             } else {
                 "#version 330 core\n"
             };
@@ -5450,12 +5548,22 @@ impl GlState {
         }
     }
 
+    /// How the scene's depth is stored: its format and kind of number.
+    fn depth_format(&self) -> (u32, u32) {
+        if self.deep_depth.is_some() {
+            (glow::DEPTH_COMPONENT32F, glow::FLOAT)
+        } else {
+            (glow::DEPTH_COMPONENT24, glow::UNSIGNED_INT)
+        }
+    }
+
     unsafe fn make_targets(
         gl: &glow::Context,
         w: i32,
         h: i32,
         samples: i32,
         colour: Colour,
+        (depth, depth_type): (u32, u32),
     ) -> Result<Targets, String> {
         unsafe {
             // What later passes read: the scene's colour and depth as textures.
@@ -5464,9 +5572,9 @@ impl GlState {
                 gl,
                 w,
                 h,
-                glow::DEPTH_COMPONENT24,
+                depth,
                 glow::DEPTH_COMPONENT,
-                glow::UNSIGNED_INT,
+                depth_type,
                 glow::NEAREST,
             ) {
                 Ok(d) => d,
@@ -5510,13 +5618,7 @@ impl GlState {
                 let scene_depth = gl.create_renderbuffer()?;
                 made.renderbuffers.push(scene_depth);
                 gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_depth));
-                gl.renderbuffer_storage_multisample(
-                    glow::RENDERBUFFER,
-                    samples,
-                    glow::DEPTH_COMPONENT24,
-                    w,
-                    h,
-                );
+                gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, depth, w, h);
                 let scene_fbo = gl.create_framebuffer()?;
                 made.fbos.push(scene_fbo);
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene_fbo));
@@ -5554,9 +5656,9 @@ impl GlState {
                     gl,
                     w,
                     h,
-                    glow::DEPTH_COMPONENT24,
+                    depth,
                     glow::DEPTH_COMPONENT,
-                    glow::UNSIGNED_INT,
+                    depth_type,
                     glow::NEAREST,
                 ) {
                     Ok(d) => d,
@@ -5696,7 +5798,7 @@ impl GlState {
                 }
                 // Drain errors from failed attempts so they are not blamed on egui.
                 Self::drain_errors(gl);
-                if let Ok(mut t) = Self::make_targets(gl, w, h, s, colour) {
+                if let Ok(mut t) = Self::make_targets(gl, w, h, s, colour, self.depth_format()) {
                     t.asked = samples;
                     let kind = match colour {
                         Colour::Packed => "packed floating point",
@@ -5801,7 +5903,7 @@ impl GlState {
         unsafe {
             let p = self.programs.get_mut(name).unwrap();
             gl.use_program(Some(p.id));
-            p.m4(gl, "u_vp", &f.vp);
+            p.m4(gl, "u_vp", &f.draw_vp);
             p.v3(gl, "u_cam", f.cam);
             p.v3(gl, "u_eye", f.cam);
             p.v3(gl, "u_sun", f.sun);
@@ -5915,7 +6017,7 @@ impl GlState {
                 if let Some(old) = self.mirror.take() {
                     old.made.delete(gl);
                 }
-                self.mirror = Self::make_mirror(gl, w, h).ok();
+                self.mirror = Self::make_mirror(gl, w, h, self.depth_format().0).ok();
             }
             let Some((fbo, flat, tex)) = self.mirror.as_ref().map(|m| (m.fbo, m.flat, m.tex))
             else {
@@ -5923,6 +6025,11 @@ impl GlState {
                 return;
             };
             let vp = mirrored_view(&f.vp, f.water);
+            let draw_vp = if self.deep_depth.is_some() {
+                depth_reversed(&vp)
+            } else {
+                vp
+            };
             let cam = [f.cam[0], 2.0 * f.water - f.cam[1], f.cam[2]];
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.viewport(0, 0, w, h);
@@ -5941,7 +6048,7 @@ impl GlState {
                 ("object_fade", f.look.wind),
                 ("card", f.look.wind),
             ] {
-                self.mirror_common(gl, name, f, &vp, cam);
+                self.mirror_common(gl, name, f, &draw_vp, cam);
                 let p = self.programs.get_mut(name).unwrap();
                 p.f1(gl, "u_obj_time", f.time);
                 p.f1(gl, "u_wind", wind);
@@ -5990,7 +6097,7 @@ impl GlState {
             // (The rest of these programs' uniforms are as the scene set
             // them, moments ago.)
             if let Some((vao, count)) = self.terrain.as_ref().map(|t| (t.vao, t.count)) {
-                self.mirror_common(gl, "terrain", f, &vp, cam);
+                self.mirror_common(gl, "terrain", f, &draw_vp, cam);
                 gl.bind_vertex_array(Some(vao));
                 self.draw_terrain(gl, &vp, count, Some(cam));
                 let far_here = self
@@ -6003,12 +6110,12 @@ impl GlState {
                     .filter(|_| far_here)
                     .map(|b| (b.vao, b.count))
                 {
-                    self.mirror_common(gl, "terrain_far", f, &vp, cam);
+                    self.mirror_common(gl, "terrain_far", f, &draw_vp, cam);
                     gl.bind_vertex_array(Some(vao));
                     gl.draw_elements(glow::TRIANGLES, count, glow::UNSIGNED_INT, 0);
                 }
             }
-            self.mirror_common(gl, "mountain", f, &vp, cam);
+            self.mirror_common(gl, "mountain", f, &draw_vp, cam);
             self.draw_mountains(gl, f, &vp, cam);
 
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
@@ -6100,7 +6207,12 @@ impl GlState {
         }
     }
 
-    unsafe fn make_mirror(gl: &glow::Context, w: i32, h: i32) -> Result<Mirror, String> {
+    unsafe fn make_mirror(
+        gl: &glow::Context,
+        w: i32,
+        h: i32,
+        depth: u32,
+    ) -> Result<Mirror, String> {
         unsafe {
             let samples = gl.get_parameter_i32(glow::MAX_SAMPLES).clamp(1, 4);
             let t = Self::target(gl, w, h, Colour::Half)?;
@@ -6123,7 +6235,7 @@ impl GlState {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                 for (format, part) in [
                     (Colour::Half.texture().0, glow::COLOR_ATTACHMENT0),
-                    (glow::DEPTH_COMPONENT24, glow::DEPTH_ATTACHMENT),
+                    (depth, glow::DEPTH_ATTACHMENT),
                 ] {
                     let b = gl.create_renderbuffer()?;
                     made.renderbuffers.push(b);
@@ -7368,12 +7480,32 @@ impl GlState {
                     gl.enable(glow::SCISSOR_TEST);
                 }
             }
+            // (1 is the far end of the depth range, or 0 where it is reversed.
+            // `towards` pulls a surface to the camera by polygon offset: by
+            // its slope, and by a little of its distance. A step of floating
+            // point depth is a set share of the distance, one of 24 bit
+            // depth more of it the further off.)
+            let deep = self.deep_depth;
+            if let Some(d) = deep {
+                d.turn(true);
+            }
+            let towards = |slope: f32, steps: f32| {
+                if deep.is_some() {
+                    gl.polygon_offset(slope, steps * DEEP_STEPS);
+                } else {
+                    gl.polygon_offset(-slope, -steps);
+                }
+            };
             gl.depth_mask(true);
-            gl.clear_depth_f32(1.0);
+            gl.clear_depth_f32(if deep.is_some() { 0.0 } else { 1.0 });
             gl.clear(glow::DEPTH_BUFFER_BIT);
 
             gl.enable(glow::DEPTH_TEST);
-            gl.depth_func(glow::LEQUAL);
+            gl.depth_func(if deep.is_some() {
+                glow::GEQUAL
+            } else {
+                glow::LEQUAL
+            });
             gl.depth_mask(true);
 
             if f.debug.wires {
@@ -7549,7 +7681,7 @@ impl GlState {
             // then the distant mountains behind it all. Road, pulled slightly
             // towards the camera so it never z-fights the ground.
             gl.enable(glow::POLYGON_OFFSET_FILL);
-            gl.polygon_offset(-1.0, -4.0);
+            towards(1.0, 4.0);
             let (rvao, rcount) = {
                 let r = self.road.as_ref().unwrap();
                 (r.vao, r.count)
@@ -7626,7 +7758,7 @@ impl GlState {
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             gl.depth_mask(false);
             gl.enable(glow::POLYGON_OFFSET_FILL);
-            gl.polygon_offset(-2.0, -8.0);
+            towards(2.0, 8.0);
             self.common(gl, "blob", f);
             let p = self.programs.get_mut("blob").unwrap();
             // Where the sun casts real shadows, only a hint is needed under
@@ -7821,6 +7953,11 @@ impl GlState {
 
             // --- finishing ---------------------------------------------------
             self.time_stage(gl, STAGE_FINISHING);
+            if let Some(d) = deep {
+                d.turn(false);
+                gl.clear_depth_f32(1.0);
+                gl.depth_func(glow::LEQUAL);
+            }
             gl.disable(glow::DEPTH_TEST);
             gl.depth_mask(false);
             if let Some(t) = self.targets.take() {
@@ -8799,6 +8936,12 @@ mod tests {
         let on = |t: f32| add(eye, scale([0.1, 0.3, -1.0], t));
         let (near, far) = (at(&m, on(30.0))[2], at(&m, on(300.0))[2]);
         assert!(-1.0 < near && near < far && far < 1.0, "{near} {far}");
+        // The same with depth kept the other way round: 1 in the water,
+        // falling towards 0.
+        let deep = depth_reversed(&m);
+        assert!(at(&deep, [3.0, 4.9, -40.0])[2] > 1.0);
+        let (near, far) = (at(&deep, on(30.0))[2], at(&deep, on(300.0))[2]);
+        assert!(1.0 > near && near > far && far > 0.0, "{near} {far}");
     }
 
     #[test]

@@ -511,7 +511,12 @@ void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;
     v_ndc = p;
     v_uv = p * 0.5 + 0.5;
+    // At the far end of the depth range, behind everything (`DeepDepth`).
+#ifdef DEEP_DEPTH
+    gl_Position = vec4(p, 0.0, 1.0);
+#else
     gl_Position = vec4(p, 1.0, 1.0);
+#endif
 }
 "#;
 
@@ -2850,8 +2855,16 @@ uniform vec3 u_cloud_lit;
 in vec3 v_pos;
 out vec4 frag;
 
+// Depth as `u_inv_vp` and `u_mirror_vp` have it, 1 the furthest, however it
+// is kept (`DeepDepth`).
+#ifdef DEEP_DEPTH
+#define DEPTH_OF(d) (1.0 - (d))
+#else
+#define DEPTH_OF(d) (d)
+#endif
+
 vec3 behind(vec2 uv) {
-    float z = texture(u_depth, uv).r;
+    float z = DEPTH_OF(texture(u_depth, uv).r);
     vec4 p = u_inv_vp * vec4(uv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
     return p.xyz / p.w;
 }
@@ -2870,9 +2883,9 @@ vec3 mirrored(vec3 sky, vec3 r, float dist) {
         if (q.w <= 0.1) return sky;
         vec3 s = q.xyz / q.w * 0.5 + 0.5;
         if (s.x < 0.0 || s.x > 1.0 || s.y > 1.0) return sky;
-        float z = texture(u_depth, s.xy).r;
+        float z = DEPTH_OF(texture(u_depth, s.xy).r);
         // (What stands nearer than the water here only hides what it mirrors.)
-        if (z < s.z && z > gl_FragCoord.z) {
+        if (z < s.z && z > DEPTH_OF(gl_FragCoord.z)) {
             // Between the last stride and this one: closer in.
             float lo = last, hi = t;
             vec3 hit = s;
@@ -2881,7 +2894,7 @@ vec3 mirrored(vec3 sky, vec3 r, float dist) {
                 float mid = 0.5 * (lo + hi);
                 q = from + step_ * mid;
                 s = q.xyz / q.w * 0.5 + 0.5;
-                z = texture(u_depth, s.xy).r;
+                z = DEPTH_OF(texture(u_depth, s.xy).r);
                 if (z < s.z) { hi = mid; hit = s; ray = q.w; } else lo = mid;
             }
             // Something far in front of the ray only hides it.
@@ -3301,7 +3314,11 @@ void main() {
     float sky = 0.0;
     for (int i = 0; i < 4; i++) {
         ivec2 q = min(p + ivec2(1 + 2 * (i & 1), 1 + (i & 2)), last);
-        sky += step(0.99999, texelFetch(u_depth, q, 0).r);
+        float d = texelFetch(u_depth, q, 0).r;
+#ifdef DEEP_DEPTH
+        d = 1.0 - d;
+#endif
+        sky += step(0.99999, d);
     }
     frag = vec4(sky * 0.25);
 }

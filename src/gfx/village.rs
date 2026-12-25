@@ -759,8 +759,8 @@ pub fn cart_lodge() -> Mesh {
         );
     }
     m.cuboid(
-        [-hx, wall - 0.24, hz - 0.24],
-        [hx, wall, hz],
+        [-hx - 0.015, wall - 0.24, hz - 0.24],
+        [hx + 0.015, wall, hz + 0.015],
         scale(OAK, 1.5),
     );
     // The roof: two thick slabs.

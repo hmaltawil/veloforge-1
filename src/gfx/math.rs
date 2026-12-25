@@ -43,6 +43,16 @@ pub fn perspective(fovy: f32, aspect: f32, near: f32, far: f32) -> M4 {
     m
 }
 
+/// `perspective` with depth running the other way: 1 at `near` down to 0 at
+/// `far` (for `GL_ZERO_TO_ONE`). Floating point numbers are finest near 0,
+/// which makes up for perspective squeezing everything far off together.
+pub fn perspective_reversed(fovy: f32, aspect: f32, near: f32, far: f32) -> M4 {
+    let mut m = perspective(fovy, aspect, near, far);
+    m[10] = near / (far - near);
+    m[14] = far * near / (far - near);
+    m
+}
+
 /// Orthographic projection of the box `x` in [l, r], `y` in [b, t], with
 /// `near` and `far` measured along the viewing direction.
 pub fn ortho(l: f32, r: f32, b: f32, t: f32, near: f32, far: f32) -> M4 {
