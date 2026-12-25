@@ -311,7 +311,8 @@ pub fn stone_wall_far() -> Mesh {
         }
     }
     // Each end, where pieces step down a slope: stones laid across.
-    for x in [-half, half] {
+    // (Just short of the coping's, which end over them.)
+    for x in [-half + 0.01, half - 0.01] {
         let s = x.signum();
         let (zb, zt) = (face(0.0) - 0.02, face(top) - 0.02);
         let n = [s, 0.0, 0.0];

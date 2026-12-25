@@ -593,9 +593,18 @@ impl App {
                     gl.get_parameter_string(eframe::glow::VERSION),
                 )
             };
+            // How far off it can tell surfaces close together apart.
+            let load = cc.get_proc_address.as_ref();
+            let fine = load.is_some_and(|l| app.gpu.use_deep_depth(gl, &|name| l(name)));
             // Which graphics chip draws the app (two on many laptops).
             app.graphics = format!("{renderer} (OpenGL {version})");
             app.log_line(format!("Graphics: {}", app.graphics));
+            let depth = if fine {
+                "floating point, reversed"
+            } else {
+                "24 bit"
+            };
+            app.log_line(format!("Depth: {depth}"));
             if let Some(how) = crate::window::CHOSEN.get() {
                 app.log_line(format!("Window: {how}"));
             }

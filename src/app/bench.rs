@@ -2,6 +2,7 @@
 //! and the report printed at the end.
 
 use super::*;
+use crate::bench_all;
 
 impl App {
     /// How long to wait before drawing the next frame while riding: what is
@@ -89,6 +90,23 @@ impl App {
             &self.graphics,
         );
         let csv = b.frames_csv();
+        // One of the runs of `--bench all`: the numbers for its table.
+        if let Some(path) = std::env::var_os(bench_all::OUTCOME) {
+            let outcome = bench_all::Outcome {
+                setup: bench_all::Setup {
+                    detail: s.detail_label(),
+                    percent: scale * 100.0,
+                    size,
+                    graphics: self.graphics.clone(),
+                },
+                numbers: b.numbers(),
+                report: report.clone(),
+            };
+            let json = serde_json::to_vec(&outcome).expect("plain numbers and text");
+            if let Err(e) = crate::disk::write(std::path::Path::new(&path), &json) {
+                eprintln!("veloforge: {}: {e}", path.display());
+            }
+        }
         println!("{report}");
         for line in report.lines() {
             self.log_line(line.to_string());
@@ -213,6 +231,60 @@ impl Bench {
         }
     }
 
+    /// The mean of the slowest hundredth of the frames.
+    fn slowest(&self) -> f32 {
+        let mut sorted = self.frames.clone();
+        sorted.sort_by(|a, b| b.total_cmp(a));
+        let slow = &sorted[..(sorted.len() / 100).max(1).min(sorted.len())];
+        slow.iter().sum::<f32>() / slow.len().max(1) as f32
+    }
+
+    fn per_second(&self) -> f32 {
+        let total: f32 = self.frames.iter().sum();
+        self.frames.len().max(1) as f32 / (total / 1000.0).max(1e-3)
+    }
+
+    /// The graphics card's mean milliseconds in each stage.
+    fn stage_ms(&self) -> Option<[f32; crate::gfx::STAGES]> {
+        let k = self.gpu.len() as f32;
+        (!self.gpu.is_empty())
+            .then(|| std::array::from_fn(|i| self.gpu.iter().map(|g| g[i]).sum::<f32>() / k))
+    }
+
+    /// The usual frame (the middle one), how slow a frame is a slow one (at
+    /// least one more refresh of the screen than usual), and which are.
+    fn slow_rows(&self) -> (f32, f32, Vec<usize>) {
+        let rows = &self.rows;
+        if rows.len() < 10 {
+            return (0.0, 0.0, Vec::new());
+        }
+        let mut ms: Vec<f32> = rows.iter().map(|r| r.ms).collect();
+        ms.sort_by(f32::total_cmp);
+        let usual = ms[ms.len() / 2];
+        let limit = usual * 1.4;
+        let slow = (0..rows.len()).filter(|&i| rows[i].ms > limit).collect();
+        (usual, limit, slow)
+    }
+
+    /// The report's main numbers, for the table of `--bench all`.
+    fn numbers(&self) -> bench_all::Numbers {
+        bench_all::Numbers {
+            fps: self.per_second(),
+            slowest: self.slowest(),
+            slow_frames: self.slow_rows().2.len() as u32,
+            card: self.stage_ms().map(|st| bench_all::Card {
+                total: st.iter().sum(),
+                shadows: st[0],
+                trees: st[1],
+                ground: st[2],
+                grass: st[3],
+                sky: st[crate::gfx::STAGE_SKY],
+                water: st[crate::gfx::STAGE_WATER],
+                finishing: st[crate::gfx::STAGE_FINISHING..].iter().sum(),
+            }),
+        }
+    }
+
     fn report(
         &self,
         version: &str,
@@ -224,10 +296,6 @@ impl Bench {
     ) -> String {
         let n = self.frames.len().max(1) as f32;
         let total: f32 = self.frames.iter().sum();
-        let mut sorted = self.frames.clone();
-        sorted.sort_by(|a, b| b.total_cmp(a));
-        let slow = &sorted[..(sorted.len() / 100).max(1).min(sorted.len())];
-        let slow_ms = slow.iter().sum::<f32>() / slow.len().max(1) as f32;
         let mut out = format!(
             "VeloForge {version} benchmark: {:.0} s on {route}{}\n\
              Detail {detail}, world drawn at {:.0}% of {:.0}x{:.0} pixels\n\
@@ -243,16 +311,11 @@ impl Bench {
             size.0,
             size.1,
             self.frames.len(),
-            n / (total / 1000.0).max(1e-3),
+            self.per_second(),
             total / n,
-            slow_ms,
+            self.slowest(),
         );
-        if self.gpu.is_empty() {
-            out += "Graphics card time: not available with this driver\n";
-        } else {
-            let k = self.gpu.len() as f32;
-            let avg = |i: usize| self.gpu.iter().map(|g| g[i]).sum::<f32>() / k;
-            let st: Vec<f32> = (0..crate::gfx::STAGES).map(avg).collect();
+        if let Some(st) = self.stage_ms() {
             let all: f32 = st.iter().sum();
             let scene: f32 = st[1..crate::gfx::STAGE_FINISHING].iter().sum();
             let fin = &st[crate::gfx::STAGE_FINISHING..];
@@ -278,6 +341,8 @@ impl Bench {
                 all * 30.0 / 10.0,
                 all * 60.0 / 10.0,
             );
+        } else {
+            out += "Graphics card time: not available with this driver\n";
         }
         if !self.counts.is_empty() {
             let k = self.counts.len() as f64;
@@ -438,12 +503,7 @@ impl Bench {
         if rows.len() < 10 {
             return String::new();
         }
-        let mut ms: Vec<f32> = rows.iter().map(|r| r.ms).collect();
-        ms.sort_by(f32::total_cmp);
-        let usual = ms[ms.len() / 2];
-        // Slow: at least one more refresh of the screen than usual.
-        let limit = usual * 1.4;
-        let slow: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].ms > limit).collect();
+        let (usual, limit, slow) = self.slow_rows();
         let saves: Vec<String> = rows
             .iter()
             .filter_map(|r| r.checkpoint.map(|ms| format!("{:.1} s ({ms:.0} ms)", r.t)))

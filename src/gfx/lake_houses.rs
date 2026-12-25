@@ -55,14 +55,23 @@ impl Mesh {
             out + 0.05,
             OAK,
         );
-        for e in [u0, u1 - 0.07] {
+        for e in [u0 - 0.015, u1 - 0.055] {
             self.block(side, e, e + 0.07, v, v + 0.9, d, out, scale(BOARDS, 0.8));
         }
         let n = ((u1 - u0) / 2.6).ceil() as usize;
         for k in 0..=n {
             let u = u0 + 0.08 + (u1 - u0 - 0.16) * k as f32 / n as f32;
             // The posts go on up to the eaves; brackets hold the floor.
-            self.block(side, u - 0.07, u + 0.07, v, v + 1.25, out - 0.14, out, OAK);
+            self.block(
+                side,
+                u - 0.07,
+                u + 0.07,
+                v,
+                v + 1.25,
+                out - 0.14,
+                out + 0.015,
+                OAK,
+            );
             self.block(side, u - 0.07, u + 0.07, v - 0.5, v - 0.14, d, d + 0.5, OAK);
         }
         for k in 0..n {
