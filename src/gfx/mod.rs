@@ -1124,8 +1124,18 @@ static RIDER: std::sync::OnceLock<Result<figure::Figure, String>> = std::sync::O
 static BIKE: std::sync::OnceLock<Result<figure::Figure, String>> = std::sync::OnceLock::new();
 
 /// Pictures of each kind of tree (`TREES`) for distant trees' cards
-/// (`impostor.rs`), made on a background thread too.
-static CARDS: std::sync::OnceLock<Vec<impostor::Atlas>> = std::sync::OnceLock::new();
+/// (`impostor.rs`), made as the land they stand on is built: only those the
+/// ride has, for one tree's take 12 MB of the graphics card's memory.
+static CARDS: Mutex<[Picture; TREE_COUNT]> = Mutex::new([const { Picture::None }; TREE_COUNT]);
+
+/// How far one kind of tree's pictures have come.
+enum Picture {
+    None,
+    /// Waiting to be handed to the graphics card.
+    Made(Box<impostor::Atlas>),
+    /// On the graphics card, and no longer kept here.
+    Sent,
+}
 
 fn start_unpacking() {
     static STARTED: std::sync::Once = std::sync::Once::new();
@@ -1140,43 +1150,34 @@ fn start_unpacking() {
             .spawn(|| {
                 let _ = BIKE.set(figure::BIKE.load());
             });
-        let _ = std::thread::Builder::new()
-            .name("bake-trees".into())
-            .spawn(|| {
-                let _ = CARDS.set(bake_trees());
-            });
     });
 }
 
-/// A picture of every kind of tree, several made at a time: the 3D view
-/// waits for them.
-fn bake_trees() -> Vec<impostor::Atlas> {
+/// Make the pictures of the trees among `instances` (a land's objects, by
+/// kind) that have none yet, on `threads` threads. The land is not shown
+/// until they are made: without them its far trees would be plain green
+/// shapes for a moment.
+fn picture_trees(instances: &[Vec<f32>], threads: usize) {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    let wanted: Vec<usize> = {
+        let cards = CARDS.lock().unwrap();
+        (0..TREE_COUNT)
+            .filter(|&t| !instances[TREES[t]].is_empty() && matches!(cards[t], Picture::None))
+            .collect()
+    };
     let next = AtomicUsize::new(0);
-    // Two of the computer's threads left for the land and the screen.
-    let threads = std::thread::available_parallelism()
-        .map_or(2, |n| n.get().saturating_sub(2))
-        .clamp(1, TREE_COUNT);
     let work = || {
-        let mut made = Vec::new();
-        loop {
-            let t = next.fetch_add(1, Ordering::Relaxed);
-            if t >= TREE_COUNT {
-                return made;
-            }
-            made.push((t, impostor::bake(&tree_mesh(t).v)));
+        while let Some(&t) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let made = Box::new(impostor::bake(&tree_mesh(t).v));
+            CARDS.lock().unwrap()[t] = Picture::Made(made);
         }
     };
-    let mut all: Vec<_> = std::thread::scope(|s| {
-        let others: Vec<_> = (1..threads).map(|_| s.spawn(work)).collect();
-        let mut all = work();
-        for o in others {
-            all.extend(o.join().unwrap_or_default());
+    std::thread::scope(|s| {
+        for _ in 1..threads.min(wanted.len()) {
+            s.spawn(work);
         }
-        all
+        work();
     });
-    all.sort_by_key(|(t, _)| *t);
-    all.into_iter().map(|(_, a)| a).collect()
 }
 
 /// Small deterministic hash for scenery that comes and goes along a route.
@@ -2708,8 +2709,7 @@ struct GlState {
     scattered: Vec<Vec<f32>>,
     blobs: Option<Buffers>,
     rider_blob: Option<Buffers>,
-    /// Distant trees' cards (one per kind of tree) and their pictures
-    /// (colour and normals), once made.
+    /// Distant trees' cards, one per kind of tree.
     cards: Vec<Buffers>,
     /// Random values for the ground's and road's noise (see `NOISE_TEX`).
     noise_tex: Option<glow::Texture>,
@@ -2717,14 +2717,9 @@ struct GlState {
     spray_tex: Option<glow::Texture>,
     /// Card shadows of trees out of view that would be cards in it.
     shadow_cards: Vec<Buffers>,
-    card_tex: Option<Vec<[glow::Texture; 3]>>,
+    /// The pictures of each kind of tree met so far (see `CARDS`).
+    card_tex: [Option<[glow::Texture; 3]>; TREE_COUNT],
     card_tex_failed: bool,
-    /// The cards' textures handed over so far, one a frame.
-    card_upload: Vec<glow::Texture>,
-    /// Room on the graphics card for every card texture, made before the
-    /// pictures are ready (while the land is still being built, out of
-    /// sight): the driver finding 150 MB is what stuttered, not the copying.
-    card_room: Vec<glow::Texture>,
     /// Each tree's level of detail, by where it stands in the world (in
     /// tenths of a metre), and the frame count for forgetting trees no
     /// longer in view.
@@ -4500,6 +4495,11 @@ impl GlState {
     }
 
     unsafe fn set_instances(gl: &glow::Context, b: &mut Buffers, data: &[f32], stride: usize) {
+        // None before and none now, as of most kinds (each scenery has its
+        // own): nothing to tell the graphics card.
+        if data.is_empty() && b.instances == 0 {
+            return;
+        }
         unsafe {
             gl.bind_buffer(glow::ARRAY_BUFFER, b.ibo);
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(data), glow::DYNAMIC_DRAW);
@@ -4507,8 +4507,6 @@ impl GlState {
         b.instances = (data.len() / stride) as i32;
     }
 
-    /// Cull scattered objects behind the camera or lost in the haze, and use
-    /// simplified meshes for distant trees.
     /// Sort the scattered objects in and around the view into what is drawn
     /// how: trees close by as full meshes, further off as middle ones, far
     /// away as cards, and trees in the middle of changing level as both
@@ -4521,7 +4519,7 @@ impl GlState {
         let reach_x = len([m[0], m[4], m[8]]);
         let reach_y = len([m[1], m[5], m[9]]);
         let lod = f.graphics.tree_lod();
-        let cards = self.card_tex.is_some();
+        let pictured = self.card_tex.map(|t| t.is_some());
         // Dissolves take real time, whatever the frame rate.
         let now = self
             .lod_clock
@@ -4596,6 +4594,7 @@ impl GlState {
             let small = matches!(object.group, Group::Bush | Group::Still);
             let building = object.group == Group::Building;
             let far_kind = terrain::FAR_MODELS.iter().position(|m| m.kind == kind);
+            let cards = tree.is_some_and(|t| pictured[t]);
             for inst in list.as_chunks::<INSTANCE_STRIDE>().0 {
                 let rel = sub([inst[0], inst[1], inst[2]], f.cam);
                 let dist = len(rel);
@@ -4835,73 +4834,11 @@ impl GlState {
         }
     }
 
-    /// Hand the cards' pictures to the graphics card once they are made,
-    /// with all their mipmap levels: one texture a frame (some 110 MB in
-    /// all, which in one frame made a stutter a few seconds into a ride).
-    /// Make room for every card texture, at full size with all its smaller
-    /// levels, for [`Self::ensure_card_textures`] to fill.
-    unsafe fn make_card_room(&mut self, gl: &glow::Context) {
-        let t0 = std::time::Instant::now();
-        unsafe {
-            Self::drain_errors(gl);
-            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-            for i in 0..3 * TREE_COUNT {
-                let Ok(tex) = gl.create_texture() else {
-                    self.card_tex_failed = true;
-                    break;
-                };
-                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-                let (internal, format) = match i % 3 {
-                    2 => (glow::R8, glow::RED),
-                    _ => (glow::RGBA8, glow::RGBA),
-                };
-                let mut size = impostor::SIZE;
-                let mut level = 0;
-                loop {
-                    gl.tex_image_2d(
-                        glow::TEXTURE_2D,
-                        level,
-                        internal as i32,
-                        size as i32,
-                        size as i32,
-                        0,
-                        format,
-                        glow::UNSIGNED_BYTE,
-                        glow::PixelUnpackData::Slice(None),
-                    );
-                    if size == 1 {
-                        break;
-                    }
-                    size /= 2;
-                    level += 1;
-                }
-                for (p, v) in [
-                    (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
-                    (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-                    (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                    (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-                ] {
-                    gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
-                }
-                self.card_room.push(tex);
-            }
-            gl.bind_texture(glow::TEXTURE_2D, None);
-            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-            if gl.get_error() != glow::NO_ERROR {
-                self.card_tex_failed = true;
-            }
-        }
-        self.events.push(format!(
-            "room for the tree pictures ({:.0} ms)",
-            t0.elapsed().as_secs_f32() * 1000.0
-        ));
-    }
-
     /// Read one texel of each of `levels` levels of `tex` into a 1 x 1
     /// picture. The NVIDIA driver moves a texture to the graphics card's
     /// memory only when it is first used: without this, all the tree
-    /// pictures (150 MB) moved in the frame the distant trees first
-    /// appeared, a 55 ms stutter; now each moves in the frame it arrives.
+    /// pictures moved in the frame the distant trees first appeared, a
+    /// stutter; now each moves in the frame it arrives.
     unsafe fn touch(&mut self, gl: &glow::Context, tex: glow::Texture, levels: usize) {
         unsafe {
             if self.touch_target.is_none() {
@@ -4945,85 +4882,92 @@ impl GlState {
         }
     }
 
-    /// Whether far trees have their pictures, or never will.
+    /// Whether any kind of tree has its pictures.
+    fn has_cards(&self) -> bool {
+        self.card_tex.iter().any(Option::is_some)
+    }
+
+    /// Whether the trees' pictures that are made are all on the graphics
+    /// card, or never will be.
     fn cards_settled(&self) -> bool {
-        self.card_tex.is_some() || self.card_tex_failed
+        self.card_tex_failed
+            || !(CARDS.lock().unwrap().iter()).any(|p| matches!(p, Picture::Made(_)))
     }
 
-    /// Fill the room made for the cards' textures, one tree's a frame.
+    /// Hand the trees' pictures that are made to the graphics card, one
+    /// tree's a frame, with all their smaller levels.
     unsafe fn ensure_card_textures(&mut self, gl: &glow::Context) {
-        for _ in 0..3 {
-            unsafe { self.next_card_texture(gl) };
-        }
-    }
-
-    unsafe fn next_card_texture(&mut self, gl: &glow::Context) {
-        if self.card_tex.is_some() || self.card_tex_failed {
+        if self.card_tex_failed {
             return;
         }
-        let Some(atlases) = CARDS.get() else {
-            return;
+        let (tree, atlas) = {
+            let mut cards = CARDS.lock().unwrap();
+            let Some(t) = cards.iter().position(|p| matches!(p, Picture::Made(_))) else {
+                return;
+            };
+            match std::mem::replace(&mut cards[t], Picture::Sent) {
+                Picture::Made(a) => (t, a),
+                _ => return,
+            }
         };
         let t0 = std::time::Instant::now();
         unsafe {
-            let i = self.card_upload.len();
-            let (a, k) = (&atlases[i / 3], i % 3);
-            let Some(&tex) = self.card_room.get(i) else {
-                self.card_tex_failed = true;
-                return;
-            };
-            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-            for (level, l) in a.levels.iter().enumerate() {
-                let (data, format) = match k {
-                    0 => (&l.albedo, glow::RGBA),
-                    1 => (&l.normal, glow::RGBA),
-                    _ => (&l.depth, glow::RED),
+            Self::drain_errors(gl);
+            let mut set = Vec::new();
+            for k in 0..3 {
+                let Ok(tex) = gl.create_texture() else {
+                    self.card_tex_failed = true;
+                    return;
                 };
-                gl.tex_sub_image_2d(
-                    glow::TEXTURE_2D,
-                    level as i32,
-                    0,
-                    0,
-                    l.size as i32,
-                    l.size as i32,
-                    format,
-                    glow::UNSIGNED_BYTE,
-                    glow::PixelUnpackData::Slice(Some(data)),
-                );
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+                for (level, l) in atlas.levels.iter().enumerate() {
+                    let (data, internal, format) = match k {
+                        0 => (&l.albedo, glow::RGBA8, glow::RGBA),
+                        1 => (&l.normal, glow::RGBA8, glow::RGBA),
+                        _ => (&l.depth, glow::R8, glow::RED),
+                    };
+                    gl.tex_image_2d(
+                        glow::TEXTURE_2D,
+                        level as i32,
+                        internal as i32,
+                        l.size as i32,
+                        l.size as i32,
+                        0,
+                        format,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelUnpackData::Slice(Some(data)),
+                    );
+                }
+                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+                for (p, v) in [
+                    (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
+                    (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                    (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                ] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+                }
+                gl.bind_texture(glow::TEXTURE_2D, None);
+                self.touch(gl, tex, atlas.levels.len());
+                set.push(tex);
             }
-            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-            gl.bind_texture(glow::TEXTURE_2D, None);
-            self.touch(gl, tex, a.levels.len());
-            self.card_upload.push(tex);
-            self.events.push(format!(
-                "tree picture {} of {} ({:.0} ms)",
-                self.card_upload.len(),
-                3 * atlases.len(),
-                t0.elapsed().as_secs_f32() * 1000.0
-            ));
-            if self.card_upload.len() < 3 * atlases.len() {
-                return;
-            }
-            if gl.get_error() != glow::NO_ERROR || atlases.len() != TREE_COUNT {
+            if gl.get_error() != glow::NO_ERROR {
                 self.card_tex_failed = true;
                 return;
             }
-            let made = self
-                .card_upload
-                .chunks(3)
-                .map(|c| [c[0], c[1], c[2]])
-                .collect();
-            self.card_tex = Some(made);
+            self.card_tex[tree] = Some([set[0], set[1], set[2]]);
         }
+        self.events.push(format!(
+            "the pictures of tree {tree} ({:.0} ms)",
+            t0.elapsed().as_secs_f32() * 1000.0
+        ));
     }
 
     /// Draw the cards of distant trees, with `program` ("card", or
     /// "sh_card" facing the sun for shadows).
     unsafe fn draw_cards(&mut self, gl: &glow::Context, program: &'static str, face: V3) {
-        let Some(tex) = self.card_tex.clone() else {
-            return;
-        };
+        let tex = self.card_tex;
         if !self.cards_drawn {
             self.cards_drawn = true;
             self.events.push("distant trees first drawn".into());
@@ -5035,9 +4979,9 @@ impl GlState {
             p.i1(gl, "u_imp_normal", UNIT_CARD_NORMAL as i32);
             p.i1(gl, "u_imp_depth", UNIT_CARD_DEPTH as i32);
             for (b, set) in self.cards.iter().zip(tex) {
-                if b.instances == 0 {
+                let Some(set) = set.filter(|_| b.instances > 0) else {
                     continue;
-                }
+                };
                 for (unit, t) in [UNIT_CARD_ALBEDO, UNIT_CARD_NORMAL, UNIT_CARD_DEPTH]
                     .into_iter()
                     .zip(set)
@@ -5883,11 +5827,10 @@ impl GlState {
                         }
                     }
                     "object_fade" => self.draw_instanced(gl, &TREE_FADES),
-                    _ if self.card_tex.is_some() => {
+                    _ => {
                         p.f1(gl, "u_a2c", 0.0);
                         self.draw_cards(gl, "card", [0.0; 3]);
                     }
-                    _ => {}
                 }
             }
             // (The rest of these programs' uniforms are as the scene set
@@ -7018,7 +6961,6 @@ impl GlState {
                     return;
                 }
                 self.ready = true;
-                self.make_card_room(gl);
             }
             if let Err(e) = self.enter_world(gl, f.world) {
                 self.error = Some(e);
@@ -7214,7 +7156,7 @@ impl GlState {
             self.draw_instanced(gl, &TREE_FADES);
             // Distant trees as cards, with edges smoothed by the
             // multisampling where there is some.
-            if self.card_tex.is_some() {
+            if self.has_cards() {
                 let soft = self.targets.as_ref().is_some_and(|t| t.samples > 1);
                 self.common(gl, "card", f);
                 let p = self.programs.get_mut("card").unwrap();

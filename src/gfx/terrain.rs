@@ -4386,6 +4386,7 @@ impl Worker {
                     let threads = if req.hurry { cores() } else { RIDING_THREADS };
                     let data =
                         g.build_window_on(req.cx, req.cz, WINDOW_SIZE, WINDOW_VERTS, threads);
+                    super::picture_trees(&data.instances, threads);
                     if done_tx.send(Built::Window(Box::new(data))).is_err() {
                         break;
                     }
