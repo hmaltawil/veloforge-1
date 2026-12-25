@@ -325,7 +325,7 @@ impl Mesh {
     }
 
     /// A bicycle leaning on a wall, centred at `u`.
-    fn bicycle(&mut self, side: Side, u: f32, d: f32) {
+    pub(super) fn bicycle(&mut self, side: Side, u: f32, d: f32) {
         let tyre = [0.04, 0.04, 0.04];
         let frame = [0.55, 0.08, 0.06];
         let dd = d + 0.3;

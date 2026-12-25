@@ -41,7 +41,7 @@ fn banded(col: V3, seed: u32) -> impl Fn(usize, usize) -> V3 {
 impl Mesh {
     /// One spray, `r` across (radius), its middle at `c`, facing `face`,
     /// lit as if it faced `lit`.
-    fn spray(&mut self, c: V3, face: V3, lit: V3, r: f32, col: V3, seed: u32) {
+    pub(super) fn spray(&mut self, c: V3, face: V3, lit: V3, r: f32, col: V3, seed: u32) {
         let side = if face[1].abs() > 0.9 {
             [1.0, 0.0, 0.0]
         } else {
@@ -78,7 +78,7 @@ impl Mesh {
     /// own way; shaded by its place in the `whole` crown, `deep` of its
     /// light lost inside and below.
     #[allow(clippy::too_many_arguments)]
-    fn spray_cloud(
+    pub(super) fn spray_cloud(
         &mut self,
         c: V3,
         r: V3,

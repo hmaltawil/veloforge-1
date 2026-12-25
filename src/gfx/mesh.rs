@@ -22,6 +22,10 @@ pub const MAT_LOGS: f32 = 0.23;
 pub const MAT_SHINGLES: f32 = 0.29;
 pub const MAT_TILES: f32 = 0.35;
 pub const MAT_RUBBLE: f32 = 0.41;
+/// The lake castle's great tiles and squared stone, large enough to be seen
+/// across the water.
+pub const MAT_GREAT_TILES: f32 = 0.395;
+pub const MAT_ASHLAR: f32 = 0.47;
 /// ... and the farmland's: brick, and thatch.
 pub const MAT_BRICK: f32 = 0.44;
 pub const MAT_THATCH: f32 = 0.49;

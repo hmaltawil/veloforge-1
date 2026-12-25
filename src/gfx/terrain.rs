@@ -9,6 +9,7 @@ use super::landmarks::{self, Stretch};
 use super::mountains;
 use super::riviera;
 use super::wonders::{self, Wonder};
+use super::{lake_houses, lakeside};
 use crate::route::{Route, STEP};
 use crate::scenery::{Buildings, LandShape, Planting, Water};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -49,7 +50,7 @@ impl From<(u32, u32, [f32; 3], [f32; 3])> for Tile {
 pub const INSTANCE_STRIDE: usize = 9;
 
 /// Kinds of scattered object, indexing [`TerrainData::instances`].
-pub const KINDS: usize = 67;
+pub const KINDS: usize = 78;
 pub const PINE: usize = 0;
 pub const BROADLEAF: usize = 1;
 pub const ROCK: usize = 2;
@@ -105,18 +106,29 @@ pub const ORANGE_TREE: usize = 51;
 pub const SEA_BENCH: usize = 52;
 pub const SCOOTER: usize = 53;
 pub const STALL: usize = 54;
-pub const POPLAR: usize = 55;
-pub const HEDGE: usize = 56;
-pub const SHEEP: usize = 57;
-pub const COW: usize = 58;
-pub const WINDMILL: usize = 59;
-pub const OLD_POPLAR: usize = 60;
-pub const COTTAGE: usize = 61;
-pub const BRICK_HOUSE: usize = 62;
-pub const INN: usize = 63;
-pub const OAST_HOUSE: usize = 64;
-pub const GREAT_BARN: usize = 65;
-pub const CART_LODGE: usize = 66;
+pub const LINDEN: usize = 55;
+pub const WILLOW: usize = 56;
+pub const RUSHES: usize = 57;
+pub const LAKE_BIRCH: usize = 58;
+pub const LAKE_MAPLE: usize = 59;
+pub const LAKE_OAK: usize = 60;
+pub const LAKE_BROADLEAF: usize = 61;
+pub const LAKE_HOUSE: usize = 62;
+pub const LAKE_TOWNHOUSE: usize = 63;
+pub const LAKE_BARN: usize = 64;
+pub const LAKE_SHED: usize = 65;
+pub const POPLAR: usize = 66;
+pub const HEDGE: usize = 67;
+pub const SHEEP: usize = 68;
+pub const COW: usize = 69;
+pub const WINDMILL: usize = 70;
+pub const OLD_POPLAR: usize = 71;
+pub const COTTAGE: usize = 72;
+pub const BRICK_HOUSE: usize = 73;
+pub const INN: usize = 74;
+pub const OAST_HOUSE: usize = 75;
+pub const GREAT_BARN: usize = 76;
+pub const CART_LODGE: usize = 77;
 
 /// The farmland's houses.
 const FARM_HOUSES: [usize; 3] = [COTTAGE, BRICK_HOUSE, INN];
@@ -297,6 +309,22 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
             model: riviera::stall,
             draw_to: Some(420.0),
         },
+        kind(Group::Tree, Reach::Height, lakeside::linden),
+        kind(Group::Tree, Reach::Height, lakeside::willow),
+        ObjectKind {
+            group: Group::Bush,
+            reach: Reach::Height,
+            model: lakeside::reeds,
+            draw_to: Some(240.0),
+        },
+        kind(Group::Tree, Reach::Height, lakeside::birch),
+        kind(Group::Tree, Reach::Height, lakeside::maple),
+        kind(Group::Tree, Reach::Height, lakeside::oak),
+        kind(Group::Tree, Reach::Height, lakeside::broadleaf),
+        kind(Group::Building, BUILT, lake_houses::farmhouse),
+        kind(Group::Building, BUILT, lake_houses::townhouse),
+        kind(Group::Building, BUILT, lake_houses::barn),
+        kind(Group::Building, BUILT, lake_houses::shed),
         kind(Group::Tree, Reach::Height, countryside::poplar),
         // (Painted on the ground as well, for further off.)
         ObjectKind {
@@ -766,7 +794,8 @@ pub struct RouteGeo {
     pub wonders: Arc<Vec<Wonder>>,
     /// The capes, islands and villages of a coast (`coast.rs`).
     pub coast: Coast,
-    /// Where a Japanese road runs under cherries, through gates or bamboo.
+    /// Where a Japanese road runs under cherries, through gates or bamboo,
+    /// or one by the lake between lindens.
     pub stretches: Vec<Stretch>,
 }
 
@@ -833,6 +862,10 @@ impl RouteGeo {
             geo.stretches = landmarks::stretches(route);
             geo.wonders = Arc::new(landmarks::place(&geo, water_side));
         }
+        if spec.planting == Planting::Lakeside {
+            geo.stretches = lakeside::stretches(route);
+            geo.wonders = Arc::new(lakeside::place(&geo, water_side));
+        }
         // The farms: first where the buildings go on the land as it is, and
         // a level pad for each at the average height of its ground; then
         // again on the levelled land, with their gardens.
@@ -869,7 +902,8 @@ impl RouteGeo {
                 .map(|b| {
                     let (sum, n) = yard[&yard_of(b)];
                     // Houses' yards reach past their front gardens.
-                    let level = if [HOUSE, TOWNHOUSE, MINKA].contains(&b.kind)
+                    let level = if [HOUSE, TOWNHOUSE, MINKA, LAKE_HOUSE, LAKE_TOWNHOUSE]
+                        .contains(&b.kind)
                         || ALPINE_HOUSES.contains(&b.kind)
                         || FARM_HOUSES.contains(&b.kind)
                     {
@@ -2238,8 +2272,18 @@ impl RouteGeo {
         let route = &self.route;
         let farmland = self.route.scenery.spec().planting == Planting::Farmland;
         let spacing = 320.0;
-        let house_roofs = [[0.55, 0.22, 0.15], [0.35, 0.33, 0.32], [0.45, 0.28, 0.18]];
-        let barn_roofs = [[0.4, 0.4, 0.4], [0.45, 0.2, 0.12], [0.28, 0.27, 0.26]];
+        // The lake's houses are built of shingles, boards, stone and tiles.
+        let by_lake = self.route.scenery.spec().planting == Planting::Lakeside;
+        let tiles = [[0.4, 0.15, 0.08], [0.33, 0.14, 0.09], [0.42, 0.2, 0.1]];
+        let shingles = [[0.19, 0.15, 0.12], [0.23, 0.17, 0.12], [0.16, 0.14, 0.13]];
+        let (house_roofs, barn_roofs) = if by_lake {
+            (shingles, shingles)
+        } else {
+            (
+                [[0.55, 0.22, 0.15], [0.35, 0.33, 0.32], [0.45, 0.28, 0.18]],
+                [[0.4, 0.4, 0.4], [0.45, 0.2, 0.12], [0.28, 0.27, 0.26]],
+            )
+        };
         for k in 0..(route.span() / spacing) as i64 {
             let mut rng = Rng(hash2(k, 0, s + 991));
             if rng.next() > 0.55 {
@@ -2266,18 +2310,30 @@ impl RouteGeo {
                 )
             };
             let two_storey = rng.next() < 0.3;
-            let roof = house_roofs[(rng.next() * 3.0) as usize % 3];
+            let own = (rng.next() * 3.0) as usize % 3;
+            let roof = if by_lake && two_storey {
+                tiles[own]
+            } else {
+                house_roofs[own]
+            };
             let scale = (0.9 + 0.2 * rng.next()) as f32;
-            let (kind, reach) = match (farmland, two_storey) {
-                (true, true) => (BRICK_HOUSE, 7.5),
-                (true, false) => (COTTAGE, 7.5),
-                (false, true) => (TOWNHOUSE, 7.5),
+            let (kind, reach) = match (two_storey, by_lake) {
+                _ if farmland && two_storey => (BRICK_HOUSE, 7.5),
+                _ if farmland => (COTTAGE, 7.5),
+                (true, false) => (TOWNHOUSE, 7.5),
                 (false, false) => (HOUSE, 10.5),
+                (true, true) => (LAKE_TOWNHOUSE, 7.5),
+                (false, true) => (LAKE_HOUSE, 10.5),
             };
             let roof = if farmland {
                 farmland::roof(kind, rng.next())
             } else {
                 roof
+            };
+            let (barn, shed) = if by_lake {
+                (LAKE_BARN, LAKE_SHED)
+            } else {
+                (BARN, SHED)
             };
             let mut place = |kind, (x, z): (f64, f64), rot, scale: f32, roof, reach: f64| {
                 if x < x0 || x > x0 + size || z < z0 || z > z0 + size {
@@ -2335,7 +2391,7 @@ impl RouteGeo {
                     };
                     (kind, farmland::roof(kind, rng.next()))
                 } else {
-                    (BARN, roof)
+                    (barn, roof)
                 };
                 place(
                     kind,
@@ -2356,7 +2412,7 @@ impl RouteGeo {
                 let (kind, roof, reach) = if farmland {
                     (CART_LODGE, farmland::roof(CART_LODGE, rng.next()), 5.0)
                 } else {
-                    (SHED, roof, 3.5)
+                    (shed, roof, 3.5)
                 };
                 place(
                     kind,
@@ -3284,7 +3340,7 @@ impl RouteGeo {
         let under = self
             .stretches
             .iter()
-            .filter(|t| t.kind == landmarks::Kind::Cherries)
+            .filter(|t| t.avenue())
             .map(|t| t.at(d, 25.0))
             .fold(0.0, f64::max);
         if under <= 0.0 {
@@ -3664,7 +3720,7 @@ impl RouteGeo {
             let (rows, step): (&[f64], f64) = match t.kind {
                 landmarks::Kind::Cherries => (&[7.6], 8.4),
                 landmarks::Kind::Bamboo => (&[6.9, 9.9, 13.2], 3.3),
-                landmarks::Kind::Gates => continue,
+                landmarks::Kind::Gates | landmarks::Kind::Lindens => continue,
             };
             let cherry = t.kind == landmarks::Kind::Cherries;
             let mut d = t.from;
@@ -3947,6 +4003,185 @@ impl RouteGeo {
         }
     }
 
+    /// Along the road by the lake: avenues of golden lindens; on the shore
+    /// weeping willows alone and birches a few together, open water between
+    /// them; and reeds standing in the shallows. Every choice is made the
+    /// same whatever the window (as in `japanese_roadside`).
+    #[allow(clippy::too_many_arguments)]
+    fn lake_roadside(
+        &self,
+        (x0, z0, size): (f64, f64, f64),
+        ground: &dyn Fn(f64, f64) -> f64,
+        rel: &dyn Fn(f64, f64) -> (f32, f32),
+        farms: &[&Building],
+        out: &mut [Vec<f32>; KINDS],
+        shadows: &mut Vec<f32>,
+    ) {
+        let route = &self.route;
+        let s = self.seed;
+        let inside = |x: f64, z: f64| x >= x0 && x <= x0 + size && z >= z0 && z <= z0 + size;
+        let beside = |d: f64, side: f64, lateral: f64| {
+            let p = route.at(d);
+            (
+                p.x + side * lateral * p.heading.cos(),
+                p.z - side * lateral * p.heading.sin(),
+            )
+        };
+        let near_window = |d: f64| {
+            let p = route.at(d);
+            p.x > x0 - 40.0 && p.x < x0 + size + 40.0 && p.z > z0 - 40.0 && p.z < z0 + size + 40.0
+        };
+        for (i, t) in self.stretches.iter().enumerate() {
+            let step = 10.5;
+            for k in 0..((t.to - t.from) / step) as i64 {
+                let d = t.from + k as f64 * step;
+                if !near_window(d) {
+                    continue;
+                }
+                for side in [-1.0, 1.0] {
+                    let mut rng = Rng(hash2(k * 2 + (side > 0.0) as i64, i as i64, s + 631) | 1);
+                    let along = d + 1.6 * rng.next();
+                    // Clear of a kilometre's gate.
+                    let km = (along / 1000.0).round() * 1000.0;
+                    if along > km - 16.0 && along < km + 9.0 {
+                        continue;
+                    }
+                    let (x, z) = beside(along, side, 7.7 + 0.6 * rng.next());
+                    if !inside(x, z) || !self.can_plant(x, z, 7.0, 1.5, ground, farms) {
+                        continue;
+                    }
+                    let h = 12.0 + 3.0 * rng.next();
+                    let (w, turn) = (h * (0.86 + 0.14 * rng.next()), rng.next());
+                    // From lemon to amber, one here and there still green.
+                    let (a, b) = (rng.next() as f32, rng.next() as f32);
+                    let k = 0.85 + 0.3 * b;
+                    let tint = if a < 0.12 {
+                        [0.5 * k, 0.95 * k, k]
+                    } else {
+                        [1.04 * k, (1.18 - 0.42 * a) * k, 0.9 * k]
+                    };
+                    let at = rel(x, z);
+                    plant_tinted(out, shadows, LINDEN, at, ground, (x, z), h, w, turn, tint);
+                }
+            }
+        }
+        let Some(level) = self.water_level else {
+            return;
+        };
+        let side = self.water_side;
+        let moored = |x: f64, z: f64, pad: f64| {
+            self.wonders.iter().any(|w| {
+                (w.model == wonders::BOATHOUSE || w.model == wonders::JETTY)
+                    && (x - w.at[0]).hypot(z - w.at[2]) < pad
+            })
+        };
+        // Trees on the shore.
+        let spacing = 46.0;
+        for k in 0..(route.length / spacing) as i64 {
+            let mut rng = Rng(hash2(k, 0, s + 641) | 1);
+            let d = (k as f64 + 0.8 * rng.next()) * spacing;
+            let pick = rng.next();
+            if pick > 0.55
+                || !near_window(d)
+                || self
+                    .stretches
+                    .iter()
+                    .any(|t| d > t.from - 12.0 && d < t.to + 12.0)
+            {
+                continue;
+            }
+            let willow = pick < 0.2;
+            let n = if willow {
+                1
+            } else {
+                2 + (rng.next() * 3.0) as i64
+            };
+            for _ in 0..n {
+                let along = d + if willow {
+                    0.0
+                } else {
+                    15.0 * (rng.next() - 0.5)
+                };
+                let (x, z) = beside(along, side, 9.0 + 2.8 * rng.next());
+                let (a, b, turn) = (rng.next(), rng.next(), rng.next());
+                if !inside(x, z)
+                    || moored(x, z, 13.0)
+                    || !self.can_plant(x, z, 8.6, 1.5, ground, farms)
+                {
+                    continue;
+                }
+                let (kind, h, w, tint) = if willow {
+                    let h = 8.5 + 3.0 * a;
+                    let k = (0.85 + 0.3 * b) as f32;
+                    (WILLOW, h, h * 1.05, [k * (1.0 + 0.5 * b as f32), k, k])
+                } else {
+                    let h = 8.0 + 6.0 * a;
+                    let tint = lakeside::autumn(BIRCH, 0.0, b as f32).unwrap_or([1.0; 3]);
+                    (LAKE_BIRCH, h, h * (0.62 + 0.2 * b), tint)
+                };
+                plant_tinted(
+                    out,
+                    shadows,
+                    kind,
+                    rel(x, z),
+                    ground,
+                    (x, z),
+                    h,
+                    w,
+                    turn,
+                    tint,
+                );
+            }
+        }
+        // Reeds, in beds along the shallows.
+        for k in 0..(route.length / 1.5) as i64 {
+            let d = k as f64 * 1.5;
+            let bed = fbm(d / 70.0, 3.0, 2, s + 651);
+            if bed < 0.08 || !near_window(d) {
+                continue;
+            }
+            // How far off the water starts here.
+            let Some(edge) = (16..60).map(|i| i as f64 * 0.5).find(|&o| {
+                let (x, z) = beside(d, side, o);
+                inside(x, z) && ground(x, z) < level
+            }) else {
+                continue;
+            };
+            let mut rng = Rng(hash2(k, 1, s + 653) | 1);
+            let rows = 1 + (((bed - 0.08) * 14.0) as i64).min(3);
+            for r in 0..rows {
+                let off = edge - 0.3 + 1.5 * r as f64 + 1.2 * rng.next();
+                let (x, z) = beside(d + 1.5 * rng.next(), side, off);
+                let (h, w, turn, tone) = (
+                    1.5 + 1.0 * rng.next(),
+                    1.5 + 0.7 * rng.next(),
+                    rng.next(),
+                    0.8 + 0.4 * rng.next() as f32,
+                );
+                if !inside(x, z) || moored(x, z, 9.0) || self.nearest(x, z).dist < 8.0 {
+                    continue;
+                }
+                let foot = lowest(ground, x, z, BUSH_FOOT * w);
+                // Standing in no more than half its height of water.
+                if foot < level - 0.5 * h {
+                    continue;
+                }
+                let (rx, rz) = rel(x, z);
+                out[RUSHES].extend_from_slice(&[
+                    rx,
+                    foot as f32 - 0.05,
+                    rz,
+                    (turn * std::f64::consts::TAU) as f32,
+                    w as f32,
+                    (h + level.max(foot) - foot) as f32,
+                    tone,
+                    tone,
+                    tone,
+                ]);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn scatter(
         &self,
@@ -3970,6 +4205,7 @@ impl RouteGeo {
         let riviera = self.route.scenery.spec().planting == Planting::Riviera;
         // Nothing grows on the beaches.
         let sand = self.water_level.filter(|_| riviera).map(|l| l + 2.8);
+        let lake = self.route.scenery.spec().planting == Planting::Lakeside;
         let farms: Vec<&Building> = self
             .farms
             .iter()
@@ -4076,25 +4312,40 @@ impl RouteGeo {
                             let warm = (rng.next() as f32).powi(2) * t.warm;
                             let rot = rng.next() * std::f64::consts::TAU;
                             let foot = lowest(ground, x, z, TREE_FOOT * width) as f32;
-                            let tint = if farm {
-                                farmland::leaf_tint((tint - 0.78) / 0.44, warm)
+                            let mut leaf = [
+                                tint * (0.95 + 0.4 * warm),
+                                tint * (1.0 + 0.08 * warm),
+                                tint * (0.9 - 0.3 * warm),
+                            ];
+                            if farm {
+                                leaf = farmland::leaf_tint((tint - 0.78) / 0.44, warm);
+                            }
+                            if lake {
+                                // Turned by the season, neighbours alike.
+                                let stand = 0.5 + 0.5 * fbm(x / 90.0, z / 90.0, 2, s + 621);
+                                let own = unit(hash2(gi, gj, s + 623));
+                                let a = (0.55 * stand + 0.45 * own) as f32;
+                                if let Some(c) =
+                                    lakeside::autumn(t.kind, a, unit(hash2(gj, gi, s + 627)) as f32)
+                                {
+                                    leaf = c;
+                                }
+                            }
+                            let kind = if lake {
+                                lakeside::in_sprays(t.kind)
                             } else {
-                                [
-                                    tint * (0.95 + 0.4 * warm),
-                                    tint * (1.0 + 0.08 * warm),
-                                    tint * (0.9 - 0.3 * warm),
-                                ]
+                                t.kind
                             };
-                            out[t.kind].extend_from_slice(&[
+                            out[kind].extend_from_slice(&[
                                 rx,
                                 foot - 0.2,
                                 rz,
                                 rot as f32,
                                 width as f32,
                                 height as f32,
-                                tint[0],
-                                tint[1],
-                                tint[2],
+                                leaf[0],
+                                leaf[1],
+                                leaf[2],
                             ]);
                             shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.5]);
                         }
@@ -4179,6 +4430,9 @@ impl RouteGeo {
         if farm {
             let window = (x0, z0, size);
             self.farmland(window, ground, &rel, &farms, &mut out, &mut shadows);
+        }
+        if lake {
+            self.lake_roadside((x0, z0, size), ground, &rel, &farms, &mut out, &mut shadows);
         }
         if self.route.scenery.spec().buildings == Buildings::Alpine {
             self.herds((x0, z0, size), ground, &rel, &mut out, &mut shadows);
@@ -4753,6 +5007,17 @@ mod tests {
             (SEA_BENCH, riviera::sea_bench, Group::Still),
             (SCOOTER, riviera::scooter, Group::Still),
             (STALL, riviera::stall, Group::Still),
+            (LINDEN, lakeside::linden, Group::Tree),
+            (WILLOW, lakeside::willow, Group::Tree),
+            (RUSHES, lakeside::reeds, Group::Bush),
+            (LAKE_BIRCH, lakeside::birch, Group::Tree),
+            (LAKE_MAPLE, lakeside::maple, Group::Tree),
+            (LAKE_OAK, lakeside::oak, Group::Tree),
+            (LAKE_BROADLEAF, lakeside::broadleaf, Group::Tree),
+            (LAKE_HOUSE, lake_houses::farmhouse, Group::Building),
+            (LAKE_TOWNHOUSE, lake_houses::townhouse, Group::Building),
+            (LAKE_BARN, lake_houses::barn, Group::Building),
+            (LAKE_SHED, lake_houses::shed, Group::Building),
             (POPLAR, countryside::poplar, Group::Tree),
             (HEDGE, countryside::hedge, Group::Bush),
             (SHEEP, countryside::sheep, Group::Still),
@@ -4903,6 +5168,7 @@ mod tests {
                 Buildings::Japanese => &[MINKA, TORII, PAGODA],
                 Buildings::Riviera => &[VILLA_TALL, VILLA_WIDE, VILLA_SMALL, CHURCH],
                 Buildings::Alpine => &[CHALET, LOG_HOUSE, STONE_HOUSE, PAINTED_HOUSE, HAY_HUT],
+                _ if r.scenery == Scenery::Lake => &[LAKE_BARN],
                 _ => &[BARN],
             };
             for &kind in theirs {
@@ -4951,7 +5217,7 @@ mod tests {
                 // Houses and sheds turn their front (+z) to the road:
                 // towards where it is nearer, a few metres ahead.
                 // (Barns and hay huts stand any way round.)
-                if [BARN, HAY_HUT, GREAT_BARN, OAST_HOUSE].contains(&b.kind) {
+                if [BARN, LAKE_BARN, HAY_HUT, GREAT_BARN, OAST_HOUSE].contains(&b.kind) {
                     continue;
                 }
                 let (c, s) = (b.rot.cos() as f64, b.rot.sin() as f64);
@@ -5001,7 +5267,9 @@ mod tests {
                     SHEEP | COW => (0.0, |_| ANIMAL_FOOT),
                     // (Their legs reach below the ground they stand on.)
                     COW_GRAZING | COW_WATCHING => (0.03, |_| 0.0),
-                    CURL | REEDS | CRYSTAL | OLEANDER => (0.05, |i| BUSH_FOOT * i[4] as f64),
+                    CURL | REEDS | CRYSTAL | OLEANDER | RUSHES => {
+                        (0.05, |i| BUSH_FOOT * i[4] as f64)
+                    }
                     _ => panic!("kind {k}: say here how it stands on the ground"),
                 };
                 (k, sunk, foot)
@@ -5187,10 +5455,14 @@ mod tests {
                             "{id}: kind {kind} on a {slope:.2} slope"
                         );
                         if let Some(level) = g.water_level {
-                            assert!(
-                                ground(x, z) >= level + 0.6 - 1e-6,
-                                "{id}: kind {kind} in water"
-                            );
+                            // Reeds stand in the shallows, half out of them
+                            // or more.
+                            let least = if kind == RUSHES {
+                                level - 0.5 * inst[5] as f64
+                            } else {
+                                level + 0.6
+                            };
+                            assert!(ground(x, z) >= least - 1e-3, "{id}: kind {kind} in water");
                         }
                         let smp = g.sample(x, z);
                         if kind == BALE {

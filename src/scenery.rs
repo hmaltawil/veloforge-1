@@ -167,6 +167,10 @@ pub enum Planting {
     /// avenues along stretches of road, black pines along the lake shore,
     /// tea fields on gentle slopes; open land left open.
     Japanese,
+    /// An alpine lake in early autumn: natural woods, the broadleaves turned
+    /// gold and red among the pines; avenues of lindens; willows, birches
+    /// and reeds along the shore.
+    Lakeside,
     /// Farmland (`gfx/terrain/farmland.rs`): crops up to the roadside, woods
     /// in copses, hedges with trees in them along the fields, poplar
     /// avenues, flocks and herds, windmills and villages.
@@ -400,12 +404,13 @@ const LAKE: Spec = Spec {
         bales: 0.35,
     },
     buildings: Buildings::Farms,
-    planting: Planting::Natural,
+    planting: Planting::Lakeside,
     look: Look {
-        sky_top: [48, 118, 208],
-        sky_horizon: [186, 212, 234],
-        sun: [1.1, 1.01, 0.88],
-        fog: 0.0011,
+        // Clear autumn air, the ranges sharp across the water.
+        sky_top: [34, 98, 198],
+        sky_horizon: [150, 192, 234],
+        sun: [1.16, 1.02, 0.84],
+        fog: 0.00045,
         grass: [
             [0.032, 0.09, 0.024],
             [0.07, 0.15, 0.04],
