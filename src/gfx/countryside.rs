@@ -459,7 +459,7 @@ pub fn windmill() -> Mesh {
         board(0.0, 10.2, -0.16, 0.16, 0.1, TIMBER);
         board(2.0, 9.8, 0.16, 1.25, 0.0, canvas);
         board(2.0, 9.9, 1.75, 1.87, 0.03, wood);
-        board(2.0, 9.9, 1.2, 1.3, 0.05, wood);
+        board(2.0, 9.9, 1.2, 1.3, 0.07, wood);
         for i in 0..9 {
             let u = 2.0 + 0.975 * i as f32;
             board(u, u + 0.1, -0.5, 1.87, 0.06, wood);

@@ -239,7 +239,7 @@ impl Mesh {
     pub(super) fn bench(&mut self, side: Side, u: f32, d: f32) {
         let wood = [0.33, 0.2, 0.1];
         self.block(side, u - 0.8, u + 0.8, 0.42, 0.5, d + 0.12, d + 0.55, wood);
-        self.block(side, u - 0.8, u + 0.8, 0.6, 0.95, d + 0.1, d + 0.17, wood);
+        self.block(side, u - 0.8, u + 0.8, 0.6, 0.95, d + 0.1, d + 0.185, wood);
         for x in [u - 0.7, u + 0.62] {
             self.block(
                 side,
@@ -330,16 +330,24 @@ impl Mesh {
         let frame = [0.55, 0.08, 0.06];
         let dd = d + 0.3;
         let r = 0.34;
-        // Each wheel a ring of short strips, both faces.
+        // Each wheel a ring of short strips, both faces, the back one a
+        // little behind the front one.
+        let thick = 0.012;
         for c in [u - 0.52, u + 0.52] {
             for k in 0..14 {
                 let a0 = k as f32 / 14.0 * std::f32::consts::TAU;
                 let a1 = (k + 1) as f32 / 14.0 * std::f32::consts::TAU;
-                let ring = |a: f32, rr: f32| at(side, c + a.cos() * rr, r + a.sin() * rr, dd);
-                let (p0, p1) = (ring(a0, r), ring(a1, r));
-                let (q1, q0) = (ring(a1, r - 0.05), ring(a0, r - 0.05));
-                self.quad(p0, p1, q1, q0, tyre);
-                self.quad(p0, q0, q1, p1, tyre);
+                for back in [0.0, thick] {
+                    let ring =
+                        |a: f32, rr: f32| at(side, c + a.cos() * rr, r + a.sin() * rr, dd - back);
+                    let (p0, p1) = (ring(a0, r), ring(a1, r));
+                    let (q1, q0) = (ring(a1, r - 0.05), ring(a0, r - 0.05));
+                    if back == 0.0 {
+                        self.quad(p0, p1, q1, q0, tyre);
+                    } else {
+                        self.quad(p0, q0, q1, p1, tyre);
+                    }
+                }
             }
         }
         // The frame: tubes as strips between joints, both faces.
@@ -350,11 +358,16 @@ impl Mesh {
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
             let l = (dx * dx + dy * dy).sqrt().max(1e-4);
             let (nx, ny) = (-dy / l * w, dx / l * w);
-            let p = |x: f32, y: f32| at(side, x, y, dd + 0.01);
-            let (p0, p1) = (p(a.0 - nx, a.1 - ny), p(b.0 - nx, b.1 - ny));
-            let (p2, p3) = (p(b.0 + nx, b.1 + ny), p(a.0 + nx, a.1 + ny));
-            m.quad(p0, p1, p2, p3, col);
-            m.quad(p0, p3, p2, p1, col);
+            for back in [0.0, 2.0 * thick + 0.01] {
+                let p = |x: f32, y: f32| at(side, x, y, dd + 0.01 - back);
+                let (p0, p1) = (p(a.0 - nx, a.1 - ny), p(b.0 - nx, b.1 - ny));
+                let (p2, p3) = (p(b.0 + nx, b.1 + ny), p(a.0 + nx, a.1 + ny));
+                if back == 0.0 {
+                    m.quad(p0, p1, p2, p3, col);
+                } else {
+                    m.quad(p0, p3, p2, p1, col);
+                }
+            }
         };
         for (a, b) in [
             (rear, crank),
@@ -396,12 +409,16 @@ impl Mesh {
     pub(super) fn front_garden(&mut self, len: f32, d: f32, deep: f32, door: f32) {
         let white = [0.66, 0.65, 0.6];
         let (x0, x1, z) = (-len / 2.0 - 0.6, len / 2.0 + 0.6, d + deep);
-        // A picket: a thin board, both faces, between the ground and `h`.
+        // A picket: a thin board between the ground and `h`, its back face
+        // a finger's breadth behind its front one (in the same place, the
+        // two would flicker through each other).
         let picket = |m: &mut Mesh, a: V3, b: V3, h: f32| {
             let (p0, p1) = ([a[0], 0.0, a[2]], [b[0], 0.0, b[2]]);
-            let (q0, q1) = ([a[0], h, a[2]], [b[0], h, b[2]]);
-            m.quad(p0, p1, q1, q0, white);
-            m.quad(p1, p0, q0, q1, white);
+            let up = [0.0, h, 0.0];
+            m.quad(p0, p1, add(p1, up), add(p0, up), white);
+            let back = scale(norm(cross(sub(p1, p0), up)), -0.015);
+            let (p0, p1) = (add(p0, back), add(p1, back));
+            m.quad(p1, p0, add(p0, up), add(p1, up), white);
         };
         let gate = (door - 0.6, door + 0.6);
         // Along the front, with a gap for the gate.
@@ -421,7 +438,9 @@ impl Mesh {
         for sx in [x0, x1] {
             let mut zz = d + 0.4;
             while zz < z {
-                picket(self, [sx, 0.0, zz], [sx, 0.0, zz + 0.1], 0.95);
+                // (Just clear of the rails' outer faces.)
+                let px = sx + 0.01;
+                picket(self, [px, 0.0, zz], [px, 0.0, zz + 0.1], 0.95);
                 zz += 0.32;
             }
         }
@@ -523,7 +542,9 @@ impl Mesh {
             let top = [x, 2.4, z];
             let e = |a: f32| [x + a.cos() * 1.3, 1.95, z + a.sin() * 1.3];
             self.tri(top, e(a1), e(a0), col);
-            self.tri(top, e(a0), e(a1), scale(col, 0.7));
+            // Its underside, just below.
+            let down = |p: V3| [p[0], p[1] - 0.015, p[2]];
+            self.tri(down(top), down(e(a0)), down(e(a1)), scale(col, 0.7));
         }
     }
 
@@ -617,10 +638,10 @@ impl Mesh {
                 }
             }
         }
-        // The ridge cap.
+        // The ridge cap, its ends just proud of the verge boards.
         self.cuboid(
-            [-ex, ridge + t - 0.05, -0.16],
-            [ex, ridge + t + 0.12, 0.16],
+            [-ex - 0.015, ridge + t - 0.05, -0.16],
+            [ex + 0.015, ridge + t + 0.12, 0.16],
             scale(roof, 0.8),
         );
     }

@@ -52,6 +52,9 @@ with `--demo --workout`).
 `VELOFORGE_DATA=<dir>` points the app at another data folder (a
 `state.json` there selects the route, e.g. `settings.route_id`).
 
+`VELOFORGE_DEPTH=24` goes back to the older, coarser depth (to compare
+flicker or speed; the log in Devices says which is used).
+
 In a cloud session there is no GPU: screenshots under Xvfb (software GL)
 show what is drawn but their timings mean nothing. Ask the owner to run
 `--bench 60` for real numbers.
@@ -278,6 +281,12 @@ the Release workflow run and look again a few minutes later.
   `tools/figures/grips.py`).
   The models are made by the Python scripts in `tools/figures` (see its
   README; it renders them in Blender too): change those, not the files
+- Flicker (z-fighting): depth is floating point and reversed where the card
+  can (`DeepDepth` in `src/gfx/mod.rs`), so layers stay apart kilometres
+  off; macOS cannot, and keeps 24 bits. Shaders that read depth go through
+  `DEPTH_OF`. Two surfaces in exactly the same place still flicker on any
+  card: give both faces of a thin sheet a centimetre between them.
+  `src/gfx/overlaps.rs` tests every model for it
 - `src/gfx/preview.rs`: Settings' preview of your rider and bike on their
   own, under a studio light (`GpuWorld::draw_preview`)
 - `src/window.rs`: on Linux, a Wayland window or an X11 one through
