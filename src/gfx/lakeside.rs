@@ -1225,6 +1225,7 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
             }
             let p = route.at(d);
             out.push(Wonder {
+                keep: 0.0,
                 model: wonders::STREET_LAMPS,
                 at: [p.x, p.ele, p.z],
                 rot: -p.heading as f32,
@@ -1278,6 +1279,7 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
         });
         if let Some((at, x, z)) = spot {
             out.push(Wonder {
+                keep: 0.0,
                 model: wonders::CASTLE_ISLE,
                 at: [x, level, z],
                 // The steps towards the road, a little turned.
@@ -1321,6 +1323,7 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
                 continue;
             }
             out.push(Wonder {
+                keep: 0.0,
                 model,
                 at: [x, level, z],
                 rot: if off > 0.0 {
@@ -1370,6 +1373,7 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
                     1.0
                 };
                 out.push(Wonder {
+                    keep: 0.0,
                     model,
                     at: [x, level, z],
                     rot: (rng.next() * TAU) as f32,

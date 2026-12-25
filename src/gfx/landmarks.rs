@@ -942,6 +942,7 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
             }
             let p = route.at(d);
             out.push(Wonder {
+                keep: 0.0,
                 model,
                 at: [p.x, p.ele, p.z],
                 rot: -p.heading as f32,
@@ -954,6 +955,7 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
         let mut stand = |model, d: f64, reach| {
             let p = route.at(d);
             out.push(Wonder {
+                keep: 0.0,
                 model,
                 at: [p.x, p.ele, p.z],
                 rot: -p.heading as f32,
@@ -991,6 +993,7 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
             }
             if let Some((at, x, z)) = spot {
                 out.push(Wonder {
+                    keep: 0.0,
                     model: wonders::GREAT_TORII,
                     at: [x, level + 0.4, z],
                     rot: (std::f64::consts::FRAC_PI_2 - route.at(at).heading) as f32,
@@ -1041,6 +1044,7 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
                         1.0
                     };
                     out.push(Wonder {
+                        keep: 0.0,
                         model,
                         at: [x, level, z],
                         rot: (rng.next() * TAU) as f32,
@@ -1097,6 +1101,7 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
         castles.push([at[0], at[2]]);
         let near = route.at(geo.nearest(at[0], at[2]).d);
         out.push(Wonder {
+            keep: 0.0,
             model: wonders::CASTLE,
             at: [at[0], at[1] - 1.0, at[2]],
             rot: (std::f64::consts::FRAC_PI_2 - near.heading) as f32 + 0.35,

@@ -208,7 +208,14 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/mod.rs`: the renderer (road ribbon, retaining walls, banners)
 - `src/gfx/mountains.rs`: the mountain ranges the land rises into far from
   the roads, and their mesh beyond the distant land (no GL: the Model Lab
-  builds it too)
+  builds it too). In Mountains they are pale rock towers (`dolomites`),
+  drawn on a mesh whose corners keep their places on the map (`lattice`):
+  one centred on the rider changes the shape of far peaks each time it is
+  rebuilt
+- `src/gfx/alpine.rs`: the Mountains scenery's models (larch, four
+  kinds of house, hay hut, cows); `hamlets` and `herds` in `terrain.rs`
+  place them. The houses' plaster, boards, logs, shingles, tiles and stone
+  are patterns worked out in `OBJECT_FS` (`house_stuff`)
 - `src/gfx/shaders.rs`, `mesh.rs`, `flora.rs`, `fields.rs`, `buildings.rs`,
   `lettering.rs`, `japanese.rs`: shaders and models (`japanese.rs`: the
   Japan scenery's trees, farmhouse, shrine gate, lantern and pagoda)
@@ -219,6 +226,11 @@ the Release workflow run and look again a few minutes later.
   the others get `#ifdef OTHERWORLD` parts. Its rings of light follow the
   pedals (`u_pulse`), so `VELOFORGE_STILL` pictures don't show them: use
   `--demo --km` (`--route halo` is its built-in route)
+- `src/gfx/otherlife.rs`: more of Otherworld, placed along the road by
+  `wonders.rs`: stone arches, willows of light, crystals, lake lilies and
+  the drifting jellies. The arches, rings and willows are drawn after the
+  water (`over_the_road`), so the lake never mirrors holes in their shape;
+  `--bench` counts them under "water". Its flower drifts are `OTHER_BLOOM`
 - `src/gfx/landmarks.rs`, `japan_shaders.rs`: the Japan scenery's great
   things, placed along the whole route (the gate in the lake, lanes of
   gates, cherry avenues, bamboo, castle, islands, boats, lanterns;
