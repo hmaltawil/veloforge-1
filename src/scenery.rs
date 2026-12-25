@@ -199,7 +199,7 @@ pub enum Buildings {
     /// stone lantern in the garden, small shrines with their gates, and
     /// now and then a temple's pagoda behind its gate.
     Japanese,
-    /// Mediterranean villages of painted houses about a church, stepping
+    /// Mediterranean villages of painted houses, stepping
     /// up from the sea, and a villa here and there between them.
     Riviera,
 }

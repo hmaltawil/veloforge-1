@@ -161,6 +161,8 @@ pub type Finished = (usize, f32, f32, Option<f32>);
 /// Times segments as the ride goes along.
 #[derive(Debug, Default)]
 pub struct Tracker {
+    /// The route ridden: another's segments are not these.
+    route: String,
     prev: Option<(f64, f64)>,
     open: Vec<Open>,
 }
@@ -179,11 +181,14 @@ impl Tracker {
             .map(|o| (o.seg, pos - o.pos0, t - o.t0))
     }
 
-    /// Move to `pos` metres along the route (not wrapped) at ride time `t`
-    /// seconds, riding at `power` watts and `hr` bpm. Returns the segments
-    /// finished on the way.
+    /// Move to `pos` metres along the route with the id `route` (not
+    /// wrapped) at ride time `t` seconds, riding at `power` watts and `hr`
+    /// bpm. Returns the segments finished on the way. A route changed in the
+    /// middle of a ride starts afresh.
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
+        route: &str,
         segs: &[Segment],
         length: f64,
         pos: f64,
@@ -191,6 +196,12 @@ impl Tracker {
         power: f32,
         hr: Option<f32>,
     ) -> Vec<Finished> {
+        if self.route != route {
+            *self = Tracker {
+                route: route.to_string(),
+                ..Tracker::default()
+            };
+        }
         // A ride starting exactly on a start line starts that segment.
         let (t_prev, p_prev) = self.prev.unwrap_or((t, pos - 1e-3));
         self.prev = Some((t, pos));
@@ -317,7 +328,7 @@ mod tests {
         let mut pos = START_LINE;
         let mut clock = 0.0;
         while pos < START_LINE + to {
-            out.extend(t.update(segs, len, pos, clock, 200.0, Some(150.0)));
+            out.extend(t.update("a", segs, len, pos, clock, 200.0, Some(150.0)));
             pos += 0.5;
             clock += 0.1;
         }
@@ -353,12 +364,35 @@ mod tests {
     fn jumps_abandon_open_segments() {
         let segs = vec![climb(100.0, 600.0)];
         let mut t = Tracker::default();
-        t.update(&segs, 1000.0, 90.0, 0.0, 200.0, None);
-        t.update(&segs, 1000.0, 110.0, 4.0, 200.0, None);
+        t.update("a", &segs, 1000.0, 90.0, 0.0, 200.0, None);
+        t.update("a", &segs, 1000.0, 110.0, 4.0, 200.0, None);
         assert!(t.current(&segs).is_some());
         // Teleported: nothing is credited.
-        assert!(t.update(&segs, 1000.0, 5000.0, 5.0, 200.0, None).is_empty());
+        assert!(t
+            .update("a", &segs, 1000.0, 5000.0, 5.0, 200.0, None)
+            .is_empty());
         assert!(t.current(&segs).is_none());
+    }
+
+    #[test]
+    fn changing_the_route_starts_afresh() {
+        let mut t = Tracker::default();
+        let old = [climb(50.0, 900.0), climb(100.0, 1000.0)];
+        for i in 0..40 {
+            let (at, pos) = (i as f64, i as f64 * 5.0);
+            assert!(t.update("a", &old, 5000.0, pos, at, 200.0, None).is_empty());
+        }
+        assert!(t.current(&old).is_some());
+        // Another route, with fewer segments than were open: neither timed
+        // from the old route's start nor looked up in the new one's list.
+        let new = [climb(150.0, 210.0)];
+        for i in 40..60 {
+            let (at, pos) = (i as f64, i as f64 * 5.0);
+            assert!(t.update("b", &new, 5000.0, pos, at, 200.0, None).is_empty());
+        }
+        assert!(t
+            .update("c", &[], 5000.0, 305.0, 61.0, 200.0, None)
+            .is_empty());
     }
 
     #[test]

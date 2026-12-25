@@ -253,24 +253,23 @@ impl GlState {
             }
             self.take_figures(gl);
             if !self.programs.contains_key("preview_figure") {
-                if let Err(e) = self
-                    .compile(
-                        gl,
-                        "preview_figure",
-                        &[shaders::FIGURE_VS],
-                        &[STUDIO, shaders::FIGURE_FS],
-                        &FIGURE_ATTRIBS,
-                    )
-                    .and_then(|_| {
-                        self.compile(
-                            gl,
-                            "preview_copy",
-                            &[PREVIEW_COPY_VS],
-                            &[PREVIEW_COPY_FS],
-                            &[],
-                        )
-                    })
-                {
+                let sources = [
+                    Source {
+                        name: "preview_figure",
+                        vs: shaders::FIGURE_VS.into(),
+                        fs: [STUDIO, shaders::FIGURE_FS].concat(),
+                        attribs: &FIGURE_ATTRIBS,
+                        captured: &[],
+                    },
+                    Source {
+                        name: "preview_copy",
+                        vs: PREVIEW_COPY_VS.into(),
+                        fs: PREVIEW_COPY_FS.into(),
+                        attribs: &[],
+                        captured: &[],
+                    },
+                ];
+                if let Err(e) = sources.iter().try_for_each(|s| self.compile(gl, s)) {
                     self.error = Some(e);
                     return;
                 }

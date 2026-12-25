@@ -9,6 +9,7 @@ use super::otherworld as ow;
 use super::riviera;
 use super::terrain::{Near, RouteGeo};
 use super::{lake_houses, lakeside, landmarks};
+use crate::route::Route;
 use std::f64::consts::TAU;
 
 /// The models, each a number: islands and spires in `SHAPES` shapes, each
@@ -252,7 +253,7 @@ impl Rng {
 /// How far along `route` the rings over the road are: a kilometre and a half
 /// or so apart, the first soon after the start, where the road runs straight
 /// and level enough.
-pub fn gates(route: &crate::route::Route) -> Vec<f64> {
+pub fn gates(route: &Route) -> Vec<f64> {
     let mut rng = Rng::new(3, 9, route.seed);
     let mut out = Vec::new();
     let mut d = 420.0;
@@ -467,13 +468,7 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
 fn beside_the_road(geo: &RouteGeo, water_side: f64, out: &mut Vec<Wonder>) {
     let route = &geo.route;
     let seed = route.seed;
-    let beside = |d: f64, lateral: f64| {
-        let p = route.at(d);
-        (
-            p.x + lateral * p.heading.cos(),
-            p.z - lateral * p.heading.sin(),
-        )
-    };
+    let beside = |d: f64, lateral: f64| beside(route, d, 1.0, lateral);
     let gates = gates(route);
     // Away from the rings, from the kilometres' lettering in the air, and
     // from the start and finish.
@@ -663,8 +658,108 @@ fn level_or(geo: &RouteGeo, h: f64) -> f64 {
     geo.water_level.unwrap_or(h)
 }
 
-fn wrap(a: f64) -> f64 {
+/// An angle as the turn it is, from -pi to pi.
+pub(super) fn wrap(a: f64) -> f64 {
     (a + std::f64::consts::PI).rem_euclid(TAU) - std::f64::consts::PI
+}
+
+/// The spot `off` metres to the side `side` of the road at `d`.
+pub(super) fn beside(route: &Route, d: f64, side: f64, off: f64) -> (f64, f64) {
+    let p = route.at(d);
+    (
+        p.x + side * off * p.heading.cos(),
+        p.z - side * off * p.heading.sin(),
+    )
+}
+
+/// Whether `d` is within a few metres of a kilometre's gate.
+pub(super) fn at_a_km(d: f64) -> bool {
+    (d / 1000.0 - (d / 1000.0).round()).abs() < 0.012
+}
+
+/// `model` over the road at `d`, square to it.
+pub(super) fn across(route: &Route, model: usize, d: f64, reach: f32) -> Wonder {
+    let p = route.at(d);
+    Wonder {
+        model,
+        at: [p.x, p.ele, p.z],
+        rot: -p.heading as f32,
+        scale: [1.0; 2],
+        reach,
+        keep: 0.0,
+    }
+}
+
+/// Things out on the water, at most one to each square of it.
+pub(super) struct Adrift {
+    pub model: usize,
+    /// How wide the squares are, and the share of them with one.
+    pub size: f64,
+    pub share: f64,
+    /// How far from the road they are, least and most.
+    pub near: f64,
+    pub far: f64,
+    pub reach: f32,
+    /// How big they are: at least, and by how much more at most.
+    pub scale: (f32, f32),
+    /// Where the numbers they are placed by start.
+    pub seed: u64,
+}
+
+impl Adrift {
+    /// Set them on the lake by `side` of the road, its level `level`,
+    /// wherever `clear` (given what stands already, and the spot) allows.
+    pub fn set(
+        &self,
+        geo: &RouteGeo,
+        (side, level): (f64, f64),
+        out: &mut Vec<Wonder>,
+        clear: impl Fn(&[Wonder], f64, f64) -> bool,
+    ) {
+        let (route, size) = (&geo.route, self.size);
+        let mut seen = std::collections::HashSet::new();
+        let mut d = 0.0;
+        while d < route.length {
+            let mut off = self.near;
+            while off < self.far {
+                let (x, z) = beside(route, d, side, off);
+                let cell = ((x / size).floor() as i64, (z / size).floor() as i64);
+                off += size * 0.5;
+                if !seen.insert(cell) {
+                    continue;
+                }
+                let mut rng = Rng::new(cell.0, cell.1, self.seed + self.model as u64);
+                if rng.next() > self.share {
+                    continue;
+                }
+                let x = (cell.0 as f64 + 0.15 + 0.7 * rng.next()) * size;
+                let z = (cell.1 as f64 + 0.15 + 0.7 * rng.next()) * size;
+                let dist = geo.nearest(x, z).dist;
+                if dist < self.near
+                    || dist > self.far + size
+                    || !geo.sample(x, z).water
+                    || !clear(out, x, z)
+                {
+                    continue;
+                }
+                let (least, more) = self.scale;
+                let s = if more > 0.0 {
+                    least + more * rng.next() as f32
+                } else {
+                    least
+                };
+                out.push(Wonder {
+                    model: self.model,
+                    at: [x, level, z],
+                    rot: (rng.next() * TAU) as f32,
+                    scale: [s; 2],
+                    reach: self.reach * s,
+                    keep: 0.0,
+                });
+            }
+            d += 60.0;
+        }
+    }
 }
 
 /// Whether (`x`, `z`) is inside the loop through `pts`.

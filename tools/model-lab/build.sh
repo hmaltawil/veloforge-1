@@ -9,6 +9,7 @@ cd "$here"
 rustup target add wasm32-unknown-unknown >/dev/null 2>&1 || true
 now_cfg=""
 if [ -f "$here/../../src/gfx/buildings.rs" ]; then now_cfg="--cfg lab_buildings"; fi
+if [ -f "$here/../../src/gfx/village.rs" ]; then now_cfg="$now_cfg --cfg lab_village"; fi
 if grep -q "pub fn oak" "$here/../../src/gfx/mesh.rs"; then now_cfg="$now_cfg --cfg lab_oak"; fi
 if [ -f "$here/../../src/gfx/fields.rs" ]; then now_cfg="$now_cfg --cfg lab_fields"; fi
 if [ -f "$here/../../src/gfx/mountains.rs" ]; then now_cfg="$now_cfg --cfg lab_mountains"; fi
@@ -28,7 +29,7 @@ for f in math mesh impostor fields; do
         || cp "$here/../../src/gfx/$f.rs" "$base_dir/src/gfx/$f.rs"
 done
 # Farm buildings, mountains and the hands' holds, in releases that have them.
-for f in buildings mountains hands; do
+for f in buildings village mountains hands; do
     git -C "$here" show "main:src/gfx/$f.rs" >"$base_dir/src/gfx/$f.rs" 2>/dev/null \
         || rm -f "$base_dir/src/gfx/$f.rs"
 done
@@ -38,6 +39,7 @@ cp "$here/../../rust-toolchain.toml" "$base_dir/"   # the same Rust as this buil
 base_cfg=""
 if grep -q "pub fn broadleaf_mid" "$base_dir/src/gfx/mesh.rs"; then base_cfg="--cfg lab_mid"; fi
 if [ -f "$base_dir/src/gfx/buildings.rs" ]; then base_cfg="$base_cfg --cfg lab_buildings"; fi
+if [ -f "$base_dir/src/gfx/village.rs" ]; then base_cfg="$base_cfg --cfg lab_village"; fi
 if grep -q "pub fn oak" "$base_dir/src/gfx/mesh.rs"; then base_cfg="$base_cfg --cfg lab_oak"; fi
 if git -C "$here" cat-file -e main:src/gfx/fields.rs 2>/dev/null; then base_cfg="$base_cfg --cfg lab_fields"; fi
 if [ -f "$base_dir/src/gfx/mountains.rs" ]; then base_cfg="$base_cfg --cfg lab_mountains"; fi

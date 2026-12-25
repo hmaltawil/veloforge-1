@@ -43,6 +43,10 @@ mod mesh;
 #[cfg(lab_mountains)]
 #[path = "../../../src/gfx/mountains.rs"]
 mod mountains;
+// The farmland's buildings (build.sh sets lab_village likewise).
+#[cfg(lab_village)]
+#[path = "../../../src/gfx/village.rs"]
+mod village;
 
 use math::*;
 use std::cell::RefCell;
@@ -240,8 +244,8 @@ pub extern "C" fn joints_ptr() -> *const f32 {
 }
 
 /// Build one of the scenery models: 0 pine, 1 broadleaf, 2 birch, 3 bush,
-/// 4 rock, 5 house, 6 far pine, 7 far broadleaf, 11 barn, 12 shed,
-/// 13 two-storey house, 14 oak, 15 maple, 16 a piece of stone wall,
+/// 4 rock, 5 cottage, 6 far pine, 7 far broadleaf, 11 barn, 12 cart lodge,
+/// 13 brick house, 14 oak, 15 maple, 16 a piece of stone wall,
 /// 17 a bale, 18 cherry, 19 Japanese maple, 20 Japanese cedar, 21 black
 /// pine, 22 thatched farmhouse, 23 shrine gate, 24 stone lantern, 25
 /// pagoda, 26 a row of tea. Returns
@@ -256,10 +260,8 @@ pub extern "C" fn model(kind: u32) -> u32 {
             2 => mesh::birch(),
             3 => mesh::bush(),
             4 => mesh::rock(),
-            #[cfg(lab_buildings)]
-            5 => buildings::farmhouse(),
-            #[cfg(not(lab_buildings))]
-            5 => mesh::house(),
+            #[cfg(lab_village)]
+            5 => village::cottage(),
             6 => mesh::pine_far(),
             7 => mesh::broadleaf_far(),
             // Middle-distance trees, which releases before 1.6.8 drew (build.sh
@@ -274,14 +276,12 @@ pub extern "C" fn model(kind: u32) -> u32 {
             8 => mesh::pine(),
             #[cfg(not(lab_mid))]
             9 => mesh::broadleaf(),
-            #[cfg(lab_buildings)]
-            11 => buildings::barn(),
-            #[cfg(lab_buildings)]
-            12 => buildings::shed(),
-            #[cfg(lab_buildings)]
-            13 => buildings::townhouse(),
-            #[cfg(not(lab_buildings))]
-            11..=13 => mesh::house(),
+            #[cfg(lab_village)]
+            11 => village::great_barn(),
+            #[cfg(lab_village)]
+            12 => village::cart_lodge(),
+            #[cfg(lab_village)]
+            13 => village::brick_house(),
             #[cfg(lab_oak)]
             14 => mesh::oak(),
             #[cfg(lab_oak)]

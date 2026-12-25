@@ -16,7 +16,7 @@ use super::mesh::{
     MAT_LEAF, MAT_MATT, MAT_SHINGLES, MAT_WINDOW, VERTEX_STRIDE,
 };
 use super::terrain::{self, RouteGeo};
-use super::wonders::{self, Rng, Wonder};
+use super::wonders::{self, across, at_a_km, beside, Adrift, Rng, Wonder};
 use crate::route::Route;
 use std::f64::consts::TAU;
 
@@ -1220,30 +1220,15 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
         for k in 0..n {
             let d = s.from + (k as f64 + 0.5) * 44.0;
             // Not at a kilometre's gate.
-            if (d / 1000.0 - (d / 1000.0).round()).abs() < 0.012 {
-                continue;
+            if !at_a_km(d) {
+                out.push(across(route, wonders::STREET_LAMPS, d, 6.5));
             }
-            let p = route.at(d);
-            out.push(Wonder {
-                keep: 0.0,
-                model: wonders::STREET_LAMPS,
-                at: [p.x, p.ele, p.z],
-                rot: -p.heading as f32,
-                scale: [1.0; 2],
-                reach: 6.5,
-            });
         }
     }
     let Some(level) = geo.water_level else {
         return out;
     };
-    let beside = |d: f64, off: f64| {
-        let p = route.at(d);
-        (
-            p.x + side * off * p.heading.cos(),
-            p.z - side * off * p.heading.sin(),
-        )
-    };
+    let beside = |d: f64, off: f64| beside(route, d, side, off);
     let wet = |d: f64, off: f64| {
         let (x, z) = beside(d, off);
         geo.sample(x, z).water
@@ -1342,47 +1327,23 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
         (wonders::SAILBOAT, 300.0, 0.34, 90.0, 1500.0, 10.0, 30.0),
         (wonders::ROWBOAT, 230.0, 0.3, 45.0, 500.0, 3.0, 12.0),
     ] {
-        let mut seen = std::collections::HashSet::new();
-        let mut d = 0.0;
-        while d < route.length {
-            let mut off = near;
-            while off < far {
-                let (x, z) = beside(d, off);
-                let cell = ((x / size).floor() as i64, (z / size).floor() as i64);
-                off += size * 0.5;
-                if !seen.insert(cell) {
-                    continue;
-                }
-                let mut rng = Rng::new(cell.0, cell.1, seed + 670 + model as u64);
-                if rng.next() > share {
-                    continue;
-                }
-                let x = (cell.0 as f64 + 0.15 + 0.7 * rng.next()) * size;
-                let z = (cell.1 as f64 + 0.15 + 0.7 * rng.next()) * size;
-                let dist = geo.nearest(x, z).dist;
-                if dist < near
-                    || dist > far + size
-                    || !geo.sample(x, z).water
-                    || !clear(&out, x, z, apart)
-                {
-                    continue;
-                }
-                let s = if model == wonders::WOOD_ISLE {
-                    0.8 + 0.9 * rng.next() as f32
-                } else {
-                    1.0
-                };
-                out.push(Wonder {
-                    keep: 0.0,
-                    model,
-                    at: [x, level, z],
-                    rot: (rng.next() * TAU) as f32,
-                    scale: [s; 2],
-                    reach: reach * s,
-                });
-            }
-            d += 60.0;
-        }
+        let scale = match model {
+            wonders::WOOD_ISLE => (0.8, 0.9),
+            _ => (1.0, 0.0),
+        };
+        let adrift = Adrift {
+            model,
+            size,
+            share,
+            near,
+            far,
+            reach,
+            scale,
+            seed: seed + 670,
+        };
+        adrift.set(geo, (side, level), &mut out, |out, x, z| {
+            clear(out, x, z, apart)
+        });
     }
     out
 }

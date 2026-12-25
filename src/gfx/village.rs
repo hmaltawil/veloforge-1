@@ -4,8 +4,7 @@
 //! white cowls, the weatherboarded barn and the cart lodge. Their bricks,
 //! thatch, plaster and tiles are `house_stuff`'s.
 
-use super::alpine::gable_to_front;
-use super::buildings::{at, Side, Stuff, FOUNDATION};
+use super::buildings::{at, gable_to_front, Side, Stuff, FOUNDATION};
 use super::math::*;
 use super::mesh::{
     rnd, tinted, Crown, Mesh, MAT_BOARDS, MAT_BRICK, MAT_LEAF, MAT_MATT, MAT_PLASTER, MAT_RUBBLE,

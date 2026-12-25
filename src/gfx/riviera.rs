@@ -1,8 +1,8 @@
 //! What stands along a Mediterranean coast road (the Coast scenery): the
 //! umbrella pines, cypresses, olives, palms and oleanders, the painted
-//! houses of its villages and their church, the low white parapet over the
-//! sea, parasols on the beaches, and what is seen across the water: the
-//! lighthouse, stacks and an arch of white limestone, and boats.
+//! houses of its villages, the low white parapet over the sea, parasols on
+//! the beaches, and what is seen across the water: the lighthouse, stacks
+//! and an arch of white limestone, and boats.
 //!
 //! Trees and bushes are one unit high; the rest is in metres, y up.
 //! Placed by `coast.rs`.
@@ -1179,159 +1179,6 @@ fn flowerpot(m: &mut Mesh, u: f32, d: f32, seed: u32, far: bool) {
     }
 }
 
-/// The village church: a plain whitewashed nave with a round window, and
-/// beside it a square bell tower, open at the bells, under a tiled cap.
-pub fn church() -> Mesh {
-    let mut m = Mesh::default();
-    let wash = [0.7, 0.64, 0.52];
-    let trim = [0.72, 0.7, 0.64];
-    let (hx, hz, wall) = (4.2, 8.0, 7.2);
-    m.cuboid(
-        [-hx - 0.1, -FOOTING, -hz - 0.1],
-        [hx + 0.1, 0.5, hz + 0.1],
-        [0.38, 0.34, 0.28],
-    );
-    m.mat = MAT_COAST_PLASTER;
-    m.cuboid([-hx, 0.5, -hz], [hx, wall, hz], wash);
-    m.mat = MAT_MATT;
-    // The gabled front, taller than the roof behind it.
-    let front = hz + 0.02;
-    m.block(
-        Side::Front,
-        -hx - 0.15,
-        hx + 0.15,
-        wall - 0.1,
-        wall + 0.12,
-        hz - 0.3,
-        front + 0.12,
-        trim,
-    );
-    m.tri(
-        [-hx, wall + 0.1, front],
-        [hx, wall + 0.1, front],
-        [0.0, wall + 2.7, front],
-        wash,
-    );
-    for (s, x) in [(1.0f32, hx + 0.5), (-1.0, -hx - 0.5)] {
-        for k in 0..6 {
-            let at = |k: usize| {
-                let t = k as f32 / 6.0;
-                [x * (1.0 - t), wall - 0.15 + 2.75 * t]
-            };
-            let (a, b) = (at(k), at(k + 1));
-            let c = scale(TERRACOTTA, 0.85 + 0.3 * rnd(361, k as u32, s as i32 as u32));
-            m.mat = MAT_COAST_TILES;
-            m.quad(
-                [a[0], a[1], -hz - 0.3],
-                [a[0], a[1], hz + 0.1],
-                [b[0], b[1], hz + 0.1],
-                [b[0], b[1], -hz - 0.3],
-                c,
-            );
-            m.mat = MAT_MATT;
-        }
-    }
-    m.tri(
-        [-hx, wall, -hz],
-        [hx, wall, -hz],
-        [0.0, wall + 2.6, -hz],
-        wash,
-    );
-    m.door(Side::Front, 0.0, 1.9, 3.3, front, [0.16, 0.08, 0.05], false);
-    m.mat = MAT_WINDOW;
-    m.disc(
-        [0.0, 5.6, front + 0.09],
-        0.75,
-        [0.0, 0.0, 1.0],
-        14,
-        [0.05, 0.06, 0.1],
-    );
-    m.mat = MAT_MATT;
-    m.disc([0.0, 5.6, front + 0.05], 0.98, [0.0, 0.0, 1.0], 14, trim);
-    for side in [Side::East, Side::West] {
-        for u in [-5.0f32, -1.7, 1.7, 5.0] {
-            m.mat = MAT_WINDOW;
-            m.panel(
-                side,
-                u - 0.4,
-                u + 0.4,
-                2.8,
-                5.0,
-                hx + 0.05,
-                buildings::GLASS,
-            );
-            m.mat = MAT_MATT;
-        }
-    }
-    // The bell tower.
-    let (tx, tz, t) = (hx + 1.9, hz - 2.4, 1.75);
-    let body = |m: &mut Mesh, y0: f32, y1: f32, r: f32, c: V3| {
-        m.cuboid([tx - r, y0, tz - r], [tx + r, y1, tz + r], c);
-    };
-    m.mat = MAT_COAST_PLASTER;
-    body(&mut m, -FOOTING, 13.0, t, wash);
-    m.mat = MAT_MATT;
-    for y in [4.4f32, 8.8, 13.0] {
-        body(&mut m, y, y + 0.28, t + 0.16, trim);
-    }
-    for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-        let (x, z) = (tx + sx * (t - 0.32), tz + sz * (t - 0.32));
-        m.cuboid(
-            [x - 0.32, 13.28, z - 0.32],
-            [x + 0.32, 16.2, z + 0.32],
-            wash,
-        );
-    }
-    body(&mut m, 16.2, 16.55, t + 0.18, trim);
-    m.tube(
-        [tx, 14.0, tz],
-        [tx, 15.3, tz],
-        0.62,
-        0.3,
-        9,
-        [0.2, 0.13, 0.05],
-    );
-    let apex = [tx, 19.4, tz];
-    let r = t + 0.25;
-    let c = [
-        [tx - r, 16.55, tz + r],
-        [tx + r, 16.55, tz + r],
-        [tx + r, 16.55, tz - r],
-        [tx - r, 16.55, tz - r],
-    ];
-    m.mat = MAT_COAST_TILES;
-    for k in 0..4 {
-        m.tri(
-            c[k],
-            c[(k + 1) % 4],
-            apex,
-            scale(TERRACOTTA, 0.9 + 0.1 * (k % 2) as f32),
-        );
-    }
-    m.mat = MAT_MATT;
-    m.cuboid(
-        [tx - 0.05, 19.3, tz - 0.05],
-        [tx + 0.05, 20.7, tz + 0.05],
-        [0.05, 0.05, 0.05],
-    );
-    m.cuboid(
-        [tx - 0.36, 20.1, tz - 0.05],
-        [tx + 0.36, 20.2, tz + 0.05],
-        [0.05, 0.05, 0.05],
-    );
-    // Its face lit from below after dark.
-    m.mat = MAT_LAMP;
-    for x in [-hx + 0.3, hx - 0.3] {
-        m.cuboid(
-            [x - 0.1, 2.6, front + 0.05],
-            [x + 0.1, 2.95, front + 0.25],
-            [0.3, 0.2, 0.1],
-        );
-    }
-    m.mat = MAT_MATT;
-    m
-}
-
 /// A piece of the villages' raised pavement along the road, `WALL_PIECE`
 /// long: its kerb of pale granite at z = 0, a bollard, and its flagstones
 /// behind (+z), `PAVEMENT` wide. y = 0 is the road's edge.
@@ -2115,7 +1962,7 @@ pub fn lighthouse() -> Mesh {
         }
         house.bench(side, 0.0, 2.6);
     }
-    m.append(&house, [-10.8, 0.0, 0.0], 0.0);
+    m.place(&house, [-10.8, 0.0, 0.0], 1.0);
     m
 }
 
@@ -2489,7 +2336,7 @@ pub fn jetty() -> Mesh {
     );
     let lamp = street_lamp();
     for z in [7.0, 19.0] {
-        m.append(&lamp, [-1.6, 1.5, z], 0.0);
+        m.place(&lamp, [-1.6, 1.5, z], 1.0);
     }
     m
 }
@@ -2511,19 +2358,4 @@ pub fn beams() -> Mesh {
         });
     }
     m
-}
-
-impl Mesh {
-    /// `other` moved to `at` and turned by `a` about the y axis.
-    fn append(&mut self, other: &Mesh, at: V3, a: f32) {
-        let (s, c) = a.sin_cos();
-        for v in other.v.chunks(VERTEX_STRIDE) {
-            let turn = |x: f32, z: f32| (c * x + s * z, -s * x + c * z);
-            let (x, z) = turn(v[0], v[2]);
-            let (nx, nz) = turn(v[3], v[5]);
-            self.v
-                .extend_from_slice(&[x + at[0], v[1] + at[1], z + at[2], nx, v[4], nz]);
-            self.v.extend_from_slice(&v[6..VERTEX_STRIDE]);
-        }
-    }
 }

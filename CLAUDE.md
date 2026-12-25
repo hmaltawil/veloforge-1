@@ -206,6 +206,11 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/terrain.rs`: land, road bed, placement of trees and objects,
   each kind of object (`OBJECTS`), terrain windows built off the UI thread
 - `src/gfx/mod.rs`: the renderer (road ribbon, retaining walls, banners)
+  Every shader program of every scenery is in one list there, `programs`:
+  add a new shader part to it once. The test
+  `every_scenery_has_the_parts_its_shaders_use` finds a part left out,
+  which on a rider's screen would mean the simple 3D view. A tree's distant
+  pictures are made only for the kinds the ride passes (`picture_trees`)
 - `src/gfx/mountains.rs`: the mountain ranges the land rises into far from
   the roads, and their mesh beyond the distant land (no GL: the Model Lab
   builds it too). In Mountains they are pale rock towers (`dolomites`),
@@ -228,7 +233,7 @@ the Release workflow run and look again a few minutes later.
   buildings are land with a forest of -1, which keeps the crops off
 - `src/gfx/coast.rs`, `riviera.rs`: the Coast scenery. `coast.rs` lays out
   its shore for the whole route (capes, islets, villages) and moves its
-  boats; `riviera.rs` is its models (villas, street, church, palms, pines,
+  boats; `riviera.rs` is its models (villas, street, palms, pines,
   lighthouse, sea stacks, arch, boats), their plaster, tiles, shutters and
   stone textured by `OBJECT_FS` (`MAT_COAST_PLASTER` and its kind in `mesh.rs`).
   Its villages are paved where the land's forest is below nought. Its great things are placed by
