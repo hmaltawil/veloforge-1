@@ -233,7 +233,7 @@ the Release workflow run and look again a few minutes later.
   buildings are land with a forest of -1, which keeps the crops off
 - `src/gfx/coast.rs`, `riviera.rs`: the Coast scenery. `coast.rs` lays out
   its shore for the whole route (capes, islets, villages) and moves its
-  boats; `riviera.rs` is its models (villas, street, church, palms, pines,
+  boats; `riviera.rs` is its models (villas, street, palms, pines,
   lighthouse, sea stacks, arch, boats), their plaster, tiles, shutters and
   stone textured by `OBJECT_FS` (`MAT_COAST_PLASTER` and its kind in `mesh.rs`).
   Its villages are paved where the land's forest is below nought. Its great things are placed by

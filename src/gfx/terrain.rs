@@ -50,7 +50,7 @@ impl From<(u32, u32, [f32; 3], [f32; 3])> for Tile {
 pub const INSTANCE_STRIDE: usize = 9;
 
 /// Kinds of scattered object, indexing [`TerrainData::instances`].
-pub const KINDS: usize = 74;
+pub const KINDS: usize = 73;
 pub const PINE: usize = 0;
 pub const BROADLEAF: usize = 1;
 pub const ROCK: usize = 2;
@@ -99,7 +99,7 @@ pub const PARASOL: usize = 44;
 pub const VILLA_TALL: usize = 45;
 pub const VILLA_WIDE: usize = 46;
 pub const VILLA_SMALL: usize = 47;
-pub const CHURCH: usize = 48;
+pub const OAST_HOUSE: usize = 48;
 pub const STREET_LAMP: usize = 49;
 pub const PAVEMENT: usize = 50;
 pub const ORANGE_TREE: usize = 51;
@@ -124,7 +124,6 @@ pub const COW: usize = 69;
 pub const WINDMILL: usize = 70;
 pub const OLD_POPLAR: usize = 71;
 pub const INN: usize = 72;
-pub const OAST_HOUSE: usize = 73;
 
 /// The farmland's houses.
 const FARM_HOUSES: [usize; 3] = [COTTAGE, BRICK_HOUSE, INN];
@@ -278,7 +277,7 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
         kind(Group::Building, BUILT, || riviera::villa(0)),
         kind(Group::Building, BUILT, || riviera::villa(1)),
         kind(Group::Building, BUILT, || riviera::villa(2)),
-        kind(Group::Building, Reach::Scaled(19.0), riviera::church),
+        kind(Group::Building, BUILT, village::oast_house),
         kind(Group::Building, Reach::Scaled(4.3), riviera::street_lamp),
         ObjectKind {
             group: Group::Still,
@@ -344,7 +343,6 @@ pub const OBJECTS: [ObjectKind; KINDS] = {
         kind(Group::Building, Reach::Scaled(24.0), countryside::windmill),
         kind(Group::Tree, Reach::Height, countryside::old_poplar),
         kind(Group::Building, BUILT, village::inn),
-        kind(Group::Building, BUILT, village::oast_house),
     ]
 };
 
@@ -2433,8 +2431,8 @@ impl RouteGeo {
 
     /// The Mediterranean coast's villages (`Coast::villages`), inside the
     /// square from (`x0`, `z0`), `size` across: painted houses in rows that
-    /// step up the land from the road, a church among them; and between the
-    /// villages a villa here and there.
+    /// step up the land from the road about a great one in their middle; and
+    /// between the villages a villa here and there.
     fn painted_villages(&self, x0: f64, z0: f64, size: f64) -> Vec<Building> {
         const PAINTS: [[f32; 3]; 7] = [
             [0.72, 0.62, 0.44],
@@ -2502,7 +2500,9 @@ impl RouteGeo {
         };
         for (n, &mid) in self.coast.villages.iter().enumerate() {
             let n = n as i64 * 1000;
-            place(CHURCH, n, mid - 18.0, 37.0, 0.0, 1.0, [1.0; 3], 10.0);
+            let paint = PAINTS[n as usize / 1000 % PAINTS.len()];
+            // (In a wide yard, clear of the rows' houses.)
+            place(VILLA_WIDE, n, mid - 18.0, 37.0, 0.0, 1.12, paint, 9.0);
             for (row, lateral) in [15.5, 30.0, 45.0, 61.0].into_iter().enumerate() {
                 // Shorter rows higher up.
                 let half = coast::VILLAGE - 14.0 * row as f64;
@@ -4951,7 +4951,7 @@ mod tests {
             (VILLA_TALL, || riviera::villa(0), Group::Building),
             (VILLA_WIDE, || riviera::villa(1), Group::Building),
             (VILLA_SMALL, || riviera::villa(2), Group::Building),
-            (CHURCH, riviera::church, Group::Building),
+            (OAST_HOUSE, village::oast_house, Group::Building),
             (STREET_LAMP, riviera::street_lamp, Group::Building),
             (PAVEMENT, riviera::pavement, Group::Still),
             (ORANGE_TREE, riviera::orange_tree, Group::Building),
@@ -4976,7 +4976,6 @@ mod tests {
             (WINDMILL, countryside::windmill, Group::Building),
             (OLD_POPLAR, countryside::old_poplar, Group::Tree),
             (INN, village::inn, Group::Building),
-            (OAST_HOUSE, village::oast_house, Group::Building),
         ];
         for (k, model, group) in kinds {
             assert!(
@@ -5113,7 +5112,7 @@ mod tests {
                     &[COTTAGE, BRICK_HOUSE, GREAT_BARN, INN, WINDMILL]
                 }
                 Buildings::Japanese => &[MINKA, TORII, PAGODA],
-                Buildings::Riviera => &[VILLA_TALL, VILLA_WIDE, VILLA_SMALL, CHURCH],
+                Buildings::Riviera => &[VILLA_TALL, VILLA_WIDE, VILLA_SMALL],
                 Buildings::Alpine => &[CHALET, LOG_HOUSE, STONE_HOUSE, PAINTED_HOUSE, HAY_HUT],
                 _ => &[LAKE_BARN],
             };
