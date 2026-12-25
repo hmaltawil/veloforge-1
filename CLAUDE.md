@@ -250,6 +250,14 @@ the Release workflow run and look again a few minutes later.
   have `#ifdef JAPAN` parts, built the first time it is ridden, as
   Otherworld's are. What its lake mirrors is drawn upside down, small, each
   frame (`mirror_pass` in `src/gfx/mod.rs`)
+- `src/gfx/lakeside.rs`: the Lakeside scenery's models (boathouses,
+  jetties, boats, lilies, timber gates, lamps, lindens, willows, reeds and
+  the lake's own autumn trees) and where they stand along the route;
+  `lake_houses.rs`: its farmhouse, town house, barn and shed, and the
+  castle on its island, their boards, stone and tiles drawn by
+  `house_stuff` in `shaders.rs`. Its shaders are Japan's with `LAKESIDE`
+  defined as well (autumn leaves for petals, turquoise water, wild flowers),
+  and its lake mirrors the same way
 - `src/gfx/figure.rs`: the rider and the race bike, textured models read from
   `assets/figures` and bent by bones on the graphics card (`FIGURE_VS`,
   `FIGURE_FS`), and the colours they are painted in; `src/gfx/body.rs` is

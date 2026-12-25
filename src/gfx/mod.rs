@@ -18,6 +18,8 @@ mod hands;
 mod impostor;
 mod japan_shaders;
 mod japanese;
+mod lake_houses;
+mod lakeside;
 mod landmarks;
 mod lettering;
 mod math;
@@ -370,6 +372,40 @@ fn japan_look(l: &mut Look, time: TimeOfDay) {
     }
 }
 
+/// The lake's light: a crisp autumn day, the ranges flushed pink at dusk,
+/// and clear nights for the lamps on the shore.
+fn lake_look(l: &mut Look, time: TimeOfDay) {
+    match time {
+        TimeOfDay::Day => {
+            l.sky_anti = srgb(186, 206, 236);
+            l.sun_dir = dir(2.3, 0.56);
+            l.cloud_lit = [1.16, 1.1, 1.04];
+            l.cloud_dark = [0.56, 0.62, 0.74];
+            l.grade = [0.3, 1.12, 0.22];
+        }
+        TimeOfDay::Evening => {
+            l.sky_top = srgb(36, 66, 142);
+            l.sky_hor = srgb(255, 178, 112);
+            l.sky_anti = srgb(216, 132, 150);
+            l.sun_col = [1.6, 0.78, 0.36];
+            l.sun_dir = dir(2.3, 0.15);
+            l.exposure = 1.18;
+            l.cloud_lit = [1.5, 0.72, 0.5];
+            l.cloud_dark = [0.36, 0.24, 0.38];
+            l.grade = [0.3, 1.05, 0.25];
+        }
+        TimeOfDay::Night => {
+            l.sky_top = srgb(4, 9, 28);
+            l.sky_hor = srgb(20, 36, 68);
+            l.sky_anti = srgb(20, 32, 62);
+            l.sun_col = [0.15, 0.19, 0.29];
+            l.desat = 0.22;
+            l.bloom = 0.16;
+            l.grade = [0.25, 1.05, 0.33];
+        }
+    }
+}
+
 /// The Alps' own light at sunset, over what `look` set: the valleys in blue
 /// shade under a clear violet sky, and the rock walls glowing rose and
 /// orange where the last sun reaches them.
@@ -507,6 +543,7 @@ enum World {
     Usual,
     Otherworld,
     Japan,
+    Lakeside,
 }
 
 impl World {
@@ -516,8 +553,36 @@ impl World {
             World::Otherworld
         } else if spec.planting == crate::scenery::Planting::Japanese {
             World::Japan
+        } else if spec.planting == crate::scenery::Planting::Lakeside {
+            World::Lakeside
         } else {
             World::Usual
+        }
+    }
+
+    /// Drawn with Japan's shaders: a still lake that mirrors its shores
+    /// (`mirror_pass`), ragged leaves, avenues that shed on the road.
+    fn still_lake(self) -> bool {
+        matches!(self, World::Japan | World::Lakeside)
+    }
+
+    /// Its models among the great things that are solid.
+    fn solid(self) -> std::ops::Range<usize> {
+        match self {
+            World::Usual => 0..0,
+            World::Otherworld => 0..wonders::SOLID,
+            World::Japan => wonders::OTHERS..wonders::LAKES,
+            World::Lakeside => wonders::LAKES..wonders::COASTAL,
+        }
+    }
+
+    /// The gate that carries its kilometres, if not the usual banner, and
+    /// the colour of the lettering on it.
+    fn road_gate(self) -> Option<(usize, V3)> {
+        match self {
+            World::Japan => Some((wonders::ROAD_GATE, [0.78, 0.6, 0.26])),
+            World::Lakeside => Some((wonders::TIMBER_GATE, [0.8, 0.7, 0.5])),
+            _ => None,
         }
     }
 }
@@ -606,6 +671,7 @@ fn look(s: Scenery, sky: Sky) -> Look {
         World::Usual => {}
         World::Otherworld => other_look(&mut l, sky.time),
         World::Japan => japan_look(&mut l, sky.time),
+        World::Lakeside => lake_look(&mut l, sky.time),
     }
     if by_the_sea(s) {
         coast_look(&mut l, sky.time);
@@ -1305,10 +1371,10 @@ impl GpuWorld {
             self.water_side = inside_of(route);
             self.terrain = None;
             self.wonders = Default::default();
-            self.stretches = if World::of(route.scenery) == World::Japan {
-                landmarks::stretches(route)
-            } else {
-                Vec::new()
+            self.stretches = match World::of(route.scenery) {
+                World::Japan => landmarks::stretches(route),
+                World::Lakeside => lakeside::stretches(route),
+                _ => Vec::new(),
             };
             self.land_frames = 0;
             self.land_since = None;
@@ -1755,18 +1821,19 @@ impl GpuWorld {
                 [0.72, 0.16, 0.03],
             )
         };
-        // (In Japan a shrine's gate carries the kilometres.)
-        let japan = World::of(route.scenery) == World::Japan;
+        // (In Japan a shrine's gate carries the kilometres, by the lake one
+        // of timber.)
+        let gate = World::of(route.scenery).road_gate();
         let mut road_gates: Vec<f32> = Vec::new();
-        let far_banners = if japan { 900.0 } else { 500.0 };
+        let far_banners = if gate.is_some() { 900.0 } else { 500.0 };
         for (ks, text) in route.banners(d - 10.0, d + far_banners) {
             let p = route.at(ks);
-            let frame: &[f64] = if spec.otherworld || japan {
+            let frame: &[f64] = if spec.otherworld || gate.is_some() {
                 &[]
             } else {
                 &[-1.0, 1.0]
             };
-            if japan {
+            if gate.is_some() {
                 let at = rp(p.x, p.ele, p.z);
                 let rot = -p.heading as f32;
                 road_gates.extend([at[0], at[1], at[2], rot, 1.0, 1.0, 1.0, 1.0, 1.0]);
@@ -1783,7 +1850,7 @@ impl GpuWorld {
                 ]);
             }
             let centre = rp(p.x, p.ele + 3.9, p.z);
-            if !spec.otherworld && !japan {
+            if !spec.otherworld && gate.is_none() {
                 planks.extend_from_slice(&[
                     centre[0],
                     centre[1],
@@ -1812,7 +1879,7 @@ impl GpuWorld {
             let right = [p.heading.cos() as f32, 0.0, p.heading.sin() as f32];
             let face = [-(p.heading.sin() as f32), 0.0, p.heading.cos() as f32];
             // (The banner's plank is 0.03 thick before its width scales it.)
-            let at = if japan {
+            let at = if gate.is_some() {
                 add(
                     rp(p.x, p.ele + landmarks::BOARD_Y, p.z),
                     scale(face, landmarks::BOARD_Z),
@@ -1823,7 +1890,7 @@ impl GpuWorld {
                     scale(face, 0.03 * 11.1 + 0.02),
                 )
             };
-            let room = if japan { 9.8 } else { 10.4 };
+            let room = if gate.is_some() { 9.8 } else { 10.4 };
             let height = if lettering::width(&text, 0.62) > room {
                 0.5
             } else {
@@ -1833,8 +1900,8 @@ impl GpuWorld {
             let (size, col) = if spec.otherworld {
                 lettering.mat = mesh::MAT_LAMP;
                 (1.3 * height, [0.3, 0.95, 0.88])
-            } else if japan {
-                (height, [0.78, 0.6, 0.26])
+            } else if let Some((_, col)) = gate {
+                (height, col)
             } else {
                 (height, [0.82, 0.82, 0.8])
             };
@@ -1995,7 +2062,9 @@ impl GpuWorld {
             let dark = scene.sky.time != TimeOfDay::Day;
             self.wonders_seen(&vp, eye, fwd, (dark, look.night > 0.5), &rp)
         };
-        wonders[wonders::ROAD_GATE].extend(road_gates);
+        if let Some((model, _)) = gate {
+            wonders[model].extend(road_gates);
+        }
         let (petals, avenue) = self.under_cherries(route, d);
         let cam_vel = {
             let h = route.at(d);
@@ -2172,7 +2241,7 @@ impl GpuWorld {
         let mut near: Vec<(f64, f64, f64)> = Vec::new();
         let mut thick = 0.0f64;
         for s in &self.stretches {
-            if s.kind != landmarks::Kind::Cherries {
+            if !s.avenue() {
                 continue;
             }
             thick = thick.max(s.at(on + 6.0, 50.0));
@@ -2474,10 +2543,14 @@ impl Made {
 }
 
 /// The picture the lake mirrors: a third of the view's size each way.
+/// Drawn with four samples to a pixel (`fbo`, then made one into `flat`)
+/// and with smaller copies, so the edges and the small things in it keep
+/// still as you ride.
 struct Mirror {
     w: i32,
     h: i32,
     fbo: glow::Framebuffer,
+    flat: glow::Framebuffer,
     tex: glow::Texture,
     made: Made,
 }
@@ -2676,11 +2749,11 @@ struct GlState {
     /// Whether Otherworld's shaders are in `programs` now: they change
     /// places with the usual ones, whichever are not in use in `resting`.
     world: World,
-    resting: [HashMap<&'static str, Program>; 3],
+    resting: [HashMap<&'static str, Program>; 4],
     /// The models of its great things (`wonders.rs`), once it is ridden.
     wonders: Vec<Option<Buffers>>,
     /// The names of each world's own shaders, once made.
-    own: [Vec<&'static str>; 3],
+    own: [Vec<&'static str>; 4],
     sky_vao: Option<glow::VertexArray>,
     /// A 1 x 1 picture for [`Self::touch`].
     touch_target: Option<Target>,
@@ -2729,6 +2802,11 @@ struct GlState {
     /// tenths of a metre), and the frame count for forgetting trees no
     /// longer in view.
     tree_states: HashMap<(i64, i64), TreeState>,
+    /// The trees the lake can mirror this frame, by kind, whole and as
+    /// cards: where they start in the instances of those that only cast
+    /// shadows (`TREE_SHADOWS`, `shadow_cards`), after which they lie, and
+    /// how many there are.
+    mirror_trees: [[(i32, i32); 2]; TREE_COUNT],
     lod_frame: u64,
     lod_clock: Option<std::time::Instant>,
     /// Grass tuft variants, each with its own share of the instances.
@@ -3137,6 +3215,9 @@ fn tree_mesh(t: usize) -> mesh::Mesh {
 }
 /// Bushes, swaying with the trees.
 const BUSHES: [usize; terrain::count_in(&[Group::Bush])] = terrain::kinds_in(&[Group::Bush]);
+/// The farm buildings and houses.
+const BUILDINGS: [usize; terrain::count_in(&[Group::Building])] =
+    terrain::kinds_in(&[Group::Building]);
 /// Everything standing still, buildings and small things, in kind order.
 const STANDING: [usize; terrain::count_in(&[Group::Building, Group::Still])] =
     terrain::kinds_in(&[Group::Building, Group::Still]);
@@ -3173,6 +3254,46 @@ const THIN_SLACK: f32 = 0.02;
 const FADE_STRIDE: usize = INSTANCE_STRIDE + 2;
 const CARD_STRIDE: usize = FADE_STRIDE;
 
+/// Trees nearer than this are whole in the lake's mirror, the rest cards (m).
+const MIRROR_WHOLE: f32 = 45.0;
+/// How many frames go by before a tree is looked at again for the lake's
+/// mirror, each tree in a frame of its own: following hundreds of them over
+/// the land every frame took 3 ms.
+const MIRROR_LOOK: u64 = 16;
+
+/// Whether the lake, its water `level` high, can show the camera something
+/// `tall` and about `wide` across standing at `foot`: whether there is water
+/// at any of the places it would be mirrored in. `ground` is the land's
+/// height, where known.
+fn lake_mirrors(
+    cam: V3,
+    level: f32,
+    foot: V3,
+    tall: f32,
+    wide: f32,
+    ground: &dyn Fn(V3) -> Option<f32>,
+) -> bool {
+    let up = cam[1] - level;
+    if up <= 0.0 {
+        return true;
+    }
+    // A point `h` over the water is mirrored this share of the way to it.
+    let share = |h: f32| up / (up + h.max(0.0));
+    let base = foot[1] - level;
+    let (from, to) = (share(base + tall), share(base));
+    let way = [foot[0] - cam[0], 0.0, foot[2] - cam[2]];
+    let d = way[0].hypot(way[2]).max(1e-3);
+    let side = [way[2] / d, 0.0, -way[0] / d];
+    let n = ((d * (to - from) / 3.0).ceil() as usize).clamp(1, 12);
+    (0..=n).any(|i| {
+        let t = from + (to - from) * i as f32 / n as f32;
+        [0.0, -1.0, 1.0].into_iter().any(|s| {
+            let q = add(add(cam, scale(way, t)), scale(side, s * wide * t));
+            ground(q).is_none_or(|y| y < level + 0.4)
+        })
+    })
+}
+
 /// Which level of detail a tree is drawn at (`FULL`, `CARD` or `THINNED`),
 /// the one it is leaving, and since when.
 struct TreeState {
@@ -3180,6 +3301,9 @@ struct TreeState {
     from: u8,
     since: f32,
     seen: u64,
+    /// Whether the lake can mirror it (`lake_mirrors`), looked at again
+    /// every `MIRROR_LOOK` frames, if it has been yet.
+    mirrored: Option<bool>,
 }
 
 /// A tree's levels of detail: its full mesh, a card, or thinned out of
@@ -3935,7 +4059,7 @@ impl GlState {
             let made = unsafe {
                 match to {
                     World::Otherworld => self.make_otherworld(gl),
-                    _ => self.make_japan(gl),
+                    _ => self.make_japan(gl, to),
                 }
             };
             let own = std::mem::replace(&mut self.programs, usual);
@@ -3969,7 +4093,8 @@ impl GlState {
 
     /// Japan's shaders (into `programs`) and landmarks: the shared ones with
     /// their Japanese parts, and the petals.
-    unsafe fn make_japan(&mut self, gl: &glow::Context) -> Result<(), String> {
+    /// The Lakeside scenery's are the same with parts of their own.
+    unsafe fn make_japan(&mut self, gl: &glow::Context, world: World) -> Result<(), String> {
         use japan_shaders::*;
         use shaders::*;
         let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
@@ -3992,7 +4117,11 @@ impl GlState {
         let mut fade = object.to_vec();
         fade.push("i_lod");
         let card = ["a_corner", "i_pos_rot", "i_scale", "i_tint", "i_lod"];
-        let ja = JAPAN;
+        let ja = if world == World::Lakeside {
+            LAKESIDE
+        } else {
+            JAPAN
+        };
         let spray = format!("#define SPRAY_TILE {SPRAY_TILE:.1}\n");
         // The leaves are lit at their corners.
         let leaves = [
@@ -4131,14 +4260,14 @@ impl GlState {
             self.compile(
                 gl,
                 "petals",
-                &[NOISE, PETAL_VS],
-                &[NOISE, LIGHT, PETAL_FS],
+                &[ja, NOISE, PETAL_VS],
+                &[ja, NOISE, LIGHT, PETAL_FS],
                 &["a_corner", "i_seed"],
             )?;
             if self.spray_tex.is_none() {
                 self.spray_tex = Some(Self::spray_texture(gl)?);
             }
-            self.make_wonders(gl, wonders::OTHERS..wonders::COASTAL)
+            self.make_wonders(gl, world.solid())
         }
     }
 
@@ -4537,6 +4666,9 @@ impl GlState {
         let mut far_model: [Vec<f32>; OBJ_FARS.len()] = Default::default();
         let mut card: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut shadow_card: [Vec<f32>; TREE_COUNT] = Default::default();
+        // By the lake, what its mirror shows of them.
+        let lakeside = f.world == World::Lakeside && cards;
+        let mut mirrored: [[Vec<f32>; 2]; TREE_COUNT] = Default::default();
         let mut shadow_mesh: [Vec<f32>; TREE_COUNT] = Default::default();
         // Whether something of radius `r` at `p` is in view (or partly).
         let in_view = |p: V3, r: f32| {
@@ -4683,6 +4815,7 @@ impl GlState {
                         from: l,
                         since: f32::NEG_INFINITY,
                         seen: 0,
+                        mirrored: None,
                     }
                 });
                 st.seen = frame;
@@ -4700,6 +4833,22 @@ impl GlState {
                 let g = keep.sqrt().recip();
                 for k in [4, 5] {
                     grown[k] *= g;
+                }
+                if lakeside
+                    && (st.mirrored.is_none()
+                        || (frame + (key.0 ^ key.1) as u64).is_multiple_of(MIRROR_LOOK))
+                {
+                    let tall = inst[5] * 1.15;
+                    st.mirrored = Some(lake_mirrors(f.cam, f.water, foot, tall, inst[4], &ground));
+                }
+                if lakeside && st.level != THINNED && st.mirrored == Some(true) {
+                    let [whole, flat] = &mut mirrored[t];
+                    if d < MIRROR_WHOLE {
+                        whole.extend_from_slice(inst);
+                    } else {
+                        flat.extend_from_slice(if st.level == CARD { &grown } else { inst });
+                        flat.extend_from_slice(&[1.0, 0.0]);
+                    }
                 }
                 let mut place = |level: u8, fin: f32, fout: f32| {
                     let solid = fin >= 1.0 && fout <= 0.0;
@@ -4802,6 +4951,18 @@ impl GlState {
         for list in card.iter_mut() {
             order(list, FADE_STRIDE, None);
         }
+        // What the mirror shows goes after what only casts shadows.
+        for (t, [whole, flat]) in mirrored.iter().enumerate() {
+            let after = |list: &mut Vec<f32>, more: &[f32], stride: usize| {
+                let first = list.len() / stride;
+                list.extend_from_slice(more);
+                (first as i32, (more.len() / stride) as i32)
+            };
+            self.mirror_trees[t] = [
+                after(&mut shadow_mesh[t], whole, INSTANCE_STRIDE),
+                after(&mut shadow_card[t], flat, CARD_STRIDE),
+            ];
+        }
         unsafe {
             for (kind, list) in near.iter().enumerate() {
                 Self::set_instances(gl, &mut self.objects[kind], list, INSTANCE_STRIDE);
@@ -4812,8 +4973,11 @@ impl GlState {
                 self.objects[obj].shadowed = fade_shadowed[t];
                 Self::set_instances(gl, &mut self.cards[t], &card[t], CARD_STRIDE);
                 Self::set_instances(gl, &mut self.shadow_cards[t], &shadow_card[t], CARD_STRIDE);
+                let [whole, flat] = self.mirror_trees[t];
+                self.shadow_cards[t].instances = flat.0;
                 let obj = TREE_SHADOWS[t];
                 Self::set_instances(gl, &mut self.objects[obj], &shadow_mesh[t], INSTANCE_STRIDE);
+                self.objects[obj].instances = whole.0;
                 self.objects[obj].shadowed = mesh_shadowed[t];
             }
             Self::set_instances(
@@ -5761,6 +5925,7 @@ impl GlState {
                 ("u_desat", l.desat),
                 ("u_fog_falloff", l.fog_falloff),
                 ("u_glow", l.glow),
+                ("u_mirroring", 0.0),
                 ("u_clouds", l.clouds),
                 ("u_stars", l.stars),
                 ("u_wet", l.wet),
@@ -5796,7 +5961,7 @@ impl GlState {
             p.f1(gl, "u_haze_on", if haze { 1.0 } else { 0.0 });
             p.i1(gl, "u_ground", UNIT_GROUND as i32);
             p.i1(gl, "u_noise", UNIT_NOISE as i32);
-            if f.world == World::Japan {
+            if f.world.still_lake() {
                 p.i1(gl, "u_spray", UNIT_SPRAY as i32);
             }
             let ground = self.ground_map.is_some() && self.ground_min.is_some();
@@ -5848,7 +6013,8 @@ impl GlState {
                 }
                 self.mirror = Self::make_mirror(gl, w, h).ok();
             }
-            let Some(fbo) = self.mirror.as_ref().map(|m| m.fbo) else {
+            let Some((fbo, flat, tex)) = self.mirror.as_ref().map(|m| (m.fbo, m.flat, m.tex))
+            else {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
                 return;
             };
@@ -5858,6 +6024,13 @@ impl GlState {
             gl.viewport(0, 0, w, h);
             gl.clear_color(0.0, 0.0, 0.0, 0.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+
+            // By the lake only the trees it can show, all but the nearest as
+            // cards (softened by the water, they look the same).
+            let chosen = f.world == World::Lakeside && self.card_tex.is_some();
+            if chosen {
+                self.turn_to_mirrored(gl, true);
+            }
 
             for (name, wind) in [
                 ("object", f.look.wind),
@@ -5870,25 +6043,46 @@ impl GlState {
                 p.f1(gl, "u_wind", wind);
                 match name {
                     "object" => {
-                        self.draw_instanced(gl, &TREES);
+                        if chosen {
+                            self.draw_instanced(gl, &TREE_SHADOWS);
+                        } else {
+                            self.draw_instanced(gl, &TREES);
+                        }
                         self.draw_instanced(gl, &[OBJ_PINE_FAR, OBJ_BROAD_FAR]);
                         let p = self.programs.get_mut("object").unwrap();
                         p.f1(gl, "u_wind", 0.0);
-                        self.draw_instanced(gl, &STANDING);
-                        for b in self.wonders[wonders::OTHERS..wonders::COASTAL]
-                            .iter()
-                            .flatten()
-                        {
-                            Self::draw_object(gl, b, b.instances);
+                        if f.world == World::Lakeside {
+                            // (Its walls and bales lie behind the road.)
+                            self.draw_instanced(gl, &BUILDINGS);
+                        } else {
+                            self.draw_instanced(gl, &STANDING);
+                        }
+                        for (k, b) in f.world.solid().zip(&self.wonders[f.world.solid()]) {
+                            // (Lilies lie on the water itself.)
+                            if let Some(b) = b.as_ref().filter(|_| k != wonders::LILIES) {
+                                Self::draw_object(gl, b, b.instances);
+                            }
                         }
                     }
+                    "object_fade" if chosen => {}
                     "object_fade" => self.draw_instanced(gl, &TREE_FADES),
                     _ if self.card_tex.is_some() => {
-                        p.f1(gl, "u_a2c", 0.0);
+                        p.f1(gl, "u_a2c", 1.0);
+                        gl.enable(glow::SAMPLE_ALPHA_TO_COVERAGE);
+                        if chosen {
+                            std::mem::swap(&mut self.cards, &mut self.shadow_cards);
+                        }
                         self.draw_cards(gl, "card", [0.0; 3]);
+                        if chosen {
+                            std::mem::swap(&mut self.cards, &mut self.shadow_cards);
+                        }
+                        gl.disable(glow::SAMPLE_ALPHA_TO_COVERAGE);
                     }
                     _ => {}
                 }
+            }
+            if chosen {
+                self.turn_to_mirrored(gl, false);
             }
             // (The rest of these programs' uniforms are as the scene set
             // them, moments ago.)
@@ -5914,8 +6108,73 @@ impl GlState {
             self.mirror_common(gl, "mountain", f, &vp, cam);
             self.draw_mountains(gl, f, &vp, cam);
 
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(flat));
+            gl.blit_framebuffer(
+                0,
+                0,
+                w,
+                h,
+                0,
+                0,
+                w,
+                h,
+                glow::COLOR_BUFFER_BIT,
+                glow::NEAREST,
+            );
+            gl.active_texture(glow::TEXTURE0 + UNIT_MIRROR);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.generate_mipmap(glow::TEXTURE_2D);
+            gl.active_texture(glow::TEXTURE0);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
             gl.viewport(0, 0, tw, th);
+        }
+    }
+
+    /// Have `TREE_SHADOWS` and `shadow_cards` draw the trees the lake
+    /// mirrors, which lie after their own (`on`), or their own again.
+    unsafe fn turn_to_mirrored(&mut self, gl: &glow::Context, on: bool) {
+        for (t, &sets) in self.mirror_trees.iter().enumerate() {
+            let whole = &mut self.objects[TREE_SHADOWS[t]];
+            let flat = &mut self.shadow_cards[t];
+            // Where each one's instances begin among its attributes, and
+            // what they are made of, as `make` laid them out.
+            for (b, (first, n), at, parts, stride) in [
+                (
+                    whole,
+                    sets[0],
+                    4,
+                    &[(4, 0), (2, 4), (3, 6)][..],
+                    INSTANCE_STRIDE,
+                ),
+                (
+                    flat,
+                    sets[1],
+                    1,
+                    &[(4, 0), (2, 4), (3, 6), (2, 9)][..],
+                    CARD_STRIDE,
+                ),
+            ] {
+                b.instances = if on { n } else { first };
+                if n == 0 || first == 0 {
+                    continue;
+                }
+                let skip = if on { first * stride as i32 } else { 0 };
+                unsafe {
+                    gl.bind_vertex_array(Some(b.vao));
+                    gl.bind_buffer(glow::ARRAY_BUFFER, b.ibo);
+                    for (k, &(size, off)) in parts.iter().enumerate() {
+                        gl.vertex_attrib_pointer_f32(
+                            at + k as u32,
+                            size,
+                            glow::FLOAT,
+                            false,
+                            stride as i32 * 4,
+                            (skip + off) * 4,
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -5934,46 +6193,66 @@ impl GlState {
             p.m4(gl, "u_vp", vp);
             p.v3(gl, "u_cam", cam);
             p.v3(gl, "u_eye", cam);
+            p.f1(gl, "u_mirroring", 1.0);
         }
     }
 
     unsafe fn make_mirror(gl: &glow::Context, w: i32, h: i32) -> Result<Mirror, String> {
         unsafe {
+            let samples = gl.get_parameter_i32(glow::MAX_SAMPLES).clamp(1, 4);
             let t = Self::target(gl, w, h, Colour::Half)?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(t.tex));
+            gl.generate_mipmap(glow::TEXTURE_2D);
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::LINEAR_MIPMAP_LINEAR as i32,
+            );
+            gl.bind_texture(glow::TEXTURE_2D, None);
             let mut made = Made {
                 fbos: vec![t.fbo],
                 textures: vec![t.tex],
                 renderbuffers: Vec::new(),
             };
-            let depth = match gl.create_renderbuffer() {
-                Ok(d) => d,
+            let drawn = (|made: &mut Made| {
+                let fbo = gl.create_framebuffer()?;
+                made.fbos.push(fbo);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+                for (format, part) in [
+                    (Colour::Half.texture().0, glow::COLOR_ATTACHMENT0),
+                    (glow::DEPTH_COMPONENT24, glow::DEPTH_ATTACHMENT),
+                ] {
+                    let b = gl.create_renderbuffer()?;
+                    made.renderbuffers.push(b);
+                    gl.bind_renderbuffer(glow::RENDERBUFFER, Some(b));
+                    gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, format, w, h);
+                    gl.framebuffer_renderbuffer(
+                        glow::FRAMEBUFFER,
+                        part,
+                        glow::RENDERBUFFER,
+                        Some(b),
+                    );
+                }
+                gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+                if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+                    return Err("the lake's mirror".to_string());
+                }
+                Ok(fbo)
+            })(&mut made);
+            match drawn {
+                Ok(fbo) => Ok(Mirror {
+                    w,
+                    h,
+                    fbo,
+                    flat: t.fbo,
+                    tex: t.tex,
+                    made,
+                }),
                 Err(e) => {
                     made.delete(gl);
-                    return Err(e);
+                    Err(e)
                 }
-            };
-            made.renderbuffers.push(depth);
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.fbo));
-            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, w, h);
-            gl.bind_renderbuffer(glow::RENDERBUFFER, None);
-            gl.framebuffer_renderbuffer(
-                glow::FRAMEBUFFER,
-                glow::DEPTH_ATTACHMENT,
-                glow::RENDERBUFFER,
-                Some(depth),
-            );
-            if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
-                made.delete(gl);
-                return Err("the lake's mirror".into());
             }
-            Ok(Mirror {
-                w,
-                h,
-                fbo: t.fbo,
-                tex: t.tex,
-                made,
-            })
         }
     }
 
@@ -6465,6 +6744,12 @@ impl GlState {
                         wonders::LANE_GATE_FAR,
                         wonders::LANE_HEAD,
                         wonders::FESTOON,
+                    ],
+                    World::Lakeside => &[
+                        wonders::BOATHOUSE,
+                        wonders::JETTY,
+                        wonders::TIMBER_GATE,
+                        wonders::STREET_LAMPS,
                     ],
                 };
                 for b in casting.iter().filter_map(|&m| self.wonders[m].as_ref()) {
@@ -7231,11 +7516,10 @@ impl GlState {
             gl.use_program(Some(p.id));
             p.f1(gl, "u_wind", 0.0);
             let lake = self.water.as_ref().is_some_and(|w| w.count > 0);
-            let solid = match f.world {
-                World::Usual if f.sea => wonders::COASTAL..wonders::BEAMS,
-                World::Usual => 0..0,
-                World::Otherworld => 0..wonders::SOLID,
-                World::Japan => wonders::OTHERS..wonders::COASTAL,
+            let solid = if f.world == World::Usual && f.sea {
+                wonders::COASTAL..wonders::BEAMS
+            } else {
+                f.world.solid()
             };
             for k in solid {
                 // (Without a lake, everything.)
@@ -7470,7 +7754,7 @@ impl GlState {
                 .filter(|w| w.count > 0)
                 .map(|w| (w.vao, w.count));
             if let Some((vao, count)) = water {
-                if f.world == World::Japan {
+                if f.world.still_lake() {
                     self.mirror_pass(gl, f);
                 }
                 if let Some(t) = &self.targets {
@@ -7498,7 +7782,7 @@ impl GlState {
                 p.f2(gl, "u_res", sw as f32, sh as f32);
                 p.f1(gl, "u_sea", if f.sea { 1.0 } else { 0.0 });
                 p.m4(gl, "u_mirror_vp", &f.vp);
-                if f.world == World::Japan {
+                if f.world.still_lake() {
                     let mirror = self.mirror.as_ref().filter(|_| seen.is_some());
                     p.f1(gl, "u_mirrored", if mirror.is_some() { 1.0 } else { 0.0 });
                     p.i1(gl, "u_mirror", UNIT_MIRROR as i32);
@@ -7590,7 +7874,7 @@ impl GlState {
             }
 
             // Petals on the air, or fireflies after dark.
-            if f.world == World::Japan && f.look.wet < 1.0 {
+            if f.world.still_lake() && f.look.wet < 1.0 {
                 if let Some(r) = self.rain.as_ref() {
                     let (vao, count) = (r.vao, r.count);
                     let dark = f.look.night > 0.5 && f.petals < 0.5;
@@ -8787,6 +9071,31 @@ mod tests {
             }
         }
         (drawn, missed)
+    }
+
+    #[test]
+    fn lake_mirrors_only_what_stands_behind_water() {
+        // The camera 3 m over a lake that lies between x = 10 and x = 100.
+        let land = |q: V3| {
+            Some(if (10.0..100.0).contains(&q[0]) {
+                -4.0
+            } else {
+                1.5
+            })
+        };
+        let cam = [0.0, 3.0, 0.0];
+        let shown = |x: f32, tall: f32| lake_mirrors(cam, 0.0, [x, 1.5, 0.0], tall, 3.0, &land);
+        assert!(shown(105.0, 12.0), "a tree on the far shore");
+        assert!(!shown(-60.0, 12.0), "a tree on the land side");
+        assert!(!shown(9.0, 0.5), "a bush before the water");
+        assert!(lake_mirrors(
+            cam,
+            0.0,
+            [-60.0, 1.5, 0.0],
+            12.0,
+            3.0,
+            &|_| { None }
+        ));
     }
 
     #[test]
