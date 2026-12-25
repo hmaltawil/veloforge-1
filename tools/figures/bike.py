@@ -152,11 +152,11 @@ def frame():
         u, v = rel @ DOWN_DIR, rel @ np.array([-DOWN_DIR[1], DOWN_DIR[0]])
         flat = np.abs(t.n[:, 2]) > 0.35
         # (reads from the front wheel back on the left, from the back forward on the right)
-        ink = words("VELOFORGE", side * (u - 0.318), side * v + 0.002 * side, 0.0400, 1.10, 0.25, 9) * flat
+        ink = words("VELOFORGE", side * (u - 0.318), v + 0.002, 0.0400, 1.10, 0.25, 9) * flat
         a, b = np.array([-0.196, 0.606]), np.array([REAR_X + 0.010, 0.353])
         sd = unit(a - b)
         su, sv = (t.p[:, :2] - (a + b) / 2) @ sd, (t.p[:, :2] - (a + b) / 2) @ np.array([-sd[1], sd[0]])
-        ink = np.maximum(ink, words("VELOFORGE", side * su, side * sv, 0.0105, 1.25, 0.25, 7) * (np.abs(sv) < 0.02)
+        ink = np.maximum(ink, words("VELOFORGE", side * su, sv, 0.0105, 1.25, 0.25, 7) * (np.abs(sv) < 0.02)
                          * (np.abs(su) < 0.08) * (x < -0.2) * (y > 0.37) * flat * (side * t.n[:, 2] > 0))
         # On the patch, up it: the model.
         ink2 = words("AERO", s_seat - 0.455, -(off - 0.0) * side, 0.013, 1.1, 0.0) * (np.abs(s_seat - 0.455) < 0.05) * patch * flat
