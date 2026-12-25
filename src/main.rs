@@ -72,7 +72,7 @@ fn run(attempt: usize) -> eframe::Result {
             })),
         // The benchmark measures as fast as it can draw, not the screen's rate.
         glow_options: eframe::egui_glow::GlowConfiguration {
-            vsync: !std::env::args().any(|a| a == "--bench"),
+            vsync: !std::env::args().any(|a| a == "--bench") && !app::pictures::wanted(),
             ..Default::default()
         },
         multisampling: msaa,
@@ -101,6 +101,9 @@ fn run(attempt: usize) -> eframe::Result {
 }
 
 fn main() -> eframe::Result {
+    if app::pictures::wanted() {
+        std::env::set_var("VELOFORGE_DATA", app::pictures::own_data());
+    }
     crash::install();
     // `--bench all [seconds]`: every scenery in turn, each in a run of its own.
     match bench_all::asked(&std::env::args().collect::<Vec<_>>()) {

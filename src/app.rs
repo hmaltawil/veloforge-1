@@ -32,6 +32,7 @@ mod history_find;
 mod history_screen;
 mod home_screen;
 mod hud;
+pub mod pictures;
 mod postcard;
 mod progress_screen;
 mod recording;
@@ -339,6 +340,8 @@ pub struct App {
     demo: bool,
     /// `--bench`: measuring how fast the 3D view draws.
     bench: Option<Bench>,
+    /// `--pictures`: taking pictures of every scenery.
+    pictures: Option<pictures::Pictures>,
     /// The ride finishing by itself (its workout done, or a point-to-point
     /// finish reached): since when, and why.
     auto_finish: Option<(Instant, &'static str)>,
@@ -538,6 +541,7 @@ impl App {
             curve_failed: Default::default(),
             demo: false,
             bench: None,
+            pictures: None,
             auto_finish: None,
             picking: None,
             keep_riding: false,
@@ -629,6 +633,13 @@ impl App {
         }
         // `--demo`: ride the simulator straight away, no hardware needed.
         let args: Vec<String> = std::env::args().collect();
+        // `--pictures <folder>`: photograph every scenery (or only
+        // `--route`), save the pictures there and quit.
+        if pictures::wanted() {
+            let only = app.route_named(&args);
+            app.start_pictures(&args, only);
+            return app;
+        }
         // `--bench [seconds]`: ride the Valley Loop (or `--route`, from
         // `--km`) with the simulator and measure how fast the 3D view
         // draws, then print it and quit.
@@ -651,21 +662,8 @@ impl App {
         if app.bench.is_some() || args.iter().any(|a| a == "--demo") {
             // `--route alpe`: ride another route (built in, imported or
             // random), by its id or any part of its name.
-            if let Some(want) = args
-                .iter()
-                .position(|a| a == "--route")
-                .map(|i| args.get(i + 1).cloned().unwrap_or_default())
-            {
-                match find_route(&app.routes, &want) {
-                    Ok(r) => app.route_idx = r,
-                    Err(why) => {
-                        eprintln!("veloforge: --route {want:?}: {why}. The routes:");
-                        for r in &app.routes {
-                            eprintln!("  {}  ({})", r.name, r.id);
-                        }
-                        std::process::exit(2);
-                    }
-                }
+            if let Some(r) = app.route_named(&args) {
+                app.route_idx = r;
             }
             // `--reverse`: ride it the other way.
             if args.iter().any(|a| a == "--reverse") && !app.routes[app.route_idx].is_reversed() {
@@ -1203,6 +1201,23 @@ impl App {
         }
     }
 
+    /// The route named after `--route`, if there is one. A name matching none
+    /// or several stops the app with the list of them.
+    fn route_named(&self, args: &[String]) -> Option<usize> {
+        let i = args.iter().position(|a| a == "--route")?;
+        let want = args.get(i + 1).cloned().unwrap_or_default();
+        match find_route(&self.routes, &want) {
+            Ok(r) => Some(r),
+            Err(why) => {
+                eprintln!("veloforge: --route {want:?}: {why}. The routes:");
+                for r in &self.routes {
+                    eprintln!("  {}  ({})", r.name, r.id);
+                }
+                std::process::exit(2);
+            }
+        }
+    }
+
     fn log_line(&mut self, s: String) {
         let now = Local::now();
         self.log
@@ -1547,6 +1562,9 @@ impl eframe::App for App {
         // Closing waits for the files still being written.
         self.disk.flush();
         self.awake.stop();
+        if pictures::wanted() {
+            pictures::clear_up(&self.paths.data);
+        }
     }
 }
 

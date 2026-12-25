@@ -1,0 +1,140 @@
+# Photograph every scenery before and after a pull request that changes the
+# 3D world, and flag what looks different (tools/pictures). It fails only when the detailed 3D view
+# does (riders would get the simple one): a picture that changed is for a
+# person to look at, on the page attached to the run.
+name: Scenery pictures
+
+on:
+  pull_request:
+    # Only what the 3D world is drawn from: it takes six machines a while.
+    paths:
+      - "src/gfx/**"
+      - "src/world.rs"
+      - "src/scenery.rs"
+      - "src/route.rs"
+      - "src/kit.rs"
+      - "src/app/pictures.rs"
+      - "assets/figures/**"
+      - "tools/pictures/**"
+      - ".github/workflows/pictures.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Both versions of the app: the pull request merged into the branch it is
+  # for, and that branch as it is now (the merge's first parent), so that
+  # only what the pull request changes can differ.
+  build:
+    strategy:
+      matrix:
+        side: [before, after]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Go back to the version before
+        if: matrix.side == 'before'
+        run: git checkout --quiet HEAD^1
+      - name: Install Bluetooth (D-Bus) headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Install Rust (the version in rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # (A version from before this check can't take pictures: then there is
+      # nothing to compare with, and the page says so.)
+      - name: Build it
+        if: hashFiles('src/app/pictures.rs') != ''
+        run: |
+          cargo build --release --locked
+          mkdir app
+          cp target/release/veloforge "app/veloforge-${{ matrix.side }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.side }}
+          path: app/
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # A share of the sceneries each, before and after on the same machine
+  # (two machines may draw slightly differently).
+  take:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Install a screen without a monitor, and drawing without a graphics card
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libdbus-1-3
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: app-*
+          path: app
+          merge-multiple: true
+      - name: Take the pictures
+        run: |
+          chmod +x app/*
+          take() {
+            xvfb-run -a -s "-screen 0 1440x900x24" \
+              "app/veloforge-$1" --pictures "pictures/$1" --share ${{ matrix.share }}/6
+          }
+          # What the version before can't take is missing from the page; only
+          # the new one has to work.
+          if [ -e app/veloforge-before ]; then
+            take before || echo "The version before stopped early"
+          fi
+          take after || {
+            echo "::error::The detailed 3D view failed: riders would get the simple one"
+            exit 1
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pictures-${{ matrix.share }}
+          path: pictures/
+          retention-days: 1
+
+  compare:
+    needs: take
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Install Pillow
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pictures-*
+          path: pictures
+          merge-multiple: true
+      - name: Compare them
+        run: |
+          /usr/bin/python3 tools/pictures/compare.py pictures/before pictures/after report.html \
+            --about "Before: $(git log -1 --format='%h %s' HEAD^1). After: $(git log -1 --format='%h %s')" \
+            --markdown "$GITHUB_STEP_SUMMARY"
+      - name: Attach the page
+        id: page
+        uses: actions/upload-artifact@v7
+        with:
+          # On its own rather than in a .zip, so it opens in the browser.
+          path: report.html
+          archive: false
+          retention-days: 30
+      - name: Link to it
+        run: echo "[See the pictures](${{ steps.page.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"

@@ -143,6 +143,19 @@ page as an artifact for the owner to look at before changing the app. The
 owner's Model Lab artifact: https://claude.ai/artifact/XRwTc47KujMQ1f3Fbrft2D
 (republish to that URL rather than making a new one).
 
+## Pictures of every scenery, before and after
+
+`tools/pictures/check.sh` photographs every scenery with `main`'s version
+and yours and writes a page of what looks different (see its README;
+`--route sakura` for one route, a minute or two). Run it after changing
+shaders, land, models or what the sceneries share, and look at the page:
+the sceneries share shaders, and a change to one has shown up in another
+with every test passing. On GitHub it runs for pull requests that
+change the 3D world ("Scenery pictures", the files listed in its workflow); its summary lists what looks different. It fails only
+when the detailed 3D view does. The app takes them with `--pictures
+<folder>` (`src/app/pictures.rs`). Anything new that moves by the clock
+rather than by `Scene::dt` makes two runs differ.
+
 ## Survey tests (ignored; run by hand)
 
 - `cargo test --release survey_all_kinds -- --ignored --nocapture`
@@ -218,7 +231,7 @@ the Release workflow run and look again a few minutes later.
   import), `segments.rs` (segments, ghosts, pacer), `sync.rs`
   (intervals.icu, Strava, updates, phone remote, and closing while a ride
   is on its way), `widgets.rs` (shared interface pieces), `bench.rs`
-  (`--bench`)
+  (`--bench`), `pictures.rs` (`--pictures`)
 - `src/scenery.rs`: each scenery's settings (sky, water, land, fields,
   plants, random routes, simple view), one entry each
 - `src/route.rs`: routes, GPX import and cleaning (`clean_track`)
