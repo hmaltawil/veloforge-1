@@ -4686,6 +4686,7 @@ mod tests {
     use super::*;
     use crate::route;
     use crate::route::Scenery;
+    use std::collections::HashMap;
 
     /// The land is the same however many threads build it: a route of
     /// each scenery, near land (with what stands on it) and distant land
@@ -4782,52 +4783,79 @@ mod tests {
     }
 
     /// Two windows that overlap hold the same trees and objects where they
-    /// overlap: what stands at a spot does not hang on which window was
-    /// built, so nothing appears, vanishes or moves as the land moves on.
+    /// overlap, in every scenery: what stands at a spot does not hang on
+    /// which window was built, so nothing appears, vanishes or moves as the
+    /// land moves on.
     #[test]
     fn overlapping_windows_hold_the_same_things() {
-        let r = route::builtin()
-            .into_iter()
-            .find(|r| r.scenery == Scenery::Japan)
-            .unwrap();
-        let g = RouteGeo::new(&r);
-        let (a, b) = (r.at(1000.0), r.at(1700.0));
-        let wa = g.build_window(a.x, a.z, WINDOW_SIZE, WINDOW_VERTS);
-        let wb = g.build_window(b.x, b.z, WINDOW_SIZE, WINDOW_VERTS);
-        // Well inside both windows.
-        let half = WINDOW_SIZE / 2.0 - 60.0;
-        let inside =
-            |x: f64, z: f64, w: &TerrainData| (x - w.ox).abs() < half && (w.oz - z).abs() < half;
-        // Kind, world position and height; positions are kept relative to
-        // each window's middle in single precision, so allow a fifth of a
-        // metre.
-        let things = |w: &TerrainData| {
-            let mut v = Vec::new();
-            for (kind, list) in w.instances.iter().enumerate() {
-                for i in list.chunks(INSTANCE_STRIDE) {
-                    let (x, z) = (i[0] as f64 + w.ox, w.oz - i[2] as f64);
-                    if inside(x, z, &wa) && inside(x, z, &wb) {
-                        v.push((kind, x, z, i[5]));
+        let routes = route::builtin();
+        let check = |r: &Route| {
+            let g = RouteGeo::new(r);
+            let from = 0.3 * r.length;
+            let (a, b) = (r.at(from), r.at(from + 700.0));
+            let wa = g.build_window(a.x, a.z, WINDOW_SIZE, WINDOW_VERTS);
+            let wb = g.build_window(b.x, b.z, WINDOW_SIZE, WINDOW_VERTS);
+            // Well inside both windows.
+            let half = WINDOW_SIZE / 2.0 - 60.0;
+            let inside = |x: f64, z: f64, w: &TerrainData| {
+                (x - w.ox).abs() < half && (w.oz - z).abs() < half
+            };
+            // Kind, world position and height; positions are kept relative
+            // to each window's middle in single precision, so allow a fifth
+            // of a metre.
+            let things = |w: &TerrainData| {
+                let mut v = Vec::new();
+                for (kind, list) in w.instances.iter().enumerate() {
+                    for i in list.chunks(INSTANCE_STRIDE) {
+                        let (x, z) = (i[0] as f64 + w.ox, w.oz - i[2] as f64);
+                        if inside(x, z, &wa) && inside(x, z, &wb) {
+                            v.push((kind, x, z, i[5]));
+                        }
                     }
                 }
-            }
-            v
-        };
-        let (ta, tb) = (things(&wa), things(&wb));
-        assert!(ta.iter().any(|t| t.0 == SAKURA), "cherries in the overlap");
-        assert_eq!(ta.len(), tb.len(), "as many things in each");
-        for t in &ta {
+                v
+            };
+            let (ta, tb) = (things(&wa), things(&wb));
+            assert!(ta.len() > 100, "{}: things in the overlap", r.name);
+            let lone = |these: &[(usize, f64, f64, f32)], those: &[(usize, f64, f64, f32)]| {
+                let mut by_spot = HashMap::new();
+                for u in those {
+                    let spot = (u.0, u.1.floor() as i64, u.2.floor() as i64);
+                    by_spot.entry(spot).or_insert_with(Vec::new).push(*u);
+                }
+                (these.iter())
+                    .filter(|t| {
+                        !(0..9).any(|n| {
+                            let (dx, dz) = (n % 3 - 1, n / 3 - 1);
+                            let spot = (t.0, t.1.floor() as i64 + dx, t.2.floor() as i64 + dz);
+                            by_spot.get(&spot).is_some_and(|near| {
+                                near.iter().any(|u| {
+                                    (u.1 - t.1).abs() < 0.2
+                                        && (u.2 - t.2).abs() < 0.2
+                                        && (u.3 - t.3).abs() < 0.01
+                                })
+                            })
+                        })
+                    })
+                    .copied()
+                    .collect::<Vec<_>>()
+            };
+            let (la, lb) = (lone(&ta, &tb), lone(&tb, &ta));
             assert!(
-                tb.iter().any(|u| u.0 == t.0
-                    && (u.1 - t.1).abs() < 0.2
-                    && (u.2 - t.2).abs() < 0.2
-                    && (u.3 - t.3).abs() < 0.01),
-                "kind {} at ({:.1}, {:.1}) is in one window only",
-                t.0,
-                t.1,
-                t.2
+                la.is_empty() && lb.is_empty(),
+                "{}: {} and {} of {} are in one window only (kind, x, z, height): {:.1?}",
+                r.name,
+                la.len(),
+                lb.len(),
+                ta.len(),
+                la.iter().chain(&lb).take(8).collect::<Vec<_>>()
             );
-        }
+        };
+        std::thread::scope(|s| {
+            for r in &routes {
+                s.spawn(|| check(r));
+            }
+        });
     }
 
     /// Each kind's number names its own entry in `OBJECTS`: the model there
