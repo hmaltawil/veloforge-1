@@ -1970,10 +1970,10 @@ mod tests {
             pine_far(),
             broadleaf_far(),
             rock(),
-            super::super::buildings::farmhouse(),
-            super::super::buildings::townhouse(),
-            super::super::buildings::barn(),
-            super::super::buildings::shed(),
+            super::super::village::cottage(),
+            super::super::village::brick_house(),
+            super::super::village::great_barn(),
+            super::super::village::cart_lodge(),
             post(),
             reflector(),
             plank(),
@@ -2250,15 +2250,6 @@ mod tests {
             ("maple", maple(), 2000),
             ("pine far", pine_far(), 120),
             ("broadleaf far", broadleaf_far(), 300),
-            // Few (a handful in view), but drawn as they are all the way out.
-            ("farmhouse", super::super::buildings::farmhouse(), 2600),
-            (
-                "two-storey house",
-                super::super::buildings::townhouse(),
-                2600,
-            ),
-            ("barn", super::super::buildings::barn(), 1600),
-            ("shed", super::super::buildings::shed(), 400),
             // Many in view along the fields, though small.
             ("wall piece", super::super::fields::stone_wall(), 1300),
             (

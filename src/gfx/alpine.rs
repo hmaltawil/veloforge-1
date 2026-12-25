@@ -3,7 +3,7 @@
 //! farmhouse, the stone house, the painted house and the hay hut, the cows
 //! on the pastures; and the larch, unit height.
 
-use super::buildings::{Side, Stuff, FOUNDATION};
+use super::buildings::{gable_to_front, Side, Stuff, FOUNDATION};
 use super::math::*;
 use super::mesh::{
     hued, rnd, tinted, Mesh, MAT_BOARDS, MAT_GLOSS, MAT_LEAF, MAT_LOGS, MAT_MATT, MAT_PLASTER,
@@ -22,18 +22,6 @@ const LARCH_BARK: V3 = [0.13, 0.085, 0.06];
 /// Needles turning in early autumn; each tree's tint takes it from green
 /// gold to deep gold.
 const LARCH_GOLD: V3 = [0.31, 0.17, 0.03];
-
-/// A model built with its gable to the east (+x), turned so the gable
-/// faces front (+z).
-pub(super) fn gable_to_front(m: &mut Mesh) {
-    for v in m.v.chunks_mut(super::mesh::VERTEX_STRIDE) {
-        for at in [0, 3] {
-            let (x, z) = (v[at], v[at + 2]);
-            v[at] = -z;
-            v[at + 2] = x;
-        }
-    }
-}
 
 /// A larch: a straight trunk and thin, drooping sprays in open tiers, so
 /// the light comes through; golden in autumn, when no other conifer is.

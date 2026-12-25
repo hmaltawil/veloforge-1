@@ -234,7 +234,7 @@ impl RouteGeo {
     ) -> bool {
         (-0.5..0.24).contains(&smp.forest)
             && smp.dist > 11.0
-            && slope(x, z, ground) < 0.33
+            && slope(ground, x, z, 2.0) < 0.33
             && FarmField::at(x, z).edge > 2.5
     }
 
@@ -297,7 +297,7 @@ impl RouteGeo {
                             || smp.dist < 12.0
                             || smp.forest > 0.3
                             || !clear(x, z, 4.0)
-                            || slope(x, z, ground) > 0.6
+                            || slope(ground, x, z, 2.0) > 0.6
                         {
                             continue;
                         }
@@ -470,7 +470,7 @@ impl RouteGeo {
                     if smp.water
                         || smp.dist < 10.5
                         || smp.forest > 0.3
-                        || slope(x, z, ground) > 0.6
+                        || slope(ground, x, z, 2.0) > 0.6
                         || self.hides(x, z)
                     {
                         continue;
@@ -517,12 +517,6 @@ pub(super) fn roof(kind: usize, pick: f64) -> [f32; 3] {
         _ => [[0.4, 0.155, 0.08], [0.33, 0.125, 0.075], [0.45, 0.2, 0.105]],
     };
     of[(pick * 3.0) as usize % 3]
-}
-
-/// How steeply the ground as drawn slopes at `x`, `z`.
-fn slope(x: f64, z: f64, ground: &dyn Fn(f64, f64) -> f64) -> f64 {
-    let e = 2.0;
-    (ground(x + e, z) - ground(x - e, z)).hypot(ground(x, z + e) - ground(x, z - e)) / (2.0 * e)
 }
 
 /// The tint of a tree's leaves in the midsummer sun: each its own shade,
