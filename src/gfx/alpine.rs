@@ -25,7 +25,7 @@ const LARCH_GOLD: V3 = [0.31, 0.17, 0.03];
 
 /// A model built with its gable to the east (+x), turned so the gable
 /// faces front (+z).
-fn gable_to_front(m: &mut Mesh) {
+pub(super) fn gable_to_front(m: &mut Mesh) {
     for v in m.v.chunks_mut(super::mesh::VERTEX_STRIDE) {
         for at in [0, 3] {
             let (x, z) = (v[at], v[at + 2]);

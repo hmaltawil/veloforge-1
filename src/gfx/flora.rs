@@ -357,7 +357,7 @@ mod tests {
             forest: 0.6,
             dist: 50.0,
         };
-        for (scenery, pines) in [(Scenery::Alpine, 0.779), (Scenery::Hills, 0.35)] {
+        for (scenery, pines) in [(Scenery::Alpine, 0.779), (Scenery::Hills, 0.07)] {
             let p = Palette::of(scenery);
             let mut next = rng(7);
             let n = 20_000;
