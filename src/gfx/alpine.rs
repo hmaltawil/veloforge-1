@@ -136,7 +136,7 @@ impl Mesh {
                 side,
                 u - 0.07,
                 u + 0.07,
-                floor,
+                floor + 0.04,
                 floor + 1.0,
                 b1 - 0.14,
                 b1,
@@ -206,7 +206,7 @@ impl Mesh {
             } else {
                 [0.8, 0.22, 0.36]
             };
-            let (h, s) = (0.1 + 0.14 * q(2), 0.09 + 0.05 * q(3));
+            let (h, s) = (0.1 + 0.14 * q(2), 0.09 + 0.04 * q(3));
             self.block(
                 side,
                 u - s,
@@ -395,12 +395,12 @@ pub fn log_house() -> Mesh {
         for (x, z) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
             let (a, b) = if k % 2 == 0 {
                 (
-                    [x * (hx - 0.05), z * hz],
+                    [x * (hx - 0.05), z * (hz + 0.01)],
                     [x * (hx + 0.26), z * (hz - 0.24)],
                 )
             } else {
                 (
-                    [x * hx, z * (hz - 0.05)],
+                    [x * (hx + 0.01), z * (hz - 0.05)],
                     [x * (hx - 0.24), z * (hz + 0.26)],
                 )
             };
@@ -648,7 +648,7 @@ pub fn painted_house() -> Mesh {
     }
     // The gable to the road.
     m.surround(Side::East, 0.0, 1.3, 0.3, 2.3, hx, WHITE_TRIM);
-    m.door(Side::East, 0.0, 1.2, 2.25, hx + 0.02, oak, false);
+    m.door(Side::East, 0.0, 1.2, 2.25, hx + 0.04, oak, false);
     for (k, u) in [-2.75f32, 2.75].into_iter().enumerate() {
         m.window(Side::East, u, 1.05, 1.1, 2.35, hx, k == 1, shutters);
         m.flower_box(Side::East, u, 1.05, 0.97, hx + 0.1, 5 * k as u32);

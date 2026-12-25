@@ -1198,16 +1198,17 @@ pub fn minka() -> Mesh {
     // screens (shoji) in place of the wall, two of them open.
     let front = hz;
     m.cuboid(
+        // (A little over the footing it covers the edge of.)
         [-hx + 0.3, floor - 0.08, front],
-        [hx - 0.3, floor, front + 1.0],
+        [hx - 0.3, floor + 0.01, front + 1.0],
         [0.2, 0.135, 0.085],
     );
-    for k in 0..12 {
-        // The deck's boards.
+    for k in 1..12 {
+        // The joints between the deck's boards.
         let x0 = -hx + 0.3 + k as f32 * (len - 0.6) / 12.0;
         m.cuboid(
             [x0, floor, front],
-            [x0 + 0.015, floor + 0.005, front + 1.0],
+            [x0 + 0.015, floor + 0.015, front + 1.0],
             [0.12, 0.08, 0.05],
         );
     }
@@ -1285,10 +1286,10 @@ pub fn minka() -> Mesh {
             DARK_WOOD,
         );
         m.quad(
-            [x0, sy0, zb],
-            [x0 + pw, sy0, zb],
-            [x0 + pw, sy0 + 0.3, zb],
-            [x0, sy0 + 0.3, zb],
+            [x0 + 0.05, sy0, zb],
+            [x0 + pw - 0.05, sy0, zb],
+            [x0 + pw - 0.05, sy0 + 0.3, zb],
+            [x0 + 0.05, sy0 + 0.3, zb],
             [0.14, 0.095, 0.06],
         );
         for c in 1..3 {
@@ -1952,11 +1953,13 @@ pub fn pagoda() -> Mesh {
             p(0.06, 4.95),
             GOLD,
         );
+        // Its other face, a sheet's thickness behind.
+        let q = |r: f32, y: f32| add(p(r, y), [sn * 0.015, 0.0, -c * 0.015]);
         m.quad(
-            p(0.06, 4.95),
-            p(0.3, 4.85),
-            p(0.34, 4.45),
-            p(0.06, 4.3),
+            q(0.06, 4.95),
+            q(0.3, 4.85),
+            q(0.34, 4.45),
+            q(0.06, 4.3),
             GOLD,
         );
     }

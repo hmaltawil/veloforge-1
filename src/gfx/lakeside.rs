@@ -729,8 +729,9 @@ pub(super) fn trees(m: &mut Mesh, spots: &[(f32, f32, f32, usize)], y: f32, fine
 /// rowing boat beside its landing.
 pub fn boathouse() -> Mesh {
     let mut m = Mesh::default();
-    let (x0, x1, hz, y, wall) = (1.0f32, 10.5f32, 3.1f32, 0.75f32, 3.5f32);
-    m.deck(-4.5, 12.6, 1.0, y, hz + 1.0);
+    // (The walls just clear of the ends of the deck's planks.)
+    let (x0, x1, hz, y, wall) = (1.0f32, 10.5f32, 3.085f32, 0.75f32, 3.5f32);
+    m.deck(-4.5, 12.6, 1.0, y, 4.1);
     for x in [x0 + 0.2, 4.2, 7.4, x1 - 0.2] {
         for z in [-hz + 0.2, hz - 0.2] {
             m.tube([x, -5.0, z], [x, y, z], 0.16, 0.15, 7, scale(TIMBER, 0.8));
@@ -1091,7 +1092,13 @@ pub fn lilies() -> Mesh {
         let q = |i: u32| rnd(641, k, i);
         let a = k as f32 * 2.399_963 + q(1);
         let r = 5.4 * ((k as f32 + 0.5) / 62.0).sqrt();
-        let c = [a.cos() * r, 0.035 + 0.012 * q(2), a.sin() * r * 0.75];
+        // Each lies clear of those it overlaps (its neighbours along the
+        // spiral are 5, 8, 13 or 21 further on).
+        let c = [
+            a.cos() * r,
+            0.02 + 0.011 * (k % 6) as f32,
+            a.sin() * r * 0.75,
+        ];
         let size = 0.22 + 0.2 * q(3);
         let green = lerp([0.05, 0.13, 0.03], [0.2, 0.16, 0.035], q(4) * q(4));
         // A disc with its notch, tilted a hair.
@@ -1099,7 +1106,10 @@ pub fn lilies() -> Mesh {
         let n = 8;
         let rim = |i: usize| {
             let b = turn + 0.25 + (std::f32::consts::TAU - 0.5) * i as f32 / n as f32;
-            add(c, [b.cos() * size, 0.02 * (b - turn).sin(), b.sin() * size])
+            add(
+                c,
+                [b.cos() * size, 0.004 * (b - turn).sin(), b.sin() * size],
+            )
         };
         for i in 0..n {
             m.facing(

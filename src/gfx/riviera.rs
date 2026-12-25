@@ -658,7 +658,7 @@ fn house(shape: u32, far: bool) -> Mesh {
         0.2,
         wall,
         hz,
-        hz + 0.09,
+        hz + 0.1,
         [0.26, 0.15, 0.09],
     );
     // Dressed stones up the corners, long and short in turn.
@@ -785,12 +785,13 @@ fn house(shape: u32, far: bool) -> Mesh {
             m.mat = MAT_LIMESTONE;
             m.block(
                 Side::Front,
-                -hx,
-                hx,
+                // (Standing out a little from under the columns.)
+                -hx - 0.02,
+                hx + 0.02,
                 -FOOTING,
                 0.1,
                 hz,
-                out,
+                out + 0.02,
                 [0.46, 0.38, 0.28],
             );
             m.mat = MAT_MATT;
@@ -981,11 +982,12 @@ fn front_door(m: &mut Mesh, u: f32, d: f32, paint: V3) {
         let x = u + s * (w + 0.11);
         m.block(side, x - 0.12, x + 0.12, 0.0, h, d, front, stone);
     }
-    m.panel(side, u - w, u + w, 0.0, h, d + 0.05, paint);
+    // (Clear of the footing, which stands out as far as `d + 0.05`.)
+    m.panel(side, u - w, u + w, 0.0, h, d + 0.065, paint);
     for (y0, y1) in [(0.22, 0.95), (1.08, 1.92)] {
         for s in [-1.0f32, 1.0] {
             let x = u + s * 0.27;
-            m.panel(side, x - 0.2, x + 0.2, y0, y1, d + 0.07, scale(paint, 1.5));
+            m.panel(side, x - 0.2, x + 0.2, y0, y1, d + 0.08, scale(paint, 1.5));
         }
     }
     let n = 8;
@@ -1212,8 +1214,8 @@ pub fn pavement() -> Mesh {
             scale(c, 1.12),
         );
         m.quad(
-            [a, top, 0.32],
-            [b, top, 0.32],
+            [a, top, 0.3],
+            [b, top, 0.3],
             [b, top, 0.05],
             [a, top, 0.05],
             c,
@@ -1745,7 +1747,8 @@ pub fn lighthouse() -> Mesh {
             &mut m,
             land,
             (-1.1, 1.1),
-            (y, y + 0.18),
+            // (Down into what each stands on.)
+            (y - 0.05, y + 0.18),
             (-0.6, d),
             scale(stone, 1.15),
         );
