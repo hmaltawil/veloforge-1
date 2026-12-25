@@ -817,6 +817,7 @@ void main() {
     // Forest floor: needles, moss and leaf litter.
     vec3 floor_col = mix(vec3(0.03, 0.06, 0.018), vec3(0.075, 0.06, 0.03), n2) * (0.8 + 0.4 * n3);
     col = mix(col, floor_col, smoothstep(0.15, 0.55, v_forest));
+#ifndef JAPAN
     if (v_forest < 0.0) {
         // The coast's villages: worn flagstones between the houses, weeds
         // in the joints, giving way raggedly to the grass.
@@ -825,6 +826,7 @@ void main() {
             col = mix(col, flagstones(w, n1, n2, n4, dcam), paved);
         }
     }
+#endif
     // Rock on steep slopes, in tilted layers.
     float rock = smoothstep(0.8, 0.62, n.y);
     float ribs = 0.5;
@@ -2190,8 +2192,11 @@ void main() {
     size *= smoothstep(u_water + 0.5, u_water + 1.6, g.x);
     size *= 1.0 - smoothstep(0.45, 0.7, steep);
     size *= 1.0 - 0.6 * smoothstep(0.2, 0.7, g.z);
-    // None on a village's paving (its forest is below nought).
+#ifndef JAPAN
+    // None on a village's paving (its forest is below nought; in Japan that
+    // is petals under the cherries).
     size *= smoothstep(-0.3, -0.1, g.z);
+#endif
     // Beside the road the ground rises to meet the tarmac.
     float y = g.x + 0.27 * (1.0 - smoothstep(4.6, 5.8, g.y)) - 0.03;
     float turn = i_seed.z + again * 6.2832;
