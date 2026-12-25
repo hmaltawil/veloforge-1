@@ -1294,7 +1294,7 @@ pub fn place(geo: &RouteGeo, side: f64) -> Vec<Wonder> {
     // water. (Between the avenues' trees they would hardly be seen.)
     for (model, step, share, off, reach, apart) in [
         (wonders::BOATHOUSE, 640.0, 0.62, 0.0, 14.0, 60.0),
-        (wonders::JETTY, 310.0, 0.55, 0.0, 15.0, 35.0),
+        (wonders::LAKE_JETTY, 310.0, 0.55, 0.0, 15.0, 35.0),
         (wonders::SWANS, 240.0, 0.6, 9.0, 5.0, 4.0),
         (wonders::LILIES, 90.0, 0.55, 8.0, 6.0, 1.0),
     ] {
@@ -1423,7 +1423,7 @@ mod tests {
             (wonders::CASTLE_ISLE, 2, 4),
             (wonders::WOOD_ISLE, 4, 40),
             (wonders::BOATHOUSE, 4, 25),
-            (wonders::JETTY, 6, 50),
+            (wonders::LAKE_JETTY, 6, 50),
             (wonders::ROWBOAT, 5, 80),
             (wonders::SAILBOAT, 5, 100),
             (wonders::SWANS, 10, 70),
@@ -1460,7 +1460,7 @@ mod tests {
                         let (s, c) = (-w.rot as f64).sin_cos();
                         let (across, along) = (dx * c - dz * s, dx * s + dz * c);
                         along.abs() > 2.0 || !(1.2..7.5).contains(&across.abs())
-                    } else if [wonders::BOATHOUSE, wonders::JETTY].contains(&w.model) {
+                    } else if [wonders::BOATHOUSE, wonders::LAKE_JETTY].contains(&w.model) {
                         // (Their feet are on the bank; the rest reaches out.)
                         dx.hypot(dz) > 7.5
                     } else {

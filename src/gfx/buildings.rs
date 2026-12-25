@@ -4,10 +4,10 @@
 use super::math::*;
 use super::mesh::{tinted, Mesh, MAT_GLOSS, MAT_LAMP, MAT_MATT, MAT_SMOKE, MAT_WINDOW};
 
-const STONE: V3 = [0.2, 0.19, 0.18];
-const TIMBER: V3 = [0.11, 0.07, 0.045];
+pub(super) const STONE: V3 = [0.2, 0.19, 0.18];
+pub(super) const TIMBER: V3 = [0.11, 0.07, 0.045];
 const FRAME: V3 = [0.58, 0.56, 0.52];
-const GLASS: V3 = [0.03, 0.04, 0.055];
+pub(super) const GLASS: V3 = [0.03, 0.04, 0.055];
 /// How deep the stone footings go: on a slope a building stands at the top
 /// of its ground, and the footing shows below it on the downhill side.
 pub const FOUNDATION: f32 = 3.5;
@@ -33,7 +33,7 @@ pub(super) enum Side {
 
 /// A point on a wall plane: `u` to the right as seen from outside, `v` up,
 /// `d` out from the building's centre.
-fn at(side: Side, u: f32, v: f32, d: f32) -> V3 {
+pub(super) fn at(side: Side, u: f32, v: f32, d: f32) -> V3 {
     match side {
         Side::Front => [u, v, d],
         Side::Back => [-u, v, -d],

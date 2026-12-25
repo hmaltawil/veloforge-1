@@ -24,6 +24,15 @@ pub const MAT_RUBBLE: f32 = 0.41;
 /// across the water.
 pub const MAT_GREAT_TILES: f32 = 0.395;
 pub const MAT_ASHLAR: f32 = 0.47;
+/// The coast's rock, painted walls, pavements, roof tiles and louvred
+/// shutters, given their texture by the object shader.
+pub const MAT_COAST_TILES: f32 = 0.55;
+pub const MAT_FLAGS: f32 = 0.62;
+pub const MAT_LIMESTONE: f32 = 0.65;
+/// A round tower's paint: weathered as the plaster is, but sound.
+pub const MAT_PAINTED: f32 = 0.72;
+pub const MAT_COAST_PLASTER: f32 = 0.75;
+pub const MAT_LOUVRE: f32 = 0.85;
 pub const MAT_WINDOW: f32 = 1.0;
 /// Paper screens (shoji): matt by day, lit from inside after dark.
 pub const MAT_PAPER: f32 = 1.25;
