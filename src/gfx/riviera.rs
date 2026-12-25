@@ -2115,7 +2115,7 @@ pub fn lighthouse() -> Mesh {
         }
         house.bench(side, 0.0, 2.6);
     }
-    m.append(&house, [-10.8, 0.0, 0.0], 0.0);
+    m.place(&house, [-10.8, 0.0, 0.0], 1.0);
     m
 }
 
@@ -2489,7 +2489,7 @@ pub fn jetty() -> Mesh {
     );
     let lamp = street_lamp();
     for z in [7.0, 19.0] {
-        m.append(&lamp, [-1.6, 1.5, z], 0.0);
+        m.place(&lamp, [-1.6, 1.5, z], 1.0);
     }
     m
 }
@@ -2511,19 +2511,4 @@ pub fn beams() -> Mesh {
         });
     }
     m
-}
-
-impl Mesh {
-    /// `other` moved to `at` and turned by `a` about the y axis.
-    fn append(&mut self, other: &Mesh, at: V3, a: f32) {
-        let (s, c) = a.sin_cos();
-        for v in other.v.chunks(VERTEX_STRIDE) {
-            let turn = |x: f32, z: f32| (c * x + s * z, -s * x + c * z);
-            let (x, z) = turn(v[0], v[2]);
-            let (nx, nz) = turn(v[3], v[5]);
-            self.v
-                .extend_from_slice(&[x + at[0], v[1] + at[1], z + at[2], nx, v[4], nz]);
-            self.v.extend_from_slice(&v[6..VERTEX_STRIDE]);
-        }
-    }
 }

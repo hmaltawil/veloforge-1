@@ -13,7 +13,7 @@ use super::japanese::{self, DARK_WOOD, GOLD, PLASTER, STONE, TILE, VERMILION};
 use super::math::*;
 use super::mesh::{rnd, Mesh, MAT_GLOSS, MAT_LAMP, MAT_MATT, MAT_PAPER, VERTEX_STRIDE};
 use super::terrain::RouteGeo;
-use super::wonders::{self, Rng, Wonder};
+use super::wonders::{self, across, at_a_km, beside, wrap, Adrift, Rng, Wonder};
 use crate::route::Route;
 use std::f64::consts::TAU;
 
@@ -110,10 +110,6 @@ pub fn stretches(route: &Route) -> Vec<Stretch> {
         });
     }
     out
-}
-
-fn wrap(a: f64) -> f64 {
-    (a + std::f64::consts::PI).rem_euclid(TAU) - std::f64::consts::PI
 }
 
 // ---- the models -------------------------------------------------------------
@@ -920,13 +916,7 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
     let route = &geo.route;
     let seed = route.seed;
     let mut out: Vec<Wonder> = Vec::new();
-    let beside = |d: f64, side: f64, off: f64| {
-        let p = route.at(d);
-        (
-            p.x + side * off * p.heading.cos(),
-            p.z - side * off * p.heading.sin(),
-        )
-    };
+    let beside = |d: f64, side: f64, off: f64| beside(route, d, side, off);
     for s in geo.stretches.iter() {
         let (model, step, reach) = match s.kind {
             Kind::Gates => (wonders::LANE_GATE, LANE_STEP, 7.0),
@@ -937,37 +927,18 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
         for k in 0..n {
             let d = s.from + (k as f64 + 0.5) * step;
             // The kilometres have gates of their own.
-            if (d / 1000.0 - (d / 1000.0).round()).abs() < 0.012 {
-                continue;
+            if !at_a_km(d) {
+                out.push(across(route, model, d, reach));
             }
-            let p = route.at(d);
-            out.push(Wonder {
-                keep: 0.0,
-                model,
-                at: [p.x, p.ele, p.z],
-                rot: -p.heading as f32,
-                scale: [1.0; 2],
-                reach,
-            });
         }
     }
     for s in geo.stretches.iter().filter(|s| s.kind == Kind::Gates) {
-        let mut stand = |model, d: f64, reach| {
-            let p = route.at(d);
-            out.push(Wonder {
-                keep: 0.0,
-                model,
-                at: [p.x, p.ele, p.z],
-                rot: -p.heading as f32,
-                scale: [1.0; 2],
-                reach,
-            });
-        };
+        let mut stand = |model, d: f64, reach| out.push(across(route, model, d, reach));
         let n = ((s.to - s.from) / LANE_STEP) as usize;
         let ends = [s.from - 1.6, s.from + (n as f64) * LANE_STEP + 1.6];
         for d in ends {
             // (Not into a kilometre's gate.)
-            if (d / 1000.0 - (d / 1000.0).round()).abs() > 0.012 {
+            if !at_a_km(d) {
                 stand(wonders::LANE_HEAD, d, 8.5);
             }
         }
@@ -1003,57 +974,40 @@ pub fn place(geo: &RouteGeo, water_side: f64) -> Vec<Wonder> {
             }
             d += 4600.0 + 900.0 * Rng::new(d as i64, 3, seed + 41).next();
         }
-        let clear_of_gates = |out: &[Wonder], x: f64, z: f64, r: f64| {
-            out.iter()
-                .filter(|w| w.model == wonders::GREAT_TORII)
-                .all(|w| (x - w.at[0]).hypot(z - w.at[2]) > r)
+        // (Lanterns do not drift through a gate's legs or over an islet.)
+        let clear_of = |out: &[Wonder], x: f64, z: f64, r: f64, lanterns: bool| {
+            out.iter().all(|w| {
+                let room = match w.model {
+                    wonders::GREAT_TORII => r,
+                    wonders::PINE_ISLE if lanterns => r + w.reach as f64,
+                    _ => return true,
+                };
+                (x - w.at[0]).hypot(z - w.at[2]) > room
+            })
         };
         // Islets, boats and floating lanterns, a cell of the lake each.
         for (model, size, share, near, far, reach, clear) in [
             (wonders::PINE_ISLE, 420.0, 0.62, 110.0, 1500.0, 13.0, 170.0),
             (wonders::BOAT, 260.0, 0.34, 45.0, 900.0, 5.0, 45.0),
-            (wonders::LANTERNS, 80.0, 0.6, 38.0, 230.0, 34.0, 0.0),
+            (wonders::LANTERNS, 80.0, 0.6, 38.0, 230.0, 34.0, 29.0),
         ] {
-            let mut seen = std::collections::HashSet::new();
-            let mut d = 0.0;
-            while d < route.length {
-                let mut off = near;
-                while off < far {
-                    let (x, z) = beside(d, water_side, off);
-                    let cell = ((x / size).floor() as i64, (z / size).floor() as i64);
-                    off += size * 0.5;
-                    if !seen.insert(cell) {
-                        continue;
-                    }
-                    let mut rng = Rng::new(cell.0, cell.1, seed + 50 + model as u64);
-                    if rng.next() > share {
-                        continue;
-                    }
-                    let x = (cell.0 as f64 + 0.15 + 0.7 * rng.next()) * size;
-                    let z = (cell.1 as f64 + 0.15 + 0.7 * rng.next()) * size;
-                    let dist = geo.nearest(x, z).dist;
-                    if dist < near || dist > far + size || !geo.sample(x, z).water {
-                        continue;
-                    }
-                    if !clear_of_gates(&out, x, z, clear) {
-                        continue;
-                    }
-                    let s = if model == wonders::PINE_ISLE {
-                        1.0 + 0.9 * rng.next() as f32
-                    } else {
-                        1.0
-                    };
-                    out.push(Wonder {
-                        keep: 0.0,
-                        model,
-                        at: [x, level, z],
-                        rot: (rng.next() * TAU) as f32,
-                        scale: [s; 2],
-                        reach: reach * s,
-                    });
-                }
-                d += 60.0;
-            }
+            let scale = match model {
+                wonders::PINE_ISLE => (1.0, 0.9),
+                _ => (1.0, 0.0),
+            };
+            let adrift = Adrift {
+                model,
+                size,
+                share,
+                near,
+                far,
+                reach,
+                scale,
+                seed: seed + 50,
+            };
+            adrift.set(geo, (water_side, level), &mut out, |out, x, z| {
+                clear_of(out, x, z, clear, model == wonders::LANTERNS)
+            });
         }
     }
     // The castle: on the best rise near the road, looking down on it, well
