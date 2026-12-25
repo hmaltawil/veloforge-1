@@ -703,15 +703,11 @@ const JAPAN: Spec = Spec {
     look: Look {
         // A soft spring sky; the air clear enough that the volcano
         // stands out across the land.
-        sky_top: [50, 112, 200],
-        sky_horizon: [198, 214, 232],
+        sky_top: [40, 104, 206],
+        sky_horizon: [172, 206, 240],
         sun: [1.12, 1.02, 0.9],
-        fog: 0.00072,
-        grass: [
-            [0.034, 0.095, 0.03],
-            [0.074, 0.16, 0.045],
-            [0.15, 0.17, 0.068],
-        ],
+        fog: 0.00058,
+        grass: [[0.05, 0.1, 0.03], [0.105, 0.165, 0.048], [0.19, 0.19, 0.08]],
     },
     otherworld: false,
     sounds: Sounds {

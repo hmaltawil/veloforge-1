@@ -11,7 +11,7 @@ use super::math::*;
 use super::mesh::MAT_FABRIC;
 use super::mesh::{
     hued, rnd, rough, tinted, Crown, Mesh, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_MATT, MAT_PAPER,
-    VERTEX_STRIDE,
+    SPRAY, SPRAY_CORNER, SPRAY_EDGE, VERTEX_STRIDE,
 };
 
 // ---- trees ------------------------------------------------------------------
@@ -19,10 +19,10 @@ use super::mesh::{
 /// Cherry bark: dark, a little purple, banded across with pale lenticels.
 const CHERRY_BARK: V3 = [0.085, 0.062, 0.06];
 /// Blossom: the palest pink, nearly white in the sun.
-const BLOSSOM: V3 = [0.6, 0.38, 0.49];
+pub(super) const BLOSSOM: V3 = [0.9, 0.44, 0.56];
 /// Japanese maple: deep crimson.
-const MOMIJI: V3 = [0.34, 0.035, 0.045];
-const CEDAR_BARK: V3 = [0.2, 0.095, 0.06];
+const MOMIJI: V3 = [0.46, 0.045, 0.04];
+pub(super) const CEDAR_BARK: V3 = [0.2, 0.095, 0.06];
 const CEDAR_GREEN: V3 = [0.035, 0.07, 0.036];
 const PINE_BARK: V3 = [0.085, 0.075, 0.07];
 const PINE_NEEDLES: V3 = [0.032, 0.074, 0.036];
@@ -38,121 +38,158 @@ fn banded(col: V3, seed: u32) -> impl Fn(usize, usize) -> V3 {
     }
 }
 
-/// Unit-height cherry in full blossom: a short, dark trunk that forks low
-/// into five limbs spreading wide, a leader rising through the middle, and
-/// over them a broad, soft umbrella of pale pink, every cloud of blossom
-/// on a limb or twig of its own. Drawn wider than tall, it is the tree
-/// people stop under.
+impl Mesh {
+    /// One spray, `r` across (radius), its middle at `c`, facing `face`,
+    /// lit as if it faced `lit`.
+    fn spray(&mut self, c: V3, face: V3, lit: V3, r: f32, col: V3, seed: u32) {
+        let side = if face[1].abs() > 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let u = norm(cross(side, face));
+        let v = cross(face, u);
+        let n = 5;
+        let turn = rnd(seed, 1, 0) * 6.3;
+        let rim = |k: usize| {
+            let a = turn + (k % n) as f32 / n as f32 * std::f32::consts::TAU;
+            let d = add(scale(u, a.cos() * r), scale(v, a.sin() * r));
+            // Bent back a little at its rim, so it is not a flat plate.
+            (
+                add(add(c, d), scale(face, -0.22 * r)),
+                norm(add(lit, scale(d, 0.55 / r))),
+            )
+        };
+        for k in 0..n {
+            self.mat = SPRAY;
+            self.push(c, lit, col);
+            for j in [k, k + 1] {
+                // Which corner it is, for its place in the picture of sprays.
+                self.mat = SPRAY + SPRAY_EDGE + SPRAY_CORNER * (j % n) as f32;
+                let (p, nn) = rim(j);
+                self.push(p, nn, col);
+            }
+        }
+        self.mat = MAT_LEAF;
+    }
+
+    /// A cloud of `cards` sprays over a ball round `c` (half sizes `r`),
+    /// thinner on its underside, each `size` across and turned a little its
+    /// own way; shaded by its place in the `whole` crown, `deep` of its
+    /// light lost inside and below.
+    #[allow(clippy::too_many_arguments)]
+    fn spray_cloud(
+        &mut self,
+        c: V3,
+        r: V3,
+        cards: usize,
+        size: f32,
+        col: V3,
+        deep: f32,
+        seed: u32,
+        whole: Crown,
+    ) {
+        for k in 0..cards {
+            let q = |n: u32| rnd(seed, k as u32, n);
+            let y = 1.0 - (k as f32 + 0.5) / cards as f32 * 1.72;
+            let ring = (1.0 - y * y).max(0.0).sqrt();
+            let a = k as f32 * 2.399_963 + 1.2 * q(1);
+            let d = [a.cos() * ring, y, a.sin() * ring];
+            let far = 0.72 + 0.33 * q(2);
+            let p = add(c, [d[0] * r[0] * far, d[1] * r[1] * far, d[2] * r[2] * far]);
+            let jitter = [q(3) - 0.5, q(4) - 0.5, q(5) - 0.5];
+            let face = norm(add(d, scale(jitter, 1.3)));
+            let lit = norm(add(
+                add(scale(d, 0.5), scale(norm(sub(p, whole.c)), 0.6)),
+                [0.0, 0.15, 0.0],
+            ));
+            let height = ((p[1] - whole.c[1]) / whole.r * 0.5 + 0.5).clamp(0.0, 1.0);
+            let outer = (len(sub(p, whole.c)) / whole.r).clamp(0.0, 1.0);
+            let shade = 1.0 - deep * (1.0 - 0.55 * height - 0.45 * outer);
+            let own = tinted(hued(col, 0.3 * (q(6) - 0.5), shade * (0.9 + 0.2 * q(7))));
+            self.spray(
+                p,
+                face,
+                lit,
+                size * (0.8 + 0.4 * q(8)),
+                own,
+                seed * 131 + k as u32,
+            );
+        }
+    }
+}
+
+/// Unit-height cherry in full blossom: a slender, dark trunk forking into
+/// five limbs that rise and spread wide, a leader through the middle, and
+/// over them a broad, airy umbrella of pale pink made of sprays, the sky
+/// showing through between its clouds and dark twigs beneath. Drawn wider
+/// than tall, it is the tree people stop under, and two rows of them meet
+/// over a road.
 pub fn sakura() -> Mesh {
     let mut m = Mesh::default();
     m.sweep(
         &[
-            ([0.0, 0.0, 0.0], 0.085),
-            ([0.004, 0.035, 0.002], 0.058),
-            ([0.014, 0.12, 0.006], 0.05),
-            ([0.01, 0.2, 0.0], 0.047),
-            ([0.004, 0.26, -0.004], 0.044),
-            ([0.0, 0.5, 0.004], 0.026),
-            ([0.004, 0.68, 0.0], 0.016),
-            ([0.0, 0.8, 0.0], 0.006),
+            ([0.0, 0.0, 0.0], 0.046),
+            ([0.003, 0.03, 0.002], 0.031),
+            ([0.012, 0.12, 0.005], 0.026),
+            ([0.016, 0.22, 0.0], 0.025),
+            ([0.004, 0.31, -0.004], 0.023),
+            ([-0.008, 0.52, 0.006], 0.013),
+            ([0.004, 0.7, 0.0], 0.008),
+            ([0.0, 0.86, 0.0], 0.003),
         ],
         8,
         banded(CHERRY_BARK, 3),
     );
     let whole = Crown {
-        c: [0.0, 0.62, 0.0],
-        r: 0.52,
+        c: [0.0, 0.66, 0.0],
+        r: 0.5,
     };
     let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
-    // Five limbs: out low, then rising, their ends bowing under the
-    // blossom; each with a twig off to one side.
-    let mut ends = Vec::new();
+    let mut clouds: Vec<(V3, V3, usize)> = Vec::new();
     for k in 0..5 {
         let q = |n: u32| rnd(71, k as u32, n);
         let a = k as f32 * golden * 2.0 + 0.35 * q(1);
         let dir = [a.cos(), 0.0, a.sin()];
         let side = [-dir[2], 0.0, dir[0]];
-        let from = [0.006, 0.23 + 0.04 * q(2), 0.0];
-        let reach = 0.3 + 0.06 * q(3);
-        let elbow = add(from, add(scale(dir, reach * 0.35), [0.0, 0.13, 0.0]));
-        let knee = add(
-            from,
+        let from = [0.004, 0.25 + 0.06 * q(2), 0.0];
+        let reach = 0.33 + 0.05 * q(3);
+        let along = |t: f32, up: f32, off: f32| {
             add(
-                add(scale(dir, reach * 0.72), scale(side, 0.04 * (q(4) - 0.5))),
-                [0.0, 0.26 + 0.04 * q(5), 0.0],
-            ),
-        );
-        let end = add(from, add(scale(dir, reach), [0.0, 0.28 + 0.03 * q(6), 0.0]));
+                from,
+                add(add(scale(dir, reach * t), scale(side, off)), [0.0, up, 0.0]),
+            )
+        };
+        let bend = 0.05 * (q(4) - 0.5);
+        let elbow = along(0.3, 0.15, bend);
+        let knee = along(0.68, 0.29 + 0.03 * q(5), -bend);
+        let end = along(1.0, 0.36 + 0.03 * q(6), 0.0);
         m.sweep(
-            &[(from, 0.036), (elbow, 0.027), (knee, 0.017), (end, 0.008)],
+            &[(from, 0.017), (elbow, 0.0135), (knee, 0.009), (end, 0.004)],
             5,
             banded(CHERRY_BARK, 11 + k as u32),
         );
-        let turn = if k % 2 == 0 { 0.9 } else { -0.9 };
-        let tdir = [(a + turn).cos(), 0.0, (a + turn).sin()];
-        let tip = add(
-            elbow,
-            add(scale(tdir, 0.16), [0.0, 0.27 + 0.04 * q(7), 0.0]),
-        );
-        let tmid = add(elbow, add(scale(tdir, 0.08), [0.0, 0.14, 0.0]));
-        m.sweep(
-            &[(elbow, 0.014), (tmid, 0.01), (tip, 0.005)],
-            4,
-            banded(CHERRY_BARK, 21 + k as u32),
-        );
-        ends.push((end, dir, tip));
+        // Two twigs off each limb, one either side, rising into the crown.
+        for (t, turn) in [(elbow, 0.95f32), (knee, -0.85)] {
+            let a = a + turn;
+            let tdir = [a.cos(), 0.0, a.sin()];
+            let tip = add(t, add(scale(tdir, 0.15), [0.0, 0.2 + 0.05 * q(7), 0.0]));
+            let mid = add(t, add(scale(tdir, 0.09), [0.0, 0.09, 0.0]));
+            m.sweep(
+                &[(t, 0.007), (mid, 0.005), (tip, 0.002)],
+                4,
+                banded(CHERRY_BARK, 21 + k as u32),
+            );
+            clouds.push((tip, [0.155, 0.085, 0.15], 15));
+        }
+        clouds.push((add(end, scale(dir, 0.0)), [0.165, 0.095, 0.16], 18));
     }
+    clouds.push(([0.0, 0.88, 0.0], [0.2, 0.09, 0.19], 18));
+    clouds.push(([0.02, 0.72, -0.01], [0.2, 0.1, 0.2], 12));
     m.mat = MAT_LEAF;
-    for (k, &(end, dir, tip)) in ends.iter().enumerate() {
-        // A wide, soft cloud round each limb's end, its underside low so
-        // the dark limbs show beneath.
-        m.leaf_mass(
-            add(end, add(scale(dir, 0.02), [0.0, 0.01, 0.0])),
-            [0.2, 0.12, 0.19],
-            6,
-            (0.075, 0.115),
-            (0.7, 1.0),
-            BLOSSOM,
-            151 + k as u32,
-            whole,
-            (4, 6),
-        );
-        m.leaf_mass(
-            add(tip, [0.0, 0.02, 0.0]),
-            [0.15, 0.1, 0.14],
-            4,
-            (0.07, 0.1),
-            (0.65, 0.95),
-            BLOSSOM,
-            161 + k as u32,
-            whole,
-            (3, 5),
-        );
+    for (k, (c, r, cards)) in clouds.into_iter().enumerate() {
+        m.spray_cloud(c, r, cards, 0.078, BLOSSOM, 0.3, 151 + k as u32, whole);
     }
-    // The middle of the crown, round the leader, closing it between the
-    // limbs' clouds; and the domed top on the leader's end.
-    m.leaf_mass(
-        [0.0, 0.64, 0.0],
-        [0.28, 0.12, 0.27],
-        6,
-        (0.085, 0.12),
-        (0.55, 0.85),
-        BLOSSOM,
-        169,
-        whole,
-        (4, 6),
-    );
-    m.leaf_mass(
-        [0.0, 0.8, 0.0],
-        [0.25, 0.11, 0.24],
-        6,
-        (0.08, 0.115),
-        (0.6, 0.95),
-        BLOSSOM,
-        171,
-        whole,
-        (4, 6),
-    );
     m
 }
 
@@ -325,16 +362,15 @@ pub fn momiji() -> Mesh {
             0.3 * t as f32 + 0.2 * (q(1) - 0.5),
             0.92 + 0.1 * t as f32,
         );
-        m.leaf_mass(
+        m.spray_cloud(
             c,
-            [w, w * 0.42, w * 0.9],
-            5,
-            (0.06, 0.09),
-            (0.5, 0.8),
+            [w, w * 0.34, w * 0.9],
+            13,
+            0.075,
             col,
+            0.45,
             181 + n as u32,
             whole,
-            (3, 6),
         );
     }
     m
@@ -381,6 +417,70 @@ pub fn sugi() -> Mesh {
     // The tip.
     let tip = tinted(hued(CEDAR_GREEN, 0.2, 1.2));
     needle_dome(&mut m, [0.0, 0.93, 0.0], 0.035, 0.07, tip, 330);
+    m
+}
+
+/// Unit-height clump of tall timber bamboo: slim, ringed green culms
+/// close together, leaning a little apart and bowing at their tips, bare
+/// below and hung with fine, drooping sprays of leaf above. Drawn about
+/// half as wide as tall, a few rows of them make a grove.
+pub fn bamboo() -> Mesh {
+    let mut m = Mesh::default();
+    let whole = Crown {
+        c: [0.0, 0.72, 0.0],
+        r: 0.42,
+    };
+    let mut leaves = Vec::new();
+    for k in 0..6 {
+        let q = |n: u32| rnd(131, k, n);
+        let a = k as f32 * 2.399_963 + 0.6 * q(1);
+        let out = [a.cos(), 0.0, a.sin()];
+        let r = 0.2 * ((k as f32 + 0.4) / 6.0).sqrt();
+        let foot = scale(out, r);
+        let tall = 0.84 + 0.14 * q(2);
+        let bow = 0.1 + 0.12 * q(3);
+        let at = |t: f32| {
+            add(
+                foot,
+                [
+                    out[0] * bow * t.powi(3),
+                    tall * (t - 0.1 * t.powi(4)),
+                    out[2] * bow * t.powi(3),
+                ],
+            )
+        };
+        // Older culms yellower.
+        let green = hued([0.19, 0.25, 0.075], 0.8 * (q(4) - 0.4), 0.85 + 0.35 * q(5));
+        let path: Vec<(V3, f32)> = [0.0, 0.18, 0.36, 0.54, 0.72, 0.88, 1.0]
+            .into_iter()
+            .map(|t| (at(t), 0.0115 * (1.0 - 0.82 * t)))
+            .collect();
+        m.sweep(&path, 5, |ring, _| {
+            scale(green, if ring % 2 == 0 { 0.8 } else { 1.12 })
+        });
+        for (j, t) in [0.5f32, 0.66, 0.81, 0.95].into_iter().enumerate() {
+            let turn = a + 2.4 * j as f32 + q(10 + j as u32);
+            let side = 0.075 * (1.15 - 0.6 * t);
+            leaves.push((
+                add(at(t), [turn.cos() * side, -0.015, turn.sin() * side]),
+                0.13 * (1.2 - 0.55 * t),
+                k * 4 + j as u32,
+            ));
+        }
+    }
+    m.mat = MAT_LEAF;
+    for (c, r, n) in leaves {
+        m.spray_cloud(
+            c,
+            [r, r * 0.3, r],
+            7,
+            0.062,
+            [0.13, 0.235, 0.045],
+            0.5,
+            701 + n,
+            whole,
+        );
+    }
     m
 }
 
@@ -445,6 +545,15 @@ pub fn tea_row() -> Mesh {
 /// and on each limb and twig a rounded cloud of needles resting on it,
 /// flat beneath, lumpy with tufts and paler with new growth on top.
 pub fn kuromatsu() -> Mesh {
+    kuromatsu_of(true)
+}
+
+/// The same pine from far off, its cushions plain.
+pub fn kuromatsu_far() -> Mesh {
+    kuromatsu_of(false)
+}
+
+fn kuromatsu_of(fine: bool) -> Mesh {
     let mut m = Mesh::default();
     // The trunk leans one way, then turns back towards the top.
     let trunk = [
@@ -456,7 +565,7 @@ pub fn kuromatsu() -> Mesh {
         ([0.06, 0.74, 0.0], 0.017),
         ([0.03, 0.86, 0.0], 0.01),
     ];
-    m.sweep(&trunk, 7, rough(PINE_BARK, 41));
+    m.sweep(&trunk, if fine { 7 } else { 4 }, rough(PINE_BARK, 41));
     // Limbs from the trunk, held out level: where they start (a point on
     // the trunk), which way they go, how far and how they rise.
     let limbs: [(usize, f32, f32, f32); 5] = [
@@ -475,7 +584,7 @@ pub fn kuromatsu() -> Mesh {
         let end = add(from, add(scale(dir, reach), [0.0, rise, 0.0]));
         m.sweep(
             &[(from, 0.018), (mid, 0.012), (end, 0.006)],
-            5,
+            if fine { 5 } else { 3 },
             rough(PINE_BARK, 61 + k as u32),
         );
         // A big cushion on the limb's end; a smaller one on a twig from
@@ -486,7 +595,7 @@ pub fn kuromatsu() -> Mesh {
         let twig = add(mid, add(scale(side, 0.07 * s), [0.0, 0.03, 0.0]));
         m.sweep(
             &[(mid, 0.008), (twig, 0.004)],
-            4,
+            if fine { 4 } else { 3 },
             rough(PINE_BARK, 71 + k as u32),
         );
         pads.push((twig, 0.085 + 0.015 * q(2)));
@@ -498,6 +607,12 @@ pub fn kuromatsu() -> Mesh {
         let q = |n: u32| rnd(59, k as u32, n);
         let col = tinted(hued(PINE_NEEDLES, 0.3 * (q(1) - 0.5), 0.9 + 0.2 * q(2)));
         // The cloud sits on the branch, its flat underside just below it.
+        if !fine {
+            let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let at = add(c, [0.0, r * 0.12, 0.0]);
+            m.ellipsoid_in(at, axes, [r * 1.05, r * 0.32, r * 1.05], 3, 7, col);
+            continue;
+        }
         needle_cloud(
             &mut m,
             add(c, [0.0, -r * 0.08, 0.0]),
@@ -511,20 +626,20 @@ pub fn kuromatsu() -> Mesh {
 
 // ---- buildings --------------------------------------------------------------
 
-const DARK_WOOD: V3 = [0.075, 0.05, 0.035];
-const PLASTER: V3 = [0.64, 0.61, 0.54];
+pub(super) const DARK_WOOD: V3 = [0.075, 0.05, 0.035];
+pub(super) const PLASTER: V3 = [0.64, 0.61, 0.54];
 const PAPER: V3 = [0.7, 0.66, 0.55];
-const STONE: V3 = [0.16, 0.155, 0.145];
+pub(super) const STONE: V3 = [0.16, 0.155, 0.145];
 /// Shrine and temple lacquer.
-const VERMILION: V3 = [0.6, 0.11, 0.045];
+pub(super) const VERMILION: V3 = [0.6, 0.11, 0.045];
 /// Copper roof tiles gone turquoise with age, and their ridges.
-const TILE: V3 = [0.085, 0.215, 0.205];
+pub(super) const TILE: V3 = [0.085, 0.215, 0.205];
 const RIDGE: V3 = [0.045, 0.11, 0.105];
 const UNDER_EAVES: V3 = [0.16, 0.045, 0.03];
 const BRONZE: V3 = [0.1, 0.08, 0.055];
 /// Temple bells: bronze with a golden sheen.
 const BELL: V3 = [0.3, 0.2, 0.07];
-const GOLD: V3 = [0.5, 0.36, 0.12];
+pub(super) const GOLD: V3 = [0.5, 0.36, 0.12];
 /// How deep the stone footings go (as for the farm buildings): on a slope
 /// a building stands at the top of its ground.
 const FOUNDATION: f32 = 3.5;
@@ -532,7 +647,7 @@ const FOUNDATION: f32 = 3.5;
 impl Mesh {
     /// Another model added to this one, scaled by `s` and moved to `at`
     /// (models without smoke: smoke's vertices are not positions).
-    fn place(&mut self, other: &Mesh, at: V3, s: f32) {
+    pub(super) fn place(&mut self, other: &Mesh, at: V3, s: f32) {
         for v in other.v.chunks(VERTEX_STRIDE) {
             self.v.extend_from_slice(&[
                 v[0] * s + at[0],
@@ -552,7 +667,7 @@ impl Mesh {
     /// A paper lantern (chochin) hanging at `c`, `r` across and `h` tall,
     /// glowing with the colour of its paper, black caps top and bottom and
     /// its cord up to `hang`.
-    fn chochin(&mut self, c: V3, r: f32, h: f32, paper: V3, hang: f32) {
+    pub(super) fn chochin(&mut self, c: V3, r: f32, h: f32, paper: V3, hang: f32) {
         let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         self.mat = MAT_LAMP;
         self.ellipsoid_in(c, axes, [r, h / 2.0, r], 6, 10, paper);
@@ -583,7 +698,7 @@ impl Mesh {
 
     /// A flat polygon (convex, its points anticlockwise seen from the side
     /// it faces), each point's colour from `col`.
-    fn poly(&mut self, pts: &[V3], col: impl Fn(V3) -> V3) {
+    pub(super) fn poly(&mut self, pts: &[V3], col: impl Fn(V3) -> V3) {
         if pts.len() < 3 {
             return;
         }
@@ -599,7 +714,7 @@ impl Mesh {
     /// at the bottom and `r1` at the top (corner radius), turned `turn`,
     /// with its top and bottom closed.
     #[allow(clippy::too_many_arguments)]
-    fn prism(
+    pub(super) fn prism(
         &mut self,
         c: [f32; 2],
         y0: f32,
@@ -637,7 +752,7 @@ impl Mesh {
     /// z), its middle following `curve` (height at each x), so beams on the
     /// same curve stack exactly; cut square at its ends.
     #[allow(clippy::too_many_arguments)]
-    fn swept_beam(
+    pub(super) fn swept_beam(
         &mut self,
         half: f32,
         curve: &dyn Fn(f32) -> f32,
@@ -685,7 +800,7 @@ impl Mesh {
     /// corners, each with a bronze bell hanging from its end; the eaves are
     /// `thick` deep, edged in vermilion, dark beneath.
     #[allow(clippy::too_many_arguments)]
-    fn temple_roof(
+    pub(super) fn temple_roof(
         &mut self,
         eave_y: f32,
         w: f32,

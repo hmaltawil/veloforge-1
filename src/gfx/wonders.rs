@@ -4,6 +4,7 @@
 //! from kilometres away, beyond the land window), from the route's seed, so
 //! they stay where they are however it is ridden.
 
+use super::landmarks;
 use super::otherlife as life;
 use super::otherworld as ow;
 use super::riviera;
@@ -33,13 +34,27 @@ pub const LAND_SHARDS: usize = LAND_WILLOW_FAR + 1;
 pub const FILM: usize = LAND_SHARDS + 1;
 pub const FALL: usize = FILM + 1;
 pub const JELLY: usize = FALL + 1;
-/// How many of the models are Otherworld's; the rest are the Coast's
-/// (`coast.rs`), solid but for the last.
+/// How many of the models are Otherworld's; then come Japan's
+/// (`landmarks.rs`), all solid, and the Coast's (`coast.rs`).
 pub const OTHERS: usize = JELLY + 1;
 /// How many of Otherworld's are solid (the rest are drawn see-through,
 /// last).
 pub const SOLID: usize = FILM;
-pub const LIGHTHOUSE: usize = OTHERS;
+pub const GREAT_TORII: usize = OTHERS;
+pub const ROAD_GATE: usize = OTHERS + 1;
+pub const LANE_GATE: usize = OTHERS + 2;
+pub const FESTOON: usize = OTHERS + 3;
+pub const PINE_ISLE: usize = OTHERS + 4;
+pub const BOAT: usize = OTHERS + 5;
+pub const LANTERNS: usize = OTHERS + 6;
+pub const CASTLE: usize = OTHERS + 7;
+pub const LANE_GATE_FAR: usize = OTHERS + 8;
+pub const LANE_HEAD: usize = OTHERS + 9;
+pub const LANE_LAMPS: usize = OTHERS + 10;
+pub const PINE_ISLE_FAR: usize = OTHERS + 11;
+/// Where the Coast's begin: solid but for the last.
+pub const COASTAL: usize = OTHERS + 12;
+pub const LIGHTHOUSE: usize = COASTAL;
 pub const STACK: usize = LIGHTHOUSE + 1;
 pub const SEA_ARCH: usize = STACK + SHAPES;
 pub const STACK_FAR: usize = SEA_ARCH + 1;
@@ -83,6 +98,18 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         JELLY => life::jelly(),
         FILM => ow::gate_film(),
         FALL => ow::fall(),
+        GREAT_TORII => landmarks::great_torii(),
+        ROAD_GATE => landmarks::road_gate(),
+        LANE_GATE => landmarks::lane_gate(),
+        FESTOON => landmarks::festoon(),
+        PINE_ISLE => landmarks::pine_isle(true),
+        PINE_ISLE_FAR => landmarks::pine_isle(false),
+        BOAT => landmarks::boat(),
+        LANTERNS => landmarks::floating_lanterns(),
+        LANE_GATE_FAR => landmarks::lane_gate_far(),
+        LANE_HEAD => landmarks::lane_head(),
+        LANE_LAMPS => landmarks::lane_lamps(),
+        CASTLE => landmarks::castle(),
         LIGHTHOUSE => riviera::lighthouse(),
         _ if k < SEA_ARCH => riviera::stack((k - STACK) as u32, true),
         SEA_ARCH => riviera::arch(true),
@@ -118,6 +145,10 @@ impl Wonder {
             Some((self.model + SHAPES, 5.0 * self.reach + 250.0))
         } else if (SPIRE..SPIRE_FAR).contains(&self.model) {
             Some((self.model + SHAPES, 2.0 * self.reach + 200.0))
+        } else if self.model == LANE_GATE {
+            Some((LANE_GATE_FAR, 55.0))
+        } else if self.model == PINE_ISLE {
+            Some((PINE_ISLE_FAR, 300.0))
         } else if (STACK..=SEA_ARCH).contains(&self.model) {
             Some((self.model + STACK_FAR - STACK, 330.0 + 4.0 * self.reach))
         } else if self.model == LILY {
@@ -136,10 +167,24 @@ impl Wonder {
             LILY => 800.0,
             WILLOW | LAND_WILLOW => 1800.0,
             JELLY => 1100.0,
+            FESTOON => 650.0,
+            LANE_GATE | LANE_HEAD => 1400.0,
+            LANE_LAMPS => 260.0,
+            LANTERNS => 1100.0,
+            BOAT => 2200.0,
+            PINE_ISLE => 4500.0,
             JETTY => 1800.0,
             _ if (FISHER..SAIL).contains(&self.model) => 700.0,
             _ if self.model >= SAIL => 2600.0,
             _ => 7000.0,
+        }
+    }
+
+    /// How far round it no tree may stand (m; 0: as near as you like).
+    pub fn clearing(&self) -> f64 {
+        match self.model {
+            CASTLE => 0.9 * self.reach as f64,
+            _ => 0.0,
         }
     }
 }

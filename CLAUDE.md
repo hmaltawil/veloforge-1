@@ -223,7 +223,7 @@ the Release workflow run and look again a few minutes later.
   its shore for the whole route (capes, islets, villages) and moves its
   boats; `riviera.rs` is its models (villas, street, church, palms, pines,
   lighthouse, sea stacks, arch, boats), their plaster, tiles, shutters and
-  stone textured by `OBJECT_FS` (`MAT_PLASTER` and the rest in `mesh.rs`).
+  stone textured by `OBJECT_FS` (`MAT_COAST_PLASTER` and its kind in `mesh.rs`).
   Its villages are paved where the land's forest is below nought. Its great things are placed by
   `wonders.rs`, its roadside and villages by `coast_roadside` and
   `painted_villages` in `terrain.rs`; its rock, sand and surf are shader
@@ -242,6 +242,14 @@ the Release workflow run and look again a few minutes later.
   the drifting jellies. The arches, rings and willows are drawn after the
   water (`over_the_road`), so the lake never mirrors holes in their shape;
   `--bench` counts them under "water". Its flower drifts are `OTHER_BLOOM`
+- `src/gfx/landmarks.rs`, `japan_shaders.rs`: the Japan scenery's great
+  things, placed along the whole route (the gate in the lake, lanes of
+  gates, cherry avenues, bamboo, castle, islands, boats, lanterns;
+  `stretches` says which piece of road is which), and its shader parts
+  (petals, blossom, flower beds, the volcano's snow). The shared shaders
+  have `#ifdef JAPAN` parts, built the first time it is ridden, as
+  Otherworld's are. What its lake mirrors is drawn upside down, small, each
+  frame (`mirror_pass` in `src/gfx/mod.rs`)
 - `src/gfx/figure.rs`: the rider and the race bike, textured models read from
   `assets/figures` and bent by bones on the graphics card (`FIGURE_VS`,
   `FIGURE_FS`), and the colours they are painted in; `src/gfx/body.rs` is
