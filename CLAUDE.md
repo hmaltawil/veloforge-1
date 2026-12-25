@@ -42,6 +42,13 @@ benchmark on Valley Loop, printing per-part graphics card times),
 `--bench 60 --counts` (the same ride counting triangles and pixels per
 part instead: the same on any card, so it works under Xvfb too, but the
 counting slows the frames, so take times from a run without it).
+`--bench all` benches every scenery in turn (`src/bench_all.rs`; about 8
+minutes, `--bench all 20` for a quick look) on the stretch of its route
+that is heavy to draw, and prints one table beside the last run with the
+same graphics settings, window size and length. Results are kept in
+`bench-all.json` in the data folder, the full reports in `bench-all.txt`.
+To compare two branches, run it on one, then on the other. The laptop warms
+up as it goes, so compare a scenery with itself, not with the others.
 `--route <id or part of the name>` rides another route (built in, imported
 or random; e.g. `--bench 60 --route alpe --km 5`), with `--demo` or
 `--bench`; a name matching none or several routes stops with the list.
@@ -92,6 +99,20 @@ object meshes, grass worked out once per tuft and none out of view, far
 shadows every other frame, packed colour buffers, cheaper clouds, and
 haze and road detail worked out per corner or once rather than per pixel
 (at 2540x1287).
+
+### Every scenery (MX250, High, 2540x1296, Dec 25, 2026)
+
+`--bench all` on `main` after all six makeovers (1.22.0 and after), graphics
+card times in ms. Within half a millisecond of each scenery benched alone.
+
+| Scenery | Stretch | Frames/s | Card | Shadows | Trees | Ground | Grass | Sky | Water | Finishing |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Farmland and hills | `--route valley-loop` | 51.6 | 14.5 | 1.2 | 4.8 | 2.7 | 1.9 | 1.0 | 0.0 | 2.8 |
+| Lakeside | `--route lakeside --reverse` | 41.4 | 19.2 | 0.7 | 4.8 | 3.8 | 2.4 | 1.2 | 3.0 | 3.3 |
+| Mountains | `--route col-loop` | 51.9 | 14.3 | 1.0 | 4.1 | 3.2 | 2.2 | 0.9 | 0.0 | 2.8 |
+| Coast | `--route island-coast --km 5` | 46.8 | 16.4 | 0.9 | 5.2 | 3.1 | 1.8 | 1.1 | 1.4 | 2.7 |
+| Japan | `--route sakura-lake` | 41.7 | 19.0 | 0.7 | 4.8 | 4.7 | 2.2 | 0.4 | 3.3 | 2.8 |
+| Otherworld | `--route halo-reach --km 0.5` | 45.7 | 16.8 | 0.6 | 3.0 | 3.3 | 2.5 | 1.7 | 2.9 | 2.8 |
 
 ## What each graphics setting saves (MX250, 2540x1287, Valley Loop)
 

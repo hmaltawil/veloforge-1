@@ -783,6 +783,15 @@ impl App {
                 self.bench_frame(ui.ctx(), gpu_ms, size, scale);
             }
         } else {
+            // Only the detailed view is timed: say so rather than ride on
+            // for ever.
+            if self.bench.is_some() {
+                let why = self.gpu.error().unwrap_or_else(|| {
+                    "it is off in Settings, or this window has no depth buffer".into()
+                });
+                eprintln!("veloforge: --bench needs the detailed 3D view: {why}");
+                std::process::exit(3);
+            }
             self.world.draw(&clip, view, &scene);
         }
         self.hud(&painter, view, &plan, gpu && self.gpu.frosts_glass());
