@@ -1,18 +1,20 @@
-# Photograph every scenery before and after a pull request, and flag what
-# looks different (tools/pictures). It fails only when the detailed 3D view
+# Photograph every scenery before and after a pull request that changes the
+# 3D world, and flag what looks different (tools/pictures). It fails only when the detailed 3D view
 # does (riders would get the simple one): a picture that changed is for a
 # person to look at, on the page attached to the run.
 name: Scenery pictures
 
 on:
   pull_request:
+    # Only what the 3D world is drawn from: it takes about half an hour.
     paths:
-      - "src/**"
-      - "assets/**"
-      - "build.rs"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
+      - "src/gfx/**"
+      - "src/world.rs"
+      - "src/scenery.rs"
+      - "src/route.rs"
+      - "src/kit.rs"
+      - "src/app/pictures.rs"
+      - "assets/figures/**"
       - "tools/pictures/**"
       - ".github/workflows/pictures.yml"
 

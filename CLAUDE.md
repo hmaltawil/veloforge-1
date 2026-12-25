@@ -126,8 +126,8 @@ and yours and writes a page of what looks different (see its README;
 `--route sakura` for one route, a minute or two). Run it after changing
 shaders, land, models or what the sceneries share, and look at the page:
 the sceneries share shaders, and a change to one has shown up in another
-with every test passing. On GitHub it runs for every pull request
-("Scenery pictures"); its summary lists what looks different. It fails only
+with every test passing. On GitHub it runs for pull requests that
+change the 3D world ("Scenery pictures", the files listed in its workflow); its summary lists what looks different. It fails only
 when the detailed 3D view does. The app takes them with `--pictures
 <folder>` (`src/app/pictures.rs`). Anything new that moves by the clock
 rather than by `Scene::dt` makes two runs differ.

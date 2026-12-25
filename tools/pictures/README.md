@@ -17,8 +17,8 @@ at the top, with each picture before and after and what changed in red.
 It needs Python's Pillow, and Xvfb where there is no screen. While it
 runs, leave the app's window open; it closes by itself.
 
-On GitHub it runs for every pull request that touches the app ("Scenery
-pictures", on Linux only). The run's summary lists what looks different and
+On GitHub it runs for every pull request that changes the 3D world ("Scenery
+pictures", on Linux only, beside the tests; about half an hour). The run's summary lists what looks different and
 links to the page. It fails only when the detailed 3D view does, for riders
 would then get the simple one. A picture that changed is not a failure:
 look at the page, and see whether it is what the change was meant to do.
