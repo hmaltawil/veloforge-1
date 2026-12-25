@@ -2712,9 +2712,11 @@ struct GlState {
     /// tenths of a metre), and the frame count for forgetting trees no
     /// longer in view.
     tree_states: HashMap<(i64, i64), TreeState>,
-    /// The trees the lake can mirror this frame, by kind: whole, and as
-    /// cards. Empty where `mirror_pass` draws them as the view does.
-    mirror_trees: [[Vec<f32>; 2]; TREE_COUNT],
+    /// The trees the lake can mirror this frame, by kind, whole and as
+    /// cards: where they start in the instances of those that only cast
+    /// shadows (`TREE_SHADOWS`, `shadow_cards`), after which they lie, and
+    /// how many there are.
+    mirror_trees: [[(i32, i32); 2]; TREE_COUNT],
     lod_frame: u64,
     lod_clock: Option<std::time::Instant>,
     /// Grass tuft variants, each with its own share of the instances.
@@ -3145,6 +3147,10 @@ const CARD_STRIDE: usize = FADE_STRIDE;
 
 /// Trees nearer than this are whole in the lake's mirror, the rest cards (m).
 const MIRROR_WHOLE: f32 = 45.0;
+/// How many frames go by before a tree is looked at again for the lake's
+/// mirror, each tree in a frame of its own: following hundreds of them over
+/// the land every frame took 3 ms.
+const MIRROR_LOOK: u64 = 16;
 
 /// Whether the lake, its water `level` high, can show the camera something
 /// `tall` and about `wide` across standing at `foot`: whether there is water
@@ -3186,6 +3192,9 @@ struct TreeState {
     from: u8,
     since: f32,
     seen: u64,
+    /// Whether the lake can mirror it (`lake_mirrors`), looked at again
+    /// every `MIRROR_LOOK` frames, if it has been yet.
+    mirrored: Option<bool>,
 }
 
 /// A tree's levels of detail: its full mesh, a card, or thinned out of
@@ -4658,6 +4667,7 @@ impl GlState {
                         from: l,
                         since: f32::NEG_INFINITY,
                         seen: 0,
+                        mirrored: None,
                     }
                 });
                 st.seen = frame;
@@ -4677,9 +4687,13 @@ impl GlState {
                     grown[k] *= g;
                 }
                 if lakeside
-                    && st.level != THINNED
-                    && lake_mirrors(f.cam, f.water, foot, inst[5] * 1.15, inst[4], &ground)
+                    && (st.mirrored.is_none()
+                        || (frame + (key.0 ^ key.1) as u64).is_multiple_of(MIRROR_LOOK))
                 {
+                    let tall = inst[5] * 1.15;
+                    st.mirrored = Some(lake_mirrors(f.cam, f.water, foot, tall, inst[4], &ground));
+                }
+                if lakeside && st.level != THINNED && st.mirrored == Some(true) {
                     let [whole, flat] = &mut mirrored[t];
                     if d < MIRROR_WHOLE {
                         whole.extend_from_slice(inst);
@@ -4728,7 +4742,6 @@ impl GlState {
         // Forget trees no longer in view: back in view, they start settled.
         states.retain(|_, s| s.seen == frame);
         self.tree_states = states;
-        self.mirror_trees = mirrored;
         // Nearest first, so what they hide is not worked out at all. Trees
         // go in two runs, each nearest first: those that cast a shadow into
         // the near cascade, then the rest, so that cascade draws only the
@@ -4790,6 +4803,18 @@ impl GlState {
         for list in card.iter_mut() {
             order(list, FADE_STRIDE, None);
         }
+        // What the mirror shows goes after what only casts shadows.
+        for (t, [whole, flat]) in mirrored.iter().enumerate() {
+            let after = |list: &mut Vec<f32>, more: &[f32], stride: usize| {
+                let first = list.len() / stride;
+                list.extend_from_slice(more);
+                (first as i32, (more.len() / stride) as i32)
+            };
+            self.mirror_trees[t] = [
+                after(&mut shadow_mesh[t], whole, INSTANCE_STRIDE),
+                after(&mut shadow_card[t], flat, CARD_STRIDE),
+            ];
+        }
         unsafe {
             for (kind, list) in near.iter().enumerate() {
                 Self::set_instances(gl, &mut self.objects[kind], list, INSTANCE_STRIDE);
@@ -4800,8 +4825,11 @@ impl GlState {
                 self.objects[obj].shadowed = fade_shadowed[t];
                 Self::set_instances(gl, &mut self.cards[t], &card[t], CARD_STRIDE);
                 Self::set_instances(gl, &mut self.shadow_cards[t], &shadow_card[t], CARD_STRIDE);
+                let [whole, flat] = self.mirror_trees[t];
+                self.shadow_cards[t].instances = flat.0;
                 let obj = TREE_SHADOWS[t];
                 Self::set_instances(gl, &mut self.objects[obj], &shadow_mesh[t], INSTANCE_STRIDE);
+                self.objects[obj].instances = whole.0;
                 self.objects[obj].shadowed = mesh_shadowed[t];
             }
             Self::set_instances(
@@ -5840,15 +5868,10 @@ impl GlState {
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
             // By the lake only the trees it can show, all but the nearest as
-            // cards (softened by the water, they look the same), in the
-            // buffers of those that only cast shadows: the shadows are done.
+            // cards (softened by the water, they look the same).
             let chosen = f.world == World::Lakeside && self.card_tex.is_some();
             if chosen {
-                for (t, [whole, flat]) in self.mirror_trees.iter().enumerate() {
-                    let b = &mut self.objects[TREE_SHADOWS[t]];
-                    Self::set_instances(gl, b, whole, INSTANCE_STRIDE);
-                    Self::set_instances(gl, &mut self.shadow_cards[t], flat, CARD_STRIDE);
-                }
+                self.turn_to_mirrored(gl, true);
             }
 
             for (name, wind) in [
@@ -5900,6 +5923,9 @@ impl GlState {
                     _ => {}
                 }
             }
+            if chosen {
+                self.turn_to_mirrored(gl, false);
+            }
             // (The rest of these programs' uniforms are as the scene set
             // them, moments ago.)
             if let Some((vao, count)) = self.terrain.as_ref().map(|t| (t.vao, t.count)) {
@@ -5944,6 +5970,53 @@ impl GlState {
             gl.active_texture(glow::TEXTURE0);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
             gl.viewport(0, 0, tw, th);
+        }
+    }
+
+    /// Have `TREE_SHADOWS` and `shadow_cards` draw the trees the lake
+    /// mirrors, which lie after their own (`on`), or their own again.
+    unsafe fn turn_to_mirrored(&mut self, gl: &glow::Context, on: bool) {
+        for (t, &sets) in self.mirror_trees.iter().enumerate() {
+            let whole = &mut self.objects[TREE_SHADOWS[t]];
+            let flat = &mut self.shadow_cards[t];
+            // Where each one's instances begin among its attributes, and
+            // what they are made of, as `make` laid them out.
+            for (b, (first, n), at, parts, stride) in [
+                (
+                    whole,
+                    sets[0],
+                    4,
+                    &[(4, 0), (2, 4), (3, 6)][..],
+                    INSTANCE_STRIDE,
+                ),
+                (
+                    flat,
+                    sets[1],
+                    1,
+                    &[(4, 0), (2, 4), (3, 6), (2, 9)][..],
+                    CARD_STRIDE,
+                ),
+            ] {
+                b.instances = if on { n } else { first };
+                if n == 0 || first == 0 {
+                    continue;
+                }
+                let skip = if on { first * stride as i32 } else { 0 };
+                unsafe {
+                    gl.bind_vertex_array(Some(b.vao));
+                    gl.bind_buffer(glow::ARRAY_BUFFER, b.ibo);
+                    for (k, &(size, off)) in parts.iter().enumerate() {
+                        gl.vertex_attrib_pointer_f32(
+                            at + k as u32,
+                            size,
+                            glow::FLOAT,
+                            false,
+                            stride as i32 * 4,
+                            (skip + off) * 4,
+                        );
+                    }
+                }
+            }
         }
     }
 
