@@ -7,6 +7,7 @@
 use super::landmarks;
 use super::otherlife as life;
 use super::otherworld as ow;
+use super::riviera;
 use super::terrain::{Near, RouteGeo};
 use std::f64::consts::TAU;
 
@@ -33,8 +34,8 @@ pub const LAND_SHARDS: usize = LAND_WILLOW_FAR + 1;
 pub const FILM: usize = LAND_SHARDS + 1;
 pub const FALL: usize = FILM + 1;
 pub const JELLY: usize = FALL + 1;
-/// How many of the models are Otherworld's; the rest are Japan's
-/// (`landmarks.rs`), all solid.
+/// How many of the models are Otherworld's; then come Japan's
+/// (`landmarks.rs`), all solid, and the Coast's (`coast.rs`).
 pub const OTHERS: usize = JELLY + 1;
 /// How many of Otherworld's are solid (the rest are drawn see-through,
 /// last).
@@ -51,7 +52,20 @@ pub const LANE_GATE_FAR: usize = OTHERS + 8;
 pub const LANE_HEAD: usize = OTHERS + 9;
 pub const LANE_LAMPS: usize = OTHERS + 10;
 pub const PINE_ISLE_FAR: usize = OTHERS + 11;
-pub const MODELS: usize = OTHERS + 12;
+/// Where the Coast's begin: solid but for the last.
+pub const COASTAL: usize = OTHERS + 12;
+pub const LIGHTHOUSE: usize = COASTAL;
+pub const STACK: usize = LIGHTHOUSE + 1;
+pub const SEA_ARCH: usize = STACK + SHAPES;
+pub const STACK_FAR: usize = SEA_ARCH + 1;
+pub const SEA_ARCH_FAR: usize = STACK_FAR + SHAPES;
+pub const JETTY: usize = SEA_ARCH_FAR + 1;
+/// Fishing boats and sailing boats, two of each.
+pub const FISHER: usize = JETTY + 1;
+pub const SAIL: usize = FISHER + 2;
+/// The lighthouses' beams, drawn on their own as light (`BEAM_FS`).
+pub const BEAMS: usize = SAIL + 2;
+pub const MODELS: usize = BEAMS + 1;
 
 /// Whether model `k` sways in the wind.
 pub fn sways(k: usize) -> bool {
@@ -95,7 +109,16 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         LANE_GATE_FAR => landmarks::lane_gate_far(),
         LANE_HEAD => landmarks::lane_head(),
         LANE_LAMPS => landmarks::lane_lamps(),
-        _ => landmarks::castle(),
+        CASTLE => landmarks::castle(),
+        LIGHTHOUSE => riviera::lighthouse(),
+        _ if k < SEA_ARCH => riviera::stack((k - STACK) as u32, true),
+        SEA_ARCH => riviera::arch(true),
+        _ if k < SEA_ARCH_FAR => riviera::stack((k - STACK_FAR) as u32, false),
+        SEA_ARCH_FAR => riviera::arch(false),
+        JETTY => riviera::jetty(),
+        _ if k < SAIL => riviera::fishing_boat(k > FISHER),
+        _ if k < BEAMS => riviera::sailing_boat(k > SAIL),
+        _ => riviera::beams(),
     }
 }
 
@@ -126,6 +149,8 @@ impl Wonder {
             Some((LANE_GATE_FAR, 55.0))
         } else if self.model == PINE_ISLE {
             Some((PINE_ISLE_FAR, 300.0))
+        } else if (STACK..=SEA_ARCH).contains(&self.model) {
+            Some((self.model + STACK_FAR - STACK, 330.0 + 4.0 * self.reach))
         } else if self.model == LILY {
             Some((LILY_FAR, 110.0))
         } else if self.model == WILLOW || self.model == LAND_WILLOW {
@@ -148,6 +173,9 @@ impl Wonder {
             LANTERNS => 1100.0,
             BOAT => 2200.0,
             PINE_ISLE => 4500.0,
+            JETTY => 1800.0,
+            _ if (FISHER..SAIL).contains(&self.model) => 700.0,
+            _ if self.model >= SAIL => 2600.0,
             _ => 7000.0,
         }
     }

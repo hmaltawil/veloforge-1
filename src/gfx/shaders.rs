@@ -103,6 +103,18 @@ float fbm3_hash(vec2 p) {
 // World (east, north) coordinates of a render-space point.
 vec2 world_xz(vec3 p) { return vec2(p.x + u_origin.x, -p.z + u_origin.y); }
 
+// Worn flagstones with weeds in the joints, from three sizes of noise.
+vec3 flagstones(vec2 w, float big, float mid, float fine, float dcam) {
+    vec2 q = mat2(0.86, 0.5, -0.5, 0.86) * w / vec2(0.95, 0.62);
+    q.x += 0.5 * mod(floor(q.y), 2.0) + 0.22 * hash12(vec2(floor(q.y), 4.0));
+    vec2 e = (0.5 - abs(fract(q) - 0.5)) * vec2(0.95, 0.62);
+    float close = 1.0 - smoothstep(25.0, 90.0, dcam);
+    float joint = (1.0 - smoothstep(0.02, 0.06, min(e.x, e.y) + 0.03 * (fine - 0.5))) * close;
+    vec3 flag = mix(vec3(0.47, 0.4, 0.3), vec3(0.36, 0.31, 0.25), big);
+    flag *= (0.72 + 0.4 * mid + 0.16 * fine) * (1.0 + 0.34 * (hash12(floor(q)) - 0.5) * close);
+    return mix(flag, vec3(0.13, 0.13, 0.06), joint * 0.75);
+}
+
 // Meadow colour from the large-scale noise `n1`: lush, pale and dry patches.
 vec3 grass_albedo(float n1) {
     vec3 g = mix(u_grass0, u_grass1, n1);
@@ -805,6 +817,14 @@ void main() {
     // Forest floor: needles, moss and leaf litter.
     vec3 floor_col = mix(vec3(0.03, 0.06, 0.018), vec3(0.075, 0.06, 0.03), n2) * (0.8 + 0.4 * n3);
     col = mix(col, floor_col, smoothstep(0.15, 0.55, v_forest));
+    if (v_forest < 0.0) {
+        // The coast's villages: worn flagstones between the houses, weeds
+        // in the joints, giving way raggedly to the grass.
+        float paved = smoothstep(0.32, 0.5, -v_forest + 0.45 * (n2 - 0.5));
+        if (paved > 0.0) {
+            col = mix(col, flagstones(w, n1, n2, n4, dcam), paved);
+        }
+    }
     // Rock on steep slopes, in tilted layers.
     float rock = smoothstep(0.8, 0.62, n.y);
     float ribs = 0.5;
@@ -856,7 +876,18 @@ void main() {
             grain = mix(grain, 0.42 + 0.3 * ribs, far_off);
         }
         vec3 rockc = mix(vec3(0.2, 0.185, 0.165), vec3(0.1, 0.098, 0.097), strata) * (0.75 + 0.5 * grain);
-        if (u_snowy != 0) {
+        if (u_beach != 0) {
+            // Limestone: pale, its beds streaked with ochre, dark with weed
+            // where the sea wets it, dry scrub holding on where it leans.
+            float up = v_pos.y - u_water;
+            float bed = vnoise(vec2(dot(w, vec2(0.021, 0.017)), up * 0.62 + n2 * 1.6));
+            float joint = smoothstep(0.1, 0.0, abs(bed - 0.5)) * (1.0 - smoothstep(200.0, 700.0, dcam));
+            rockc = mix(vec3(0.62, 0.56, 0.46), vec3(0.38, 0.32, 0.25), strata) * (0.66 + 0.56 * grain);
+            rockc *= (0.72 + 0.56 * bed) * (1.0 - 0.4 * joint);
+            rockc = mix(rockc, vec3(0.42, 0.25, 0.13), smoothstep(0.55, 0.8, n1 + 0.35 * (n2 - 0.5)) * 0.55);
+            rockc = mix(rockc, vec3(0.085, 0.1, 0.035), smoothstep(0.5, 0.62, n2 + 0.55 * (n.y - 0.62)) * 0.75);
+            rockc = mix(vec3(0.08, 0.075, 0.055), rockc, smoothstep(0.4, 2.2, v_pos.y - u_water + 1.2 * (n2 - 0.5)));
+        } else if (u_snowy != 0) {
             rockc = mix(vec3(0.44, 0.4, 0.35), vec3(0.25, 0.24, 0.23), strata) * (0.7 + 0.6 * grain);
             if (far_off > 0.0) {
                 float fl = length(n.xz);
@@ -874,18 +905,24 @@ void main() {
     }
     // Sand and mud at the waterline; wide pale beaches by the sea.
     if (u_beach != 0) {
-        float beach = (1.0 - smoothstep(1.5, 3.5, v_pos.y - u_water + n1 * 1.5)) * smoothstep(0.75, 0.9, n.y);
+        float beach = (1.0 - smoothstep(2.6, 3.7, v_pos.y - u_water + n1 - 0.5)) * smoothstep(0.75, 0.9, n.y);
         float ripples = 0.9 + 0.1 * sin(dot(w, vec2(0.9, 0.5)) * 3.0 + n2 * 6.0) * near;
-        col = mix(col, vec3(0.52, 0.44, 0.3) * (0.85 + 0.25 * n3) * ripples, beach);
+        col = mix(col, vec3(0.66, 0.55, 0.38) * (0.88 + 0.22 * n3) * ripples, beach);
         // Wet sand where the waves reach.
-        col *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.7, v_pos.y - u_water));
+        col *= 1.0 - 0.42 * smoothstep(-0.6, 0.0, v_pos.y - u_water) * (1.0 - smoothstep(0.0, 0.7, v_pos.y - u_water));
     } else {
         float shore = 1.0 - smoothstep(0.0, 1.2, v_pos.y - u_water);
         col = mix(col, vec3(0.2, 0.16, 0.1) * (0.8 + 0.3 * n3), shore);
     }
     // Under water the bed is darker and bluer.
     float below = smoothstep(0.0, -3.0, v_pos.y - u_water);
-    col = mix(col, col * vec3(0.5, 0.75, 0.8), below);
+    if (u_beach != 0) {
+        // Pale sand between dark beds of sea grass, seen through the sea.
+        float weed = smoothstep(0.5, 0.64, n1 * 0.6 + coarse * 0.45) * below;
+        col = mix(col, vec3(0.05, 0.09, 0.05), weed * 0.8);
+    } else {
+        col = mix(col, col * vec3(0.5, 0.75, 0.8), below);
+    }
     col *= 1.0 - 0.22 * u_wet;
 
 #if defined(JAPAN) && defined(FAR_LAND)
@@ -1467,7 +1504,8 @@ void main() {
 "#;
 
 /// Materials (`a_mat`): 0 matt, 0.11 to 0.41 what mountain houses are built
-/// of (`house_stuff`), 1 window (lit at night), 1.25 paper screen
+/// of (`house_stuff`), 0.55 to 0.85 the coast's tiles, pavement, limestone,
+/// painted tower, plaster and shutters, 1 window (lit at night), 1.25 paper screen
 /// (lit at night, matt by day), 2 lamp, 2.9 a bike's lacquered paint,
 /// 3 glossy, 3.25 polished metal,
 /// 4 reflector, 5 leaves, 7 fabric, 8 smoke.
@@ -1726,8 +1764,85 @@ void main() {
         float breath = 0.75 + 0.25 * sin(u_time * 0.55 + w.x * 0.2);
         lit += v_col * u_life * breath * (0.7 + 1.6 * rim) + v_col * pulse_wave(v_pos) * 6.0;
     } else
-#endif
-#ifndef OTHERWORLD
+#else
+    if (v_mat > 0.5 && v_mat < 0.95) {
+        // The coast's stone, tiles, plaster and shutters. Their patterns
+        // are laid on the face, across it (in the world, so they stay put
+        // when the land's window moves on) and up it.
+        float dcam = length(v_pos - u_cam);
+        vec2 w = world_xz(v_pos);
+        vec2 fc = vec2(abs(n.x) > abs(n.z) ? w.y : w.x, v_pos.y);
+        if (v_mat < 0.6) {
+            // Barrel tiles: ridges running up the slope, each tile a shade
+            // of its own, dark in the channels between them.
+            float detail = 1.0 - smoothstep(35.0, 110.0, dcam);
+            float old = vnoise(w * 0.6) * 0.6 + vnoise(w * 2.3) * 0.4;
+            col *= 0.72 + 0.56 * old;
+            float fl = length(n.xz);
+            if (detail > 0.0 && fl > 0.05) {
+                vec2 t = vec2(-n.z, n.x) / fl;
+                float u = dot(w, vec2(t.x, -t.y)) / 0.3;
+                float row = v_pos.y / (0.36 * fl);
+                float ridge = cos(u * 6.2832);
+                float own = hash12(floor(vec2(u + 0.5, row)));
+                float lip = smoothstep(0.0, 0.16, fract(row));
+                col *= 1.0 + detail * ((own - 0.5) * 0.6 + 0.3 * ridge - 0.12 - 0.4 * (1.0 - lip));
+                n = normalize(n - vec3(t.x, 0.0, t.y) * sin(u * 6.2832) * 0.55 * detail);
+            }
+        } else if (v_mat < 0.64) {
+            // The villages' raised pavement, flagged as the ground is.
+            col = flagstones(w, vnoise(w * 0.05), vnoise(w * 0.7), vnoise(w * 7.0), dcam);
+        } else if (v_mat < 0.7) {
+            // Limestone: beds a metre or two thick with dark joints between
+            // them, broken by cracks, rough close to.
+            float detail = 1.0 - smoothstep(90.0, 480.0, dcam);
+            if (detail > 0.0) {
+                float warp = vnoise(fc * vec2(0.09, 0.2));
+                float bed = vnoise(vec2(fc.x * 0.05, fc.y * 0.85 + warp * 2.0));
+                float grain = vnoise(fc * vec2(0.8, 1.5)) * 0.6 + vnoise(fc * 3.7) * 0.4;
+                float crack = smoothstep(0.07, 0.0, abs(vnoise(fc * vec2(0.42, 0.13) + 7.0) - 0.5));
+                float wall = 1.0 - smoothstep(0.55, 0.8, n.y);
+                col *= 1.0 + detail * ((0.75 * (bed - 0.5) - 0.35 * crack) * wall + 0.55 * (grain - 0.5));
+                n = normalize(n + (vec3(grain, bed, vnoise(fc.yx * 1.1)) - 0.5) * vec3(0.5, 0.7, 0.5) * detail);
+            }
+        } else if (v_mat < 0.8) {
+            // Painted plaster: faded in patches, streaked by the rain, damp
+            // at its foot, and here and there fallen from the stones.
+            float detail = 1.0 - smoothstep(60.0, 200.0, dcam);
+            // (Round a tower, along one line across the world: no seam.)
+            bool tower = v_mat < 0.735;
+            if (tower) fc.x = 0.8 * (w.x + 0.7 * w.y);
+            float big = vnoise(fc * vec2(0.4, 0.55));
+            float streak = vnoise(vec2(fc.x * 2.1, fc.y * 0.2));
+            col *= 1.0 + 0.3 * (big - 0.5) + 0.26 * (streak - 0.5) * (0.4 + 0.6 * detail);
+            float damp = 1.0 - smoothstep(0.3, 1.2 + 1.8 * streak, v_h);
+            col = mix(col, col * vec3(0.66, 0.6, 0.5), damp * 0.7);
+            if (detail > 0.0) {
+                float grain = vnoise(fc * 5.0) * 0.6 + vnoise(fc * 13.0) * 0.4;
+                float off = vnoise(fc * 0.75 + 11.0) * 0.62 + vnoise(fc * 2.6 + 3.0) * 0.38 + 0.07 * damp;
+                float bare = tower ? 0.0 : smoothstep(0.75, 0.765, off) * detail;
+                col *= 1.0 + 0.2 * (grain - 0.5) * detail;
+                // The broken edge of the plaster, in shadow.
+                col *= 1.0 - 0.3 * smoothstep(0.72, 0.75, off) * (tower ? 0.0 : 1.0 - bare) * detail;
+                if (bare > 0.0) {
+                    vec2 q = fc / vec2(0.52, 0.27);
+                    q.x += 0.5 * mod(floor(q.y), 2.0);
+                    vec2 e = abs(fract(q) - 0.5);
+                    float joint = max(smoothstep(0.43, 0.48, e.x), smoothstep(0.38, 0.46, e.y));
+                    vec3 rubble = vec3(0.4, 0.32, 0.22) * (0.65 + 0.6 * hash12(floor(q))) * (0.7 + 0.6 * grain);
+                    col = mix(col, rubble * (1.0 - 0.45 * joint), bare);
+                }
+                n = normalize(n + (vec3(grain, 0.5, vnoise(fc.yx * 4.1)) - 0.5) * 0.22 * detail);
+            }
+        } else {
+            // Louvred shutters: slats, their paint worn.
+            float detail = 1.0 - smoothstep(14.0, 50.0, dcam);
+            float slat = fract(v_h / 0.085);
+            col *= 0.8 + 0.4 * vnoise(fc * vec2(3.0, 1.1));
+            col *= 1.0 + detail * (0.55 * slat - 0.4);
+        }
+        lit = shade(col, n, 1.0, vis) + col * lamp;
+    } else
     if (v_mat > 0.1 && v_mat < 0.5) {
         col = house_stuff(v_tex, col, view, length(u_cam - v_pos), n);
         lit = shade(col, n, 1.0, vis) + col * lamp;
@@ -2075,6 +2190,8 @@ void main() {
     size *= smoothstep(u_water + 0.5, u_water + 1.6, g.x);
     size *= 1.0 - smoothstep(0.45, 0.7, steep);
     size *= 1.0 - 0.6 * smoothstep(0.2, 0.7, g.z);
+    // None on a village's paving (its forest is below nought).
+    size *= smoothstep(-0.3, -0.1, g.z);
     // Beside the road the ground rises to meet the tarmac.
     float y = g.x + 0.27 * (1.0 - smoothstep(4.6, 5.8, g.y)) - 0.03;
     float turn = i_seed.z + again * 6.2832;
@@ -2485,9 +2602,19 @@ void main() {
         // less than a ten-thousandth of what lies beneath gets through
         // (most of the water seen), it is not read.
         float murk = 1.0 - exp(-thick * mix(0.35, 0.22, u_sea));
+        vec3 through = mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
+        if (u_sea > 0.5) {
+            // Clear, sunlit sea over pale sand. The sight line bends down
+            // as it goes in, so even far off it soon meets the bottom: red
+            // goes first, then green, and the shallows shine turquoise.
+            thick = max(v_pos.y - rbed.y, 0.0) / sqrt(1.0 - (1.0 - vdir.y * vdir.y) * 0.565);
+            murk = 1.0 - exp(-thick * 0.17);
+            through = exp(-thick * vec3(0.42, 0.075, 0.055));
+            body *= mix(vec3(3.0, 7.5, 3.6), vec3(1.0), 1.0 - exp(-thick * 0.085));
+        }
         if (murk < 0.9999) {
             vec3 seen = texture(u_scene, ruv).rgb;
-            vec3 shallow = seen * mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
+            vec3 shallow = seen * through;
             body = mix(shallow, body, murk);
         }
         // Foam where waves meet the shore: none further out than it reaches
@@ -2496,6 +2623,18 @@ void main() {
             float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3_hash(w * 0.2) * 6.0) * 0.5 + 0.5;
             foam = (1.0 - smoothstep(0.0, 0.5 + 0.9 * u_sea, depth)) * (0.35 + 0.65 * lap);
             foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise_hash(w * 0.9 + u_time * 0.3)) * 0.6;
+            if (u_sea > 0.5) {
+                // Breakers: lines of surf that come in over the shallows,
+                // sharp in front and trailing lace behind, here and there
+                // along the shore.
+                float broken = vnoise_hash(w * 0.06 + vec2(u_time * 0.02, 0.0));
+                float at = fract(depth * 0.62 + u_time * 0.12 + broken * 0.45);
+                float lace = vnoise_hash(w * 1.3 + u_time * 0.2);
+                float surf = smoothstep(0.0, 0.05, at) * (1.0 - smoothstep(0.05, 0.2 + 0.4 * lace, at));
+                surf *= (1.0 - smoothstep(1.3, 2.5, depth)) * smoothstep(0.3, 0.55, broken + 0.25 * lace);
+                float wash = (1.0 - smoothstep(0.0, 0.45, depth)) * (0.4 + 0.6 * lap);
+                foam = max(surf * (0.55 + 0.45 * lace), wash);
+            }
             foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
         }
     }
@@ -2531,6 +2670,25 @@ void main() {
 #endif
     col = mix(col, foam_col, foam * 0.85);
     frag = out_col(apply_fog(col, v_pos));
+}
+"#;
+
+/// A lighthouse's beam (`riviera::beams`): light on the haze, fading along
+/// the beam and towards its edges.
+pub const BEAM_FS: &str = r#"
+in vec3 v_pos;
+in vec3 v_nrm;
+in vec3 v_col;
+in float v_mat;
+in float v_h;
+out vec4 frag;
+void main() {
+    vec3 view = normalize(u_cam - v_pos);
+    float mid = abs(dot(normalize(v_nrm), view));
+    float along = 1.0 - v_col.r;
+    float light = mid * mid * along * along * (0.35 + 0.65 * along);
+    light *= 1.0 - fog_amount(v_pos);
+    frag = vec4(vec3(1.0, 0.86, 0.6) * light * 0.16, 1.0);
 }
 "#;
 

@@ -152,6 +152,9 @@ pub enum Tree {
     Bell,
     Clock,
     Plate,
+    UmbrellaPine,
+    Cypress,
+    Olive,
 }
 
 /// How the trees are planted.
@@ -168,6 +171,10 @@ pub enum Planting {
     /// trees in the deep woods, dandelion clocks in the open, reeds and
     /// curled fronds along the road and the shore, crystals on the banks.
     Otherworld,
+    /// The Mediterranean coast's: umbrella pines, cypresses and olives,
+    /// with rows of pines and hedges of flowering oleander along the road,
+    /// palms in the villages and parasols on the beaches.
+    Riviera,
 }
 
 /// The buildings along the road.
@@ -184,6 +191,9 @@ pub enum Buildings {
     /// stone lantern in the garden, small shrines with their gates, and
     /// now and then a temple's pagoda behind its gate.
     Japanese,
+    /// Mediterranean villages of painted houses about a church, stepping
+    /// up from the sea, and a villa here and there between them.
+    Riviera,
 }
 
 /// The sky, light and grass of the detailed 3D view (before the time of
@@ -564,10 +574,10 @@ const COAST: Spec = Spec {
     label: "Coast",
     water: Water::Sea,
     land: Land {
-        // Rugged island hills rising inland.
+        // Rugged hills rising inland, their pale rock showing.
         shape: LandShape::Ridged,
-        height: 70.0,
-        size: 600.0,
+        height: 78.0,
+        size: 520.0,
         near: 0.3,
         growth: 500.0,
     },
@@ -576,29 +586,29 @@ const COAST: Spec = Spec {
     fields: false,
     paddies: false,
     fences: false,
-    walled: 0..2,
+    walled: 0..1,
     plants: Plants {
         trees: &[
-            (Tree::Pine, 0.7),
-            (Tree::Birch, 0.15),
-            (Tree::Oak, 0.3),
-            (Tree::Maple, 0.15),
+            (Tree::UmbrellaPine, 0.42),
+            (Tree::Cypress, 0.26),
+            (Tree::Olive, 0.7),
         ],
-        bushes: 0.07,
-        rocks: 0.006,
+        bushes: 0.12,
+        rocks: 0.016,
         bales: 0.0,
     },
-    buildings: Buildings::Farms,
-    planting: Planting::Natural,
+    buildings: Buildings::Riviera,
+    planting: Planting::Riviera,
     look: Look {
-        sky_top: [40, 116, 212],
-        sky_horizon: [182, 216, 238],
-        sun: [1.12, 1.03, 0.9],
-        fog: 0.00095,
+        // A deep blue, very clear summer sky; the grass going gold.
+        sky_top: [30, 102, 206],
+        sky_horizon: [160, 205, 238],
+        sun: [1.2, 1.08, 0.88],
+        fog: 0.00042,
         grass: [
-            [0.05, 0.095, 0.024],
-            [0.11, 0.155, 0.042],
-            [0.21, 0.185, 0.08],
+            [0.066, 0.092, 0.03],
+            [0.135, 0.142, 0.054],
+            [0.3, 0.225, 0.105],
         ],
     },
     otherworld: false,
