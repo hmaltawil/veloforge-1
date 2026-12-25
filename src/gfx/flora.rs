@@ -8,7 +8,8 @@
 //! its share in each palette and what land it likes; nothing else changes.
 
 use super::terrain::{
-    BELL, BIRCH, BROADLEAF, CLOCK, KUROMATSU, LARCH, MAPLE, MOMIJI, OAK, PINE, PLATE, SAKURA, SUGI,
+    BELL, BIRCH, BROADLEAF, CLOCK, CYPRESS, KUROMATSU, LARCH, MAPLE, MOMIJI, OAK, OLIVE, PINE,
+    PLATE, SAKURA, SUGI, UMBRELLA,
 };
 use crate::route::Scenery;
 use crate::scenery::{Buildings, Tree};
@@ -220,6 +221,42 @@ const fn plate(share: f64) -> TreeKind {
     }
 }
 
+/// Umbrella pines: woods of them, and alone in the open.
+const fn umbrella_pine(share: f64) -> TreeKind {
+    TreeKind {
+        kind: UMBRELLA,
+        share,
+        likes: anywhere,
+        height: 12.0,
+        width: 0.95,
+        warm: 0.3,
+    }
+}
+
+/// Cypresses stand up through the woods and singly in the open.
+const fn cypress(share: f64) -> TreeKind {
+    TreeKind {
+        kind: CYPRESS,
+        share,
+        likes: forest_edge,
+        height: 13.0,
+        width: 0.18,
+        warm: 0.1,
+    }
+}
+
+/// Olives like the open.
+const fn olive(share: f64) -> TreeKind {
+    TreeKind {
+        kind: OLIVE,
+        share,
+        likes: open_land,
+        height: 5.6,
+        width: 1.15,
+        warm: 0.15,
+    }
+}
+
 fn deep_forest(s: &Spot) -> f64 {
     (s.forest * 1.7 - 0.3).clamp(0.0, 1.0)
 }
@@ -238,6 +275,9 @@ const fn tree(t: Tree, share: f64) -> TreeKind {
         Tree::Bell => bell(share),
         Tree::Clock => clock(share),
         Tree::Plate => plate(share),
+        Tree::UmbrellaPine => umbrella_pine(share),
+        Tree::Cypress => cypress(share),
+        Tree::Olive => olive(share),
     }
 }
 

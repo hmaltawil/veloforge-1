@@ -226,6 +226,17 @@ the Release workflow run and look again a few minutes later.
   `src/gfx/countryside.rs` their models and the balloons,
   `src/gfx/village.rs` the houses, inn, oast houses and barns. Yards round
   buildings are land with a forest of -1, which keeps the crops off
+- `src/gfx/coast.rs`, `riviera.rs`: the Coast scenery. `coast.rs` lays out
+  its shore for the whole route (capes, islets, villages) and moves its
+  boats; `riviera.rs` is its models (villas, street, church, palms, pines,
+  lighthouse, sea stacks, arch, boats), their plaster, tiles, shutters and
+  stone textured by `OBJECT_FS` (`MAT_COAST_PLASTER` and its kind in `mesh.rs`).
+  Its villages are paved where the land's forest is below nought. Its great things are placed by
+  `wonders.rs`, its roadside and villages by `coast_roadside` and
+  `painted_villages` in `terrain.rs`; its rock, sand and surf are shader
+  parts behind `u_beach` and `u_sea`, and its evening is `coast_look` in
+  `mod.rs`. `cargo test --release print_coast -- --ignored --nocapture`
+  lists where the villages, lighthouses and arches are
 - `src/gfx/otherworld.rs`, `other_shaders.rs`, `wonders.rs`: the Otherworld
   scenery's models, shaders and the placing of its great things (rings over
   the road, islands, spires). Its shaders replace the shared ones of the
