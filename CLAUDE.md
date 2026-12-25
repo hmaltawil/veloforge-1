@@ -56,6 +56,26 @@ In a cloud session there is no GPU: screenshots under Xvfb (software GL)
 show what is drawn but their timings mean nothing. Ask the owner to run
 `--bench 60` for real numbers.
 
+## The debugging branch
+
+The free camera and the debugging menu live on the branch `debugging`, kept
+out of `main` and out of releases (the owner's choice). Bring `main` into it
+with `git merge origin/main`; never merge it into `main`. A fix found with it
+is made on a branch of its own from `main`.
+
+- **L** (or Debug in the top bar) lets the camera fly: `src/look.rs` (where it
+  is, tested), `src/app/look_around.rs` (keys, panels). The ride waits. Land
+  and road are drawn around the camera (`Scene::look`), not the rider.
+- **B** opens the menu, `src/app/debug_menu.rs`; what it asks of the picture
+  is `gfx::Debug` (`src/gfx/debug.rs`): parts left out, wires, distances, and
+  the flicker finder (surfaces within a few depth steps of each other).
+- **P** reports a spot: a picture in `Pictures/VeloForge` (its place written
+  in it) and the place copied as `--route … --look east,up,north,facing,tilt`.
+  Opening the app with those arguments shows the same spot, under Xvfb too.
+  `--flicker [steps]` starts with the flicker finder on. A fresh
+  `VELOFORGE_DATA` needs `settings.onboarded` true in its `state.json`, or no
+  key works.
+
 ## Performance baseline (MX250, High, 2540x1241, Valley Loop)
 
 | Version | Frames/s | Graphics card ms | Ground+road | Trees+objects | Shadows | Grass |

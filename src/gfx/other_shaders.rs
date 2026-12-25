@@ -297,6 +297,7 @@ void main() {
 /// inlaid with pale mineral bands like the rings of an agate, which glow
 /// after dark; banded stone where it is steep; pale sand by the water.
 pub const OTHER_TERRAIN_FS: &str = r#"
+uniform float u_plain;  // 1: no flowers (the debugging menu)
 uniform float u_water;
 uniform float u_wet;
 in vec3 v_pos;
@@ -346,7 +347,7 @@ void main() {
     col = mix(col, mineral, inlay * (0.25 + 0.6 * some));
     // Drifts of flowers, flecked close by with the leaves between them.
     vec4 fl4 = bloom(n1, patchy);
-    fl4.a *= open_land * smoothstep(0.6, 1.8, v_pos.y - u_water);
+    fl4.a *= (1.0 - u_plain) * open_land * smoothstep(0.6, 1.8, v_pos.y - u_water);
     col = mix(col, fl4.rgb * (0.6 + 0.45 * n2 + 0.3 * n4), fl4.a * mix(0.62, smoothstep(0.32, 0.68, 0.5 * (n3 + n4)) * 0.85, near));
     // Under the trees: dark mould, mauve and rust.
     vec3 mould = mix(vec3(0.03, 0.045, 0.06), vec3(0.11, 0.045, 0.075), n2) * (0.75 + 0.5 * n3);

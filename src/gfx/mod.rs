@@ -12,6 +12,7 @@ mod body;
 mod buildings;
 mod coast;
 mod countryside;
+mod debug;
 mod fields;
 mod figure;
 mod flora;
@@ -34,6 +35,8 @@ pub(crate) mod mountains;
 mod riviera;
 mod shaders;
 mod terrain;
+pub use debug::Debug;
+pub use terrain::ROAD_HALF_WIDTH;
 mod village;
 mod wonders;
 
@@ -859,7 +862,7 @@ fn far_cascade_due(
 
 /// View-projection matrices of the two shadow cascades around the camera,
 /// and the world size of one shadow texel in each.
-fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32) -> ([M4; 2], [f32; 2]) {
+fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32, reach: f32) -> ([M4; 2], [f32; 2]) {
     let flat = norm([fwd[0], 0.0, fwd[2]]);
     let up = if sun[1].abs() > 0.95 {
         [1.0, 0.0, 0.0]
@@ -871,6 +874,11 @@ fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32) -> ([M4; 2], [f32; 2]) {
     let mut vps = [[0.0; 16]; 2];
     let mut texels = [0.0; 2];
     for (k, (ahead, radius)) in CASCADES.into_iter().enumerate() {
+        let (ahead, radius) = if k == 0 {
+            (ahead, radius)
+        } else {
+            (ahead * reach, radius * reach)
+        };
         let c = add(eye, scale(flat, ahead));
         let lc = transform(&view, [c[0], c[1], c[2], 1.0]);
         // Move in whole texels so shadow edges do not crawl as you ride.
@@ -954,6 +962,7 @@ fn figure_lod(d: f32) -> usize {
 
 /// Everything the GPU needs for one frame.
 struct FrameData {
+    debug: Debug,
     vp: M4,
     inv_vp: M4,
     cam: V3,
@@ -1035,6 +1044,8 @@ struct CurrentTerrain {
 
 /// CPU side, owned by the app.
 pub struct GpuWorld {
+    /// What the debugging menu asks of the picture.
+    pub debug: Debug,
     gl: Arc<Mutex<GlState>>,
     worker: Worker,
     route: Option<Arc<Route>>,
@@ -1088,6 +1099,7 @@ const TREES_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 impl Default for GpuWorld {
     fn default() -> Self {
         GpuWorld {
+            debug: Debug::default(),
             gl: Arc::new(Mutex::new(GlState::default())),
             worker: Worker::spawn(),
             route: None,
@@ -1437,14 +1449,24 @@ impl GpuWorld {
     /// Start building the land for riding `route` from `d` metres along
     /// it, seen from `camera`, before the 3D view shows it (from Home, say),
     /// so it is there sooner. Does nothing once it is built or on its way.
-    pub fn start_land(&mut self, route: &Route, d: f64, camera: crate::world::Camera) {
+    /// `look`: the free camera, when it is there that the view starts.
+    pub fn start_land(
+        &mut self,
+        route: &Route,
+        d: f64,
+        camera: crate::world::Camera,
+        look: Option<crate::look::Look>,
+    ) {
         self.set_route(route);
         if self.terrain.is_some() || self.pending {
             return;
         }
         // Where `draw` would ask for it on the first frame.
         let ([cx, _, cz], target) = camera.rig(route, d, crate::world::LANE);
-        let ahead = look_ahead(cx, cz, (target[0] - cx).atan2(target[2] - cz));
+        let ahead = match look {
+            Some(l) => look_near(l.eye[0], l.eye[2], l.yaw),
+            None => look_ahead(cx, cz, (target[0] - cx).atan2(target[2] - cz)),
+        };
         if let Some(r) = &self.route {
             self.worker.request(r.clone(), ahead.0, ahead.1, true);
             self.pending = true;
@@ -1457,6 +1479,14 @@ impl GpuWorld {
     /// is over.
     pub fn land_ready(&self) -> bool {
         self.terrain.is_some() && self.land_frames > LAND_SETTLE_FRAMES
+    }
+
+    /// How high the land (or the water over it) is at a spot, east and
+    /// north, where the land built covers it.
+    pub fn ground(&self, x: f64, z: f64) -> Option<f64> {
+        let ground = self.land.as_ref()?.ground(x, z)?;
+        let water = self.terrain.as_ref().and_then(|t| t.water);
+        Some(water.map_or(ground, |w| w.max(ground)))
     }
 
     pub fn draw(
@@ -1485,8 +1515,16 @@ impl GpuWorld {
             graphics,
             render_scale,
         } = detail;
+        let mut graphics = graphics;
+        if self.debug.no_shadows {
+            graphics.shadows = Graphics::OFF;
+        }
         let (route, dt) = (scene.route, scene.dt);
-        let d = scene.riders.first().map(|r| r.d).unwrap_or(0.0);
+        let rider_d = scene.riders.first().map(|r| r.d).unwrap_or(0.0);
+        // What stands along the road is drawn around here: around you, or
+        // around the free camera, and then behind it too.
+        let d = scene.look.map_or(rider_d, |l| l.d);
+        let behind = |usual: f64, looking: f64| if scene.look.is_some() { looking } else { usual };
         self.time += dt;
         self.set_route(route);
         let route_arc = self.route.clone().unwrap();
@@ -1505,11 +1543,18 @@ impl GpuWorld {
             .first()
             .map(|r| r.lateral)
             .unwrap_or(crate::world::LANE);
-        let ([cx, cy, cz], target) = scene.camera.rig(route, d, my_lane);
+        let ([cx, cy, cz], target) = match scene.look {
+            Some(l) => (l.eye, l.eye),
+            None => scene.camera.rig(route, rider_d, my_lane),
+        };
         let (dx, dy, dz) = (target[0] - cx, target[1] - cy, target[2] - cz);
         let yaw_t = dx.atan2(dz);
         let pitch_t = dy.atan2((dx * dx + dz * dz).sqrt()).clamp(-0.5, 0.5);
-        if !self.initialised || wrap_angle(yaw_t - self.yaw).abs() > 1.2 {
+        if let Some(l) = scene.look {
+            (self.yaw, self.pitch) = (l.yaw, l.tilt);
+            // Back with the rider, that camera looks its own way at once.
+            self.initialised = false;
+        } else if !self.initialised || wrap_angle(yaw_t - self.yaw).abs() > 1.2 {
             self.yaw = yaw_t;
             self.pitch = pitch_t;
             self.initialised = true;
@@ -1520,13 +1565,22 @@ impl GpuWorld {
         }
 
         // --- terrain windows --------------------------------------------
-        let ahead = look_ahead(cx, cz, self.yaw);
+        let ahead = if scene.look.is_some() {
+            look_near(cx, cz, self.yaw)
+        } else {
+            look_ahead(cx, cz, self.yaw)
+        };
         let needs = match &self.terrain {
             None => true,
             Some(t) => needs_new_window(ahead, (t.ox, t.oz)),
         };
+        // Beyond the land built (the free camera flew off faster than it
+        // is built, or was left far from you).
+        let beyond = self.terrain.as_ref().is_some_and(|t| {
+            (cx - t.ox).abs().max((cz - t.oz).abs()) > terrain::WINDOW_SIZE / 2.0 - 50.0
+        });
         if needs && !self.pending {
-            let hurry = self.terrain.is_none();
+            let hurry = self.terrain.is_none() || beyond;
             self.worker
                 .request(route_arc.clone(), ahead.0, ahead.1, hurry);
             self.pending = true;
@@ -1556,7 +1610,11 @@ impl GpuWorld {
                 snow: t.snow_level,
             });
         }
-        if self.terrain.is_some() {
+        if beyond && upload.is_none() && scene.look.is_none() {
+            // Back with you: the card covers the view until your land is
+            // there again.
+            self.land_frames = 0;
+        } else if self.terrain.is_some() {
             // Not before the far trees' pictures are there (or were waited
             // for long enough): without them, those trees are plain green
             // shapes for a few seconds, in the middle of a cherry avenue too.
@@ -1587,7 +1645,7 @@ impl GpuWorld {
 
         // --- road ribbon -------------------------------------------------
         let mut road = Vec::with_capacity(20_000);
-        let slices = road_slices(d, |s| route.at(s).heading);
+        let slices = road_slices(d, behind(25.0, 1100.0), |s| route.at(s).heading);
         let laterals: [(f64, f64); 4] = [(-5.8, -0.25), (-4.6, 0.03), (4.6, 0.03), (5.8, -0.25)];
         let row = |s: f64| -> Vec<(V3, f32)> {
             let p = route.at(s);
@@ -1724,7 +1782,7 @@ impl GpuWorld {
         let (mut lamp_pos, mut lamp_dir) = ([0.0; 3], [0.0, 0.0, -1.0]);
         for (i, fig) in scene.riders.iter().enumerate() {
             // Skip companions out of sight behind the camera or far ahead.
-            if i > 0 && !(d - 8.0..d + 900.0).contains(&fig.d) {
+            if i > 0 && scene.look.is_none() && !(d - 8.0..d + 900.0).contains(&fig.d) {
                 continue;
             }
             let here = route.at(fig.d);
@@ -1816,7 +1874,7 @@ impl GpuWorld {
         let mut reflectors = Vec::new();
         let mut planks = Vec::new();
         let mut lettering = mesh::Mesh::default();
-        let mut k = ((d - 20.0) / 50.0).ceil() as i64;
+        let mut k = ((d - behind(20.0, 700.0)) / 50.0).ceil() as i64;
         // (Otherworld's road is marked by the light in its edges.)
         let spec = route.scenery.spec();
         while !spec.otherworld && (k as f64) * 50.0 < d + 700.0 {
@@ -1893,7 +1951,7 @@ impl GpuWorld {
         let gate = World::of(route.scenery).road_gate();
         let mut road_gates: Vec<f32> = Vec::new();
         let far_banners = if gate.is_some() { 900.0 } else { 500.0 };
-        for (ks, text) in route.banners(d - 10.0, d + far_banners) {
+        for (ks, text) in route.banners(d - behind(10.0, far_banners), d + far_banners) {
             let p = route.at(ks);
             let frame: &[f64] = if spec.otherworld || gate.is_some() {
                 &[]
@@ -1986,7 +2044,7 @@ impl GpuWorld {
         for &side in fence_sides {
             let spacing = 3.2;
             let mut prev: Option<V3> = None;
-            let mut k = ((d - 30.0) / spacing).floor() as i64;
+            let mut k = ((d - behind(30.0, 320.0)) / spacing).floor() as i64;
             while (k as f64) * spacing < d + 320.0 {
                 let fs = k as f64 * spacing;
                 k += 1;
@@ -2102,7 +2160,8 @@ impl GpuWorld {
             loose.extend(m.v);
         }
 
-        let look = look(route.scenery, scene.sky);
+        let mut look = look(route.scenery, scene.sky);
+        look.fog *= self.debug.haze;
         // How the world answers you: as you turn the pedals, as hard as you
         // push, easing off when you stop.
         let you = scene.riders.first();
@@ -2142,7 +2201,8 @@ impl GpuWorld {
         let (petals, avenue) = self.under_cherries(route, d);
         let cam_vel = {
             let h = route.at(d);
-            let v = scene.riders.first().map(|r| r.speed).unwrap_or(0.0) as f32;
+            let speed = scene.riders.first().filter(|_| scene.look.is_none());
+            let v = speed.map(|r| r.speed).unwrap_or(0.0) as f32;
             [
                 h.heading.sin() as f32 * v,
                 0.0,
@@ -2161,15 +2221,30 @@ impl GpuWorld {
             ),
             None => (-1.0e9, 1.0e9),
         };
-        let (light_vp, shadow_texels) =
-            shadow_cascades(eye, fwd, look.sun_dir, graphics.shadow_res() as f32);
+        let (light_vp, shadow_texels) = shadow_cascades(
+            eye,
+            fwd,
+            look.sun_dir,
+            graphics.shadow_res() as f32,
+            self.debug.shadow_reach,
+        );
         let close_vp =
             own_centre.map(|c| close_cascade(c, look.sun_dir, graphics.close_shadow_res() as f32));
         // A rider and bike: 1.8 m tall, 1.7 m long.
         let far_movers = companions
             .iter()
             .any(|&p| !casts_within(&light_vp[0], p, 1.8, 1.0, 1.0 / CASCADES[0].1, 0.88));
+        let shown = self.debug;
+        if shown.no_things {
+            wonders = std::array::from_fn(|_| Vec::new());
+        }
+        if shown.no_riders {
+            riders.clear();
+            bikes.clear();
+            rider_shadow.clear();
+        }
         let frame = FrameData {
+            debug: shown,
             light_vp,
             shadow_texels,
             far_movers,
@@ -2222,7 +2297,7 @@ impl GpuWorld {
             wonders,
             rider,
             pulse,
-            rider_d: d as f32,
+            rider_d: rider_d as f32,
             lamp_pos,
             lamp_dir,
             terrain: upload,
@@ -2827,6 +2902,13 @@ fn look_ahead(cx: f64, cz: f64, yaw: f64) -> (f64, f64) {
     (cx + yaw.sin() * 450.0, cz + yaw.cos() * 450.0)
 }
 
+/// Where the land window is centred for the free camera: nearly round it,
+/// as it may turn any way at any moment (a window far ahead of it would be
+/// built again at every turn).
+fn look_near(cx: f64, cz: f64, yaw: f64) -> (f64, f64) {
+    (cx + yaw.sin() * 150.0, cz + yaw.cos() * 150.0)
+}
+
 /// Whether the land window centred at `origin` should be rebuilt around
 /// `ahead`: once the point it was centred on has moved 320 m away. (The
 /// camera itself is 450 m from a fresh window's centre, so measuring from it
@@ -2842,6 +2924,8 @@ struct GlState {
     /// they have been handed over).
     rider: Option<FigureBuffers>,
     bike: Option<FigureBuffers>,
+    /// For the debugging menu's flicker finder, once it is used.
+    finder: Option<debug::Finder>,
     figures_taken: [bool; 2],
     /// The bike in Settings' preview of your rider, refilled each frame.
     /// Where the preview is drawn smooth before it goes on the screen.
@@ -3181,11 +3265,12 @@ const ROAD_TURN_PER_PIECE: f64 = 3.0 * std::f64::consts::PI / 180.0;
 /// more than `ROAD_TURN_PER_PIECE` between two cuts (`heading` at a
 /// distance), more cuts between them, one each time it has turned that much
 /// again, so a bend is round at any distance.
-fn road_slices(d: f64, heading: impl Fn(f64) -> f64) -> Vec<f64> {
+fn road_slices(d: f64, behind: f64, heading: impl Fn(f64) -> f64) -> Vec<f64> {
     let step = |s: f64| {
-        if s < d + 150.0 {
+        let off = (s - d).abs();
+        if off < 150.0 {
             2.5
-        } else if s < d + 400.0 {
+        } else if off < 400.0 {
             5.0
         } else {
             10.0
@@ -3196,7 +3281,7 @@ fn road_slices(d: f64, heading: impl Fn(f64) -> f64) -> Vec<f64> {
         t.min(std::f64::consts::TAU - t)
     };
     let mut slices = Vec::new();
-    let mut s = ((d - 25.0) / 2.5).floor() * 2.5;
+    let mut s = ((d - behind) / 10.0).floor() * 10.0;
     let mut h = heading(s);
     while s < d + 1100.0 {
         slices.push(s);
@@ -3839,6 +3924,7 @@ fn programs(world: World) -> Vec<Source> {
     );
     add("haze_map", &[SCREEN_VS], &[NOISE, LIGHT, HAZE_MAP_FS], &[]);
     add("touch", &[SCREEN_VS], &[TOUCH_FS], &[]);
+    add("overlap", &[SCREEN_VS], &[debug::OVERLAP_FS], &[]);
     for (name, haze, far) in [
         ("terrain", [hn, hl, hv].concat(), hf),
         ("terrain_far", String::new(), FAR_LAND),
@@ -4503,7 +4589,8 @@ impl GlState {
         let m = &f.vp;
         let reach_x = len([m[0], m[4], m[8]]);
         let reach_y = len([m[1], m[5], m[9]]);
-        let lod = f.graphics.tree_lod();
+        let mut lod = f.graphics.tree_lod();
+        lod.card = f.debug.flat_from.unwrap_or(lod.card);
         let pictured = self.card_tex.map(|t| t.is_some());
         // Dissolves take real time, whatever the frame rate.
         let now = self
@@ -4577,6 +4664,9 @@ impl GlState {
             false
         };
         for (kind, list) in self.scattered.iter().enumerate() {
+            if f.debug.hides(kind) {
+                continue;
+            }
             let tree = TREES.iter().position(|&k| k == kind);
             let object = &terrain::OBJECTS[kind];
             let small = matches!(object.group, Group::Bush | Group::Still);
@@ -5733,6 +5823,7 @@ impl GlState {
                 p.v3(gl, name, v);
             }
             for (name, v) in [
+                ("u_plain", f.debug.no_flowers as i32 as f32),
                 ("u_fog", l.fog),
                 ("u_exposure", l.exposure),
                 ("u_desat", l.desat),
@@ -7285,6 +7376,12 @@ impl GlState {
             gl.depth_func(glow::LEQUAL);
             gl.depth_mask(true);
 
+            if f.debug.wires {
+                gl.clear_color(0.0, 0.0, 0.0, 1.0);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+                gl.polygon_mode(glow::FRONT_AND_BACK, glow::LINE);
+            }
+
             // Objects first: the ground hidden behind them then fails the
             // depth test and is not worked out at all. Trees and bushes sway
             // in the wind; everything else stands still, and goes first: a
@@ -7353,7 +7450,8 @@ impl GlState {
             // Grass around the camera, before the ground: the ground behind
             // its blades is then never shaded.
             self.time_stage(gl, 3);
-            if !self.grass.is_empty() && self.height_tex.is_some() {
+            let grass = !f.debug.no_grass && self.height_tex.is_some();
+            if grass && !self.grass.is_empty() {
                 // First each tuft, once: where it grows, how big, its bend
                 // in the wind and colour, and whether it is in view at all.
                 self.common(gl, "grass_tufts", f);
@@ -7471,11 +7569,13 @@ impl GlState {
                 gl.active_texture(glow::TEXTURE0);
             }
             gl.bind_vertex_array(Some(rvao));
-            gl.draw_arrays(glow::TRIANGLES, 0, rcount);
+            if !f.debug.no_road {
+                gl.draw_arrays(glow::TRIANGLES, 0, rcount);
+            }
             gl.disable(glow::POLYGON_OFFSET_FILL);
 
             // Terrain.
-            if let Some(t) = &self.terrain {
+            if let Some(t) = self.terrain.as_ref().filter(|_| !f.debug.no_land) {
                 let (vao, count) = (t.vao, t.count);
                 self.common(gl, "terrain", f);
                 let p = self.programs.get_mut("terrain").unwrap();
@@ -7513,7 +7613,12 @@ impl GlState {
 
             // The mountains beyond the distant land, nearest first.
             self.common(gl, "mountain", f);
-            self.draw_mountains(gl, f, &f.vp, f.cam);
+            if !f.debug.no_land {
+                self.draw_mountains(gl, f, &f.vp, f.cam);
+            }
+            if f.debug.wires {
+                gl.polygon_mode(glow::FRONT_AND_BACK, glow::FILL);
+            }
 
             // Soft darkening under trees and riders.
             self.time_stage(gl, 4);
@@ -7529,7 +7634,10 @@ impl GlState {
             // own shadow falls where the sun puts it.
             let sun = if shadows { f.look.shadow } else { 0.0 };
             for (b, strength) in [
-                (self.blobs.as_ref(), 0.42 - 0.24 * sun),
+                (
+                    self.blobs.as_ref().filter(|_| !f.debug.no_trees),
+                    0.42 - 0.24 * sun,
+                ),
                 (self.rider_blob.as_ref(), 0.5 * (1.0 - sun)),
             ] {
                 if strength <= 0.0 {
@@ -7563,7 +7671,7 @@ impl GlState {
             let water = self
                 .water
                 .as_ref()
-                .filter(|w| w.count > 0)
+                .filter(|w| w.count > 0 && !f.debug.no_water)
                 .map(|w| (w.vao, w.count));
             if let Some((vao, count)) = water {
                 if f.world.still_lake() {
@@ -7705,6 +7813,10 @@ impl GlState {
                     gl.disable(glow::BLEND);
                     gl.depth_mask(true);
                 }
+            }
+
+            if f.debug.overlaps > 0 {
+                self.show_overlaps(gl, f);
             }
 
             // --- finishing ---------------------------------------------------
@@ -8362,7 +8474,7 @@ mod tests {
         let fwd = [0.0, 0.0, 1.0];
         let r_unit = 1.0 / CASCADES[0].1;
         let tree = |sun: V3, at: V3| {
-            let (vps, _) = shadow_cascades(eye, fwd, norm(sun), 2048.0);
+            let (vps, _) = shadow_cascades(eye, fwd, norm(sun), 2048.0, 1.0);
             casts_into(&vps[0], at, 26.0, 8.0, r_unit)
         };
         // Overhead sun: only trees around the rider.
@@ -8714,8 +8826,8 @@ mod tests {
     #[test]
     fn the_road_is_cut_where_it_was_as_the_rider_moves() {
         let straight = |_: f64| 0.3;
-        let a = road_slices(1000.0, straight);
-        let b = road_slices(1003.7, straight);
+        let a = road_slices(1000.0, 25.0, straight);
+        let b = road_slices(1003.7, 25.0, straight);
         // Every cut of the later frame that lies in the same band in both
         // (each band's cuts are whole multiples of its step) was there before.
         for s in b.iter().filter(|&&s| {
@@ -8742,7 +8854,7 @@ mod tests {
         };
         for at in [40.0, 600.0] {
             let h = hairpin(at);
-            let cuts = road_slices(0.0, h);
+            let cuts = road_slices(0.0, 25.0, h);
             for w in cuts.windows(2) {
                 let turn = (h(w[1]) - h(w[0])).abs();
                 assert!(
@@ -8826,7 +8938,7 @@ mod tests {
         let eye = [10.0, 3.0, -20.0];
         let fwd = norm([0.3, -0.1, -1.0]);
         for sun in [dir(2.3, 0.62), dir(2.3, 0.105), dir(1.1, 0.7)] {
-            let (vps, texels) = shadow_cascades(eye, fwd, sun, 2048.0);
+            let (vps, texels) = shadow_cascades(eye, fwd, sun, 2048.0, 1.0);
             assert!(texels[0] < texels[1]);
             // A point on the road 20 m ahead is inside the near cascade, one
             // 250 m ahead inside the far one.
@@ -8856,7 +8968,7 @@ mod tests {
             let heading = 0.03 * t;
             let fwd = [heading.sin(), -0.1, -heading.cos()];
             let eye = [speed * t * heading.sin(), 3.0, -speed * t * heading.cos()];
-            let (vps, _) = shadow_cascades(eye, norm(fwd), sun, 2048.0);
+            let (vps, _) = shadow_cascades(eye, norm(fwd), sun, 2048.0, 1.0);
             let due = far_cascade_due(held.as_ref(), &vps[1], eye, sun, (0.0, 0.0), false);
             held = Some(match held {
                 Some(h) if !due => FarCascade {
@@ -9141,7 +9253,7 @@ mod tests {
         let sun = dir(2.3, 0.62);
         let eye = [0.0, 3.0, 0.0];
         let fwd = norm([0.0, -0.1, -1.0]);
-        let (vps, _) = shadow_cascades(eye, fwd, sun, 2048.0);
+        let (vps, _) = shadow_cascades(eye, fwd, sun, 2048.0, 1.0);
         let held = FarCascade {
             vp: vps[1],
             sun,
@@ -9160,14 +9272,14 @@ mod tests {
         assert!(due(&vps[1], eye, sun, (100.0, 300.0), false));
         // The camera jumping 30 m, or turning round.
         let ahead = [0.0, 3.0, -30.0];
-        let (moved, _) = shadow_cascades(ahead, fwd, sun, 2048.0);
+        let (moved, _) = shadow_cascades(ahead, fwd, sun, 2048.0, 1.0);
         assert!(due(&moved[1], ahead, sun, held.origin, false));
         let back = norm([0.0, -0.1, 1.0]);
-        let (turned, _) = shadow_cascades(eye, back, sun, 2048.0);
+        let (turned, _) = shadow_cascades(eye, back, sun, 2048.0, 1.0);
         assert!(due(&turned[1], eye, sun, held.origin, false));
         // Riding on 30 cm: it waits.
         let near = [0.0, 3.0, -0.3];
-        let (rode, _) = shadow_cascades(near, fwd, sun, 2048.0);
+        let (rode, _) = shadow_cascades(near, fwd, sun, 2048.0, 1.0);
         assert!(!due(&rode[1], near, sun, held.origin, false));
     }
 
@@ -9176,7 +9288,7 @@ mod tests {
         let sun = dir(2.3, 0.4);
         let eye = [0.0, 3.0, 0.0];
         let fwd = norm([0.0, -0.1, -1.0]);
-        let (vps, _) = shadow_cascades(eye, fwd, sun, 2048.0);
+        let (vps, _) = shadow_cascades(eye, fwd, sun, 2048.0, 1.0);
         let r_unit = 1.0 / CASCADES[0].1;
         let at = |ahead: f32| [0.0, 0.0, -ahead];
         assert!(casts_within(&vps[0], at(10.0), 1.8, 1.0, r_unit, 0.88));

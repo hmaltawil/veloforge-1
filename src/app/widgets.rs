@@ -1222,7 +1222,7 @@ pub(super) fn workout_picker(
 /// that the keyboard icon (`icon`) opens and closes; any other click, or
 /// Escape, closes it too.
 pub(super) fn shortcuts_card(icon: &egui::Response) {
-    const KEYS: [(&str, &str); 8] = [
+    const KEYS: [(&str, &str); 10] = [
         ("Space", "Start, pause or resume"),
         (
             "Up / Down",
@@ -1232,6 +1232,8 @@ pub(super) fn shortcuts_card(icon: &egui::Response) {
         ("N", "Skip to the next workout step"),
         ("V", "Switch between the 3D view and the dashboard"),
         ("C", "Change the camera in the 3D view"),
+        ("L", "Look around: fly the camera freely, the ride paused"),
+        ("B", "Open or close the debugging menu"),
         ("M", "Mute the sounds of the ride, or bring them back"),
         ("F", "Show or hide the frame rate"),
     ];

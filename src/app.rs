@@ -27,11 +27,13 @@ use std::time::Instant;
 
 mod bench;
 mod calendar_screen;
+mod debug_menu;
 mod devices_screen;
 mod history_find;
 mod history_screen;
 mod home_screen;
 mod hud;
+mod look_around;
 mod postcard;
 mod progress_screen;
 mod recording;
@@ -363,6 +365,9 @@ pub struct App {
     /// `VELOFORGE_STILL=metres`, for comparing screenshots: the 3D view
     /// holds the rider at that distance with its clock stopped.
     still: Option<f64>,
+    /// The free camera, while you look around with it.
+    looking: Option<look_around::LookAround>,
+    debug: debug_menu::DebugMenu,
     graphics: String,
     egui_ctx: egui::Context,
     remote: Option<crate::remote::Remote>,
@@ -547,6 +552,8 @@ impl App {
             land_cover: 1.0,
             frame_marks: (None, None),
             frame_rate: Default::default(),
+            looking: None,
+            debug: Default::default(),
             still: std::env::var("VELOFORGE_STILL")
                 .ok()
                 .and_then(|v| v.parse().ok()),
@@ -718,6 +725,27 @@ impl App {
             }
             app.ride.start();
             app.tab = Tab::Ride;
+            // `--flicker [steps]`: the flicker finder on, for surfaces that
+            // many depth steps apart (4 unless given).
+            if let Some(i) = args.iter().position(|a| a == "--flicker") {
+                let steps = args.get(i + 1).and_then(|v| v.parse().ok());
+                app.gpu.debug.overlaps = steps.unwrap_or(4).clamp(1, 64);
+            }
+            // `--look 120.5,31.0,-410.2,90,-5`: look around from a place
+            // copied there with P (east, up, north, facing, tilt).
+            if let Some(i) = args.iter().position(|a| a == "--look") {
+                let arg = args.get(i + 1).map_or("", |v| v.as_str());
+                let Some(look) = crate::look::Look::from_arg(&app.routes[app.route_idx], arg)
+                else {
+                    eprintln!(
+                        "veloforge: --look {arg:?}: a place is five numbers, as P copies it \
+                         while looking around (L)"
+                    );
+                    std::process::exit(2);
+                };
+                app.store.settings.view_3d = true;
+                app.look_from(look);
+            }
             return app;
         }
         // Offer today's planned workout on the ride screen.
@@ -1211,6 +1239,7 @@ impl App {
     fn resting(&mut self, ctx: &egui::Context) -> bool {
         let now = Instant::now();
         let stirred = self.ride.state == ride::State::Running
+            || self.look_moves()
             || self.bench.is_some()
             || self.finished.is_some()
             || fresh(&self.metrics.power).unwrap_or(0.0) > 0.0
@@ -1250,6 +1279,7 @@ impl App {
         let since = *self.pedalling_since.get_or_insert_with(Instant::now);
         if since.elapsed().as_secs_f32() >= AUTO_START {
             self.pedalling_since = None;
+            self.stop_looking();
             self.ride.start();
             self.tab = Tab::Ride;
         }
@@ -1444,11 +1474,16 @@ impl eframe::App for App {
         self.hear_ride(ctx);
         // The land for the next ride is built while it is chosen (on Home,
         // say), so the 3D view has it sooner.
-        let s = &self.store.settings;
-        if s.view_3d && s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
+        self.check_looking();
+        if self.detailed_3d() {
             let d = self.still.unwrap_or(self.ride.route_pos());
-            self.gpu
-                .start_land(&self.routes[self.route_idx], d, s.camera);
+            let look = self.look();
+            self.gpu.start_land(
+                &self.routes[self.route_idx],
+                d,
+                self.store.settings.camera,
+                look,
+            );
         }
         self.check_auto_finish();
         self.check_resume_window();
@@ -1561,7 +1596,21 @@ impl App {
 
         // Keyboard shortcuts while riding (not behind a dialog: Space there
         // would start a ride nobody can see).
-        if self.tab == Tab::Ride && !self.dialog_open() && !ctx.egui_wants_keyboard_input() {
+        let riding =
+            self.tab == Tab::Ride && !self.dialog_open() && !ctx.egui_wants_keyboard_input();
+        if riding && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::B)) {
+            self.debug.open = !self.debug.open;
+        }
+        // The debugging menu's times, unless a benchmark takes them.
+        if self.bench.is_none() {
+            self.gpu.set_timing(self.debug.open);
+        }
+        if self.looking.is_some() {
+            self.look_keys(&ctx, riding);
+        } else if riding {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::L)) {
+                self.look_around();
+            }
             // Consume the keys so a focused button is not activated as well.
             let (space, up, down, v, n, c, f, m) = ctx.input_mut(|i| {
                 let none = egui::Modifiers::NONE;
@@ -1637,6 +1686,7 @@ impl App {
             Tab::Devices => self.devices_tab(ui),
             Tab::Settings => self.settings_tab(ui),
         });
+        self.debug_window(&ctx);
         self.modals(&ctx);
         self.auto_finish_card(&ctx);
         self.resume_card(&ctx);
@@ -1720,6 +1770,10 @@ impl App {
                 if nav_tab(ui, self.tab == tab, label, compact).clicked() {
                     self.tab = tab;
                 }
+            }
+            if nav_tab(ui, false, "Debug", compact).clicked() {
+                self.debug.open = !(self.debug.open && self.tab == Tab::Ride);
+                self.tab = Tab::Ride;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;

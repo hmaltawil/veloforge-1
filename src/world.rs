@@ -450,6 +450,8 @@ pub struct Scene<'a> {
     pub riders: Vec<Figure>,
     pub sky: Sky,
     pub camera: Camera,
+    /// Looking around: the free camera, in place of `camera`.
+    pub look: Option<crate::look::Look>,
     pub dt: f64,
     /// The bikes' colours.
     pub bike: crate::kit::Bike,

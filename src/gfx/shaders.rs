@@ -699,6 +699,7 @@ out vec4 frag;
 #ifdef JAPAN
 uniform float u_standing;  // 1 where flowers stand in the beds, 0 with no grass drawn
 #endif
+uniform float u_plain;  // 1: no wild flowers (the debugging menu)
 #ifdef FAR_LAND
 uniform float u_cut;  // none of the distant land inside the window this far out
 #endif
@@ -743,14 +744,14 @@ void main() {
     if (near > 0.0) {
         vec2 fc = floor(w * 2.4);
         float fh = hash12(fc);
-        if (fh > 0.93) {
+        if (fh > 0.93 && u_plain < 0.5) {
             vec2 ff = fract(w * 2.4) - 0.5 - (vec2(hash12(fc + 1.7), hash12(fc + 5.1)) - 0.5) * 0.6;
             float patchy = smoothstep(0.45, 0.7, mapped ? gm.b : fbm3(w * 0.021 + 9.0));
             vec3 fcol = fh > 0.975 ? vec3(0.7, 0.68, 0.62) : (fh > 0.952 ? vec3(0.7, 0.5, 0.04) : vec3(0.36, 0.16, 0.5));
             grass = mix(grass, fcol, smoothstep(0.17, 0.07, length(ff)) * near * patchy);
         }
     }
-    if (u_snowy != 0 && detail > 0.0) {
+    if (u_snowy != 0 && detail > 0.0 && u_plain < 0.5) {
         // The pastures' drifts of flowers: heads close by, and further off
         // the tint they give the grass between them.
         vec4 drift = flower_drift(w, mapped ? gm.b : fbm3(w * 0.021 + 9.0));
@@ -890,7 +891,7 @@ void main() {
         float fit = smoothstep(6.5, 7.5, v_dist) * smoothstep(0.7, 0.85, n.y)
             * smoothstep(1.0, 1.6, v_pos.y - u_water) * (1.0 - smoothstep(0.1, 0.4, abs(v_forest)))
             * (1.0 - smoothstep(26.0, 34.0, v_dist) * float(u_fields != 0));
-        if (fit > 0.0) {
+        if (fit > 0.0 && u_plain < 0.5) {
             // Dabs and their colours only where a pixel is fine enough to
             // show each whole: any finer and they glitter as you ride.
             float px = sqrt(max(dot(fx, fx), dot(fy, fy)));
@@ -918,7 +919,7 @@ void main() {
     if (v_dist < 31.0) {
         float tall;
         vec4 bed = flower_bed(w, v_dist, flower_land(v_pos.y - u_water, n.y), tall);
-        if (bed.a > 0.0) {
+        if (bed.a > 0.0 && u_plain < 0.5) {
             // Cushions half a metre across with leaves between them, and the
             // flowers on them; from further off, what they come to together.
             float cushion = near > 0.0 ? mix(0.5, vnoise(w * 2.7 + 9.0), near) : 0.5;
@@ -2376,6 +2377,7 @@ uniform float u_gust;
 uniform vec2 u_shift;   // the terrain window's origin, modulo the patch
 uniform vec2 u_lap;     // ... and in whole patches
 uniform int u_fields;   // 2: farmland, its crops standing in the fields (`FARM`)
+uniform float u_plain;  // 1: no flowers (the debugging menu)
 uniform float u_drifts;  // 1: flowers in drifts (the high pastures)
 uniform float u_outer;  // 0: the dense patch; 1: the sparse grass around and under it
 out vec4 t_base;   // the tuft's foot, and its size (0: not drawn)
@@ -2510,6 +2512,7 @@ void main() {
     t_turn = vec4(cos(turn), sin(turn), sway, rnd);
     vec3 blade = grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd);
     float flowering = 0.0;
+    vec4 plain = vec4(blade, t_base.w);
 #ifdef JAPAN
     // In a flower bed: low cushions of phlox, or rape standing tall.
     float tall;
@@ -2553,6 +2556,11 @@ void main() {
         }
     }
 #endif
+    if (u_plain > 0.5) {
+        blade = plain.rgb;
+        t_base.w = plain.w;
+        flowering = 0.0;
+    }
     t_blade = vec4(blade, flowering);
     if (u_fields == 2) {
         // The crop's stems, and which heads they carry (`GRASS_VS`): 9 for
@@ -2562,7 +2570,7 @@ void main() {
         t_blade.w = crop > 0 ? 10.0 + float(crop) : 0.0;
         if (crop == WHEAT || crop == BARLEY) {
             t_blade.rgb = crop_heads(crop) * (0.8 + 0.35 * rnd);
-            if (pick < drift * 0.5) t_blade.w = 19.0;
+            if (pick < drift * 0.5 && u_plain < 0.5) t_blade.w = 19.0;
         } else if (crop == RAPESEED) {
             t_blade.rgb = vec3(0.13, 0.2, 0.035) * (0.8 + 0.4 * rnd);
         } else if (crop == LAVENDER) {
@@ -2576,7 +2584,7 @@ void main() {
         } else if (crop == HAY) {
             t_blade.rgb = mix(vec3(0.17, 0.235, 0.05), vec3(0.25, 0.28, 0.085),
                               smoothstep(-0.25, 0.25, sin(across * 0.785))) * (0.95 + 0.25 * rnd);
-        } else if (crop == 0) {
+        } else if (crop == 0 && u_plain < 0.5) {
             t_blade.w = pick < 0.15 + 0.85 * drift ? 19.0 : 20.0;
         }
     }
@@ -2598,6 +2606,7 @@ in vec4 i_base;   // from the tuft pass (`GRASS_TUFT_VS`)
 in vec4 i_turn;
 in vec4 i_blade;
 uniform vec3 u_grass1;
+uniform float u_plain;  // 1: no flowers (the debugging menu)
 uniform mat4 u_vp;
 out vec3 v_col;
 out vec3 v_pos;
@@ -2701,6 +2710,8 @@ void main() {
         // Rape and lavender: green stems, their upper halves in flower.
         vec3 heads = crop == 3 ? vec3(0.68, 0.57, 0.02) : vec3(0.24, 0.15, 0.5);
         v_col = mix(blade * 0.6, heads * (0.85 + 0.3 * rnd), smoothstep(0.35, 0.62, a_pos.y));
+    } else if (a_col.r < -1.5 && u_plain > 0.5) {
+        v_col = blade;
     } else if (a_col.r < -1.5) {
         // Flower heads: the kind is chosen per tuft.
 #ifdef OTHERWORLD

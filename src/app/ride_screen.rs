@@ -658,6 +658,7 @@ impl App {
                 weather: s.weather,
             },
             camera,
+            look: None,
             dt,
             bike: s.bike(),
             kit: s.worn(),
@@ -690,7 +691,7 @@ impl App {
             Pos2::new(avail.max.x, avail.max.y - chart_h - 8.0),
         );
         // Without a trainer, a notice on the view leads to Devices.
-        if self.trainer_link().is_none() {
+        if self.trainer_link().is_none() && self.looking.is_none() {
             let banner = ui.interact(
                 Self::banner_rect(if view_3d { avail } else { board }, view_3d),
                 ui.scope_id().with("trainer-banner"),
@@ -731,8 +732,9 @@ impl App {
             self.log_line(format!("3D graphics: {e}"));
             self.notify("Using the simple 3D view (the detailed one is not supported here — see the log in Devices)");
         }
+        self.fly(ui, view, dt);
         let riders = self.scene_riders();
-        let scene = Self::scene_of(
+        let mut scene = Self::scene_of(
             &self.store.settings,
             &self.routes[self.route_idx],
             riders,
@@ -740,7 +742,15 @@ impl App {
             dt,
             self.store.settings.camera,
         );
+        scene.look = self.look();
+        if self.debug.frozen {
+            scene.dt = 0.0;
+        }
         let plan = self.hud_plan(view, controls);
+        let glass = match scene.look {
+            Some(_) => self.look_panels(&painter, view),
+            None => plan.glass(),
+        };
         let gpu = self.store.settings.gpu_3d && self.gpu_capable && self.gpu.error().is_none();
         let clip = painter.with_clip_rect(view);
         if gpu {
@@ -758,7 +768,7 @@ impl App {
                     graphics: s.graphics(),
                     render_scale: scale,
                 },
-                &plan.glass(),
+                &glass,
             );
             // A card over the view until the route's land is built (else
             // the road would stand alone, or in the last route's land),
@@ -784,6 +794,19 @@ impl App {
             }
         } else {
             self.world.draw(&clip, view, &scene);
+        }
+        if self.looking.is_some() {
+            // Nothing over the view but where it is, and with the debugging
+            // menu a mark in the middle, for what is named there.
+            if self.debug.open {
+                let c = view.center();
+                for (r, colour) in [(4.0, Color32::BLACK), (3.0, Color32::WHITE)] {
+                    painter.circle_stroke(c, r, Stroke::new(1.0, colour));
+                }
+            }
+            self.look_hud(&painter, view, gpu && self.gpu.frosts_glass());
+            self.hide_finished();
+            return;
         }
         self.hud(&painter, view, &plan, gpu && self.gpu.frosts_glass());
         if let Some(rect) = plan.steps {
@@ -1043,6 +1066,7 @@ impl App {
             format!("{} · {}", s.time_of_day.label(), s.weather.label())
         };
         let mut changed = false;
+        let mut look = false;
         let menu_w = 94.0 + 2.0 * ui.spacing().button_padding.x;
         fixed_menu(ui, menu_w, label, |ui| {
             ui.set_min_width(170.0);
@@ -1060,11 +1084,21 @@ impl App {
             for c in crate::world::Camera::ALL {
                 changed |= radio_value(ui, &mut s.camera, c, c.label()).changed();
             }
+            look = ui
+                .button("Look around… (L)")
+                .on_hover_text("Fly the camera freely; the ride waits meanwhile")
+                .clicked();
+            if look {
+                ui.close();
+            }
         })
         .response
         .on_hover_text("Time of day, weather and camera");
         if changed {
             self.mark_dirty();
+        }
+        if look {
+            self.look_around();
         }
     }
 
