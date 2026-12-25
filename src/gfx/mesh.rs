@@ -8,6 +8,8 @@ use super::math::*;
 pub const VERTEX_STRIDE: usize = 10;
 
 pub const MAT_MATT: f32 = 0.0;
+/// Matt too, on a windmill's sails: turning (`OBJECT_VS`).
+pub const MAT_SAIL: f32 = 0.05;
 /// Otherworld's banded stone, coloured where it stands by its shader.
 pub const MAT_STONE: f32 = 0.25;
 /// What the mountain houses are built of, its pattern worked out where it
@@ -24,6 +26,9 @@ pub const MAT_RUBBLE: f32 = 0.41;
 /// across the water.
 pub const MAT_GREAT_TILES: f32 = 0.395;
 pub const MAT_ASHLAR: f32 = 0.47;
+/// ... and the farmland's: brick, and thatch.
+pub const MAT_BRICK: f32 = 0.44;
+pub const MAT_THATCH: f32 = 0.49;
 /// The coast's rock, painted walls, pavements, roof tiles and louvred
 /// shutters, given their texture by the object shader.
 pub const MAT_COAST_TILES: f32 = 0.55;
@@ -36,6 +41,8 @@ pub const MAT_LOUVRE: f32 = 0.85;
 pub const MAT_WINDOW: f32 = 1.0;
 /// Paper screens (shoji): matt by day, lit from inside after dark.
 pub const MAT_PAPER: f32 = 1.25;
+/// A hot-air balloon's cloth: glowing in its own colours after dark.
+pub const MAT_BALLOON: f32 = 1.4;
 pub const MAT_LAMP: f32 = 2.0;
 /// Otherworld's crystal: polished, and lit from inside.
 pub const MAT_CRYSTAL: f32 = 2.25;
@@ -374,7 +381,7 @@ impl Mesh {
     /// A lumpy clump of leaves. Normals lean away from the crown's centre
     /// and colours darken towards its inside and underside.
     #[allow(clippy::too_many_arguments)]
-    fn clump(
+    pub(super) fn clump(
         &mut self,
         c: V3,
         r: V3,
@@ -1397,7 +1404,9 @@ pub fn grass_tuft(blades: usize, flowers: usize, seeding: bool, seed: u32) -> Ve
                     [top[0] * 0.8 + sx, h * 0.8, top[2] * 0.8 + sz],
                     [top[0] * 1.15, h * 1.08, top[2] * 1.15],
                 ],
-                [straw; 3],
+                // (Its tip told by a shade no eye can see: the farmland's wild
+                // flowers are drawn shorter, `GRASS_VS`.)
+                [straw, straw, add(straw, [0.0, 0.0, 0.001])],
             );
         }
     }

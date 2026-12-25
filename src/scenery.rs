@@ -171,6 +171,10 @@ pub enum Planting {
     /// gold and red among the pines; avenues of lindens; willows, birches
     /// and reeds along the shore.
     Lakeside,
+    /// Farmland (`gfx/terrain/farmland.rs`): crops up to the roadside, woods
+    /// in copses, hedges with trees in them along the fields, poplar
+    /// avenues, flocks and herds, windmills and villages.
+    Farmland,
     /// Otherworld's: bell trees in groves each of its own colour, plate
     /// trees in the deep woods, dandelion clocks in the open, reeds and
     /// curled fronds along the road and the shore, crystals on the banks.
@@ -276,8 +280,8 @@ const HILLS: Spec = Spec {
     water: Water::None,
     land: Land {
         shape: LandShape::Rounded,
-        height: 38.0,
-        size: 420.0,
+        height: 54.0,
+        size: 460.0,
         near: 0.5,
         growth: 650.0,
     },
@@ -289,9 +293,9 @@ const HILLS: Spec = Spec {
     walled: 2..3,
     plants: Plants {
         trees: &[
-            (Tree::Pine, 0.35),
-            (Tree::Birch, 0.3),
-            (Tree::Oak, 0.35),
+            (Tree::Pine, 0.07),
+            (Tree::Birch, 0.22),
+            (Tree::Oak, 0.45),
             (Tree::Maple, 0.3),
         ],
         bushes: 0.05,
@@ -299,13 +303,13 @@ const HILLS: Spec = Spec {
         bales: 0.45,
     },
     buildings: Buildings::Farms,
-    planting: Planting::Natural,
+    planting: Planting::Farmland,
     look: Look {
-        sky_top: [44, 108, 196],
-        sky_horizon: [176, 204, 228],
-        sun: [1.1, 1.0, 0.86],
-        fog: 0.00125,
-        grass: [[0.036, 0.09, 0.02], [0.08, 0.15, 0.036], [0.16, 0.16, 0.06]],
+        sky_top: [22, 88, 200],
+        sky_horizon: [166, 203, 234],
+        sun: [1.26, 1.1, 0.86],
+        fog: 0.0008,
+        grass: [[0.05, 0.105, 0.02], [0.1, 0.165, 0.034], [0.2, 0.185, 0.06]],
     },
     otherworld: false,
     sounds: Sounds {
