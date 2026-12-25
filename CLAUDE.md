@@ -208,7 +208,14 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/mod.rs`: the renderer (road ribbon, retaining walls, banners)
 - `src/gfx/mountains.rs`: the mountain ranges the land rises into far from
   the roads, and their mesh beyond the distant land (no GL: the Model Lab
-  builds it too)
+  builds it too). In Mountains they are pale rock towers (`dolomites`),
+  drawn on a mesh whose corners keep their places on the map (`lattice`):
+  one centred on the rider changes the shape of far peaks each time it is
+  rebuilt
+- `src/gfx/alpine.rs`: the Mountains scenery's models (larch, four
+  kinds of house, hay hut, cows); `hamlets` and `herds` in `terrain.rs`
+  place them. The houses' plaster, boards, logs, shingles, tiles and stone
+  are patterns worked out in `OBJECT_FS` (`house_stuff`)
 - `src/gfx/shaders.rs`, `mesh.rs`, `flora.rs`, `fields.rs`, `buildings.rs`,
   `lettering.rs`, `japanese.rs`: shaders and models (`japanese.rs`: the
   Japan scenery's trees, farmhouse, shrine gate, lantern and pagoda)
@@ -216,7 +223,8 @@ the Release workflow run and look again a few minutes later.
   countryside: its fields and crops (`farm_field` in `FARM`, `shaders.rs`,
   works them out the same way for the ground and the standing crops: change
   both together), hedges, poplar avenues, animals, windmills and villages;
-  `src/gfx/countryside.rs` their models and the balloons. Yards round
+  `src/gfx/countryside.rs` their models and the balloons,
+  `src/gfx/village.rs` the houses, inn, oast houses and barns. Yards round
   buildings are land with a forest of -1, which keeps the crops off
 - `src/gfx/otherworld.rs`, `other_shaders.rs`, `wonders.rs`: the Otherworld
   scenery's models, shaders and the placing of its great things (rings over
@@ -225,6 +233,19 @@ the Release workflow run and look again a few minutes later.
   the others get `#ifdef OTHERWORLD` parts. Its rings of light follow the
   pedals (`u_pulse`), so `VELOFORGE_STILL` pictures don't show them: use
   `--demo --km` (`--route halo` is its built-in route)
+- `src/gfx/otherlife.rs`: more of Otherworld, placed along the road by
+  `wonders.rs`: stone arches, willows of light, crystals, lake lilies and
+  the drifting jellies. The arches, rings and willows are drawn after the
+  water (`over_the_road`), so the lake never mirrors holes in their shape;
+  `--bench` counts them under "water". Its flower drifts are `OTHER_BLOOM`
+- `src/gfx/landmarks.rs`, `japan_shaders.rs`: the Japan scenery's great
+  things, placed along the whole route (the gate in the lake, lanes of
+  gates, cherry avenues, bamboo, castle, islands, boats, lanterns;
+  `stretches` says which piece of road is which), and its shader parts
+  (petals, blossom, flower beds, the volcano's snow). The shared shaders
+  have `#ifdef JAPAN` parts, built the first time it is ridden, as
+  Otherworld's are. What its lake mirrors is drawn upside down, small, each
+  frame (`mirror_pass` in `src/gfx/mod.rs`)
 - `src/gfx/figure.rs`: the rider and the race bike, textured models read from
   `assets/figures` and bent by bones on the graphics card (`FIGURE_VS`,
   `FIGURE_FS`), and the colours they are painted in; `src/gfx/body.rs` is

@@ -12,6 +12,19 @@ pub const MAT_MATT: f32 = 0.0;
 pub const MAT_SAIL: f32 = 0.05;
 /// Otherworld's banded stone, coloured where it stands by its shader.
 pub const MAT_STONE: f32 = 0.25;
+/// What the mountain houses are built of, its pattern worked out where it
+/// is seen (`house_stuff` in `shaders.rs`): rough plaster, upright boards,
+/// logs laid one on another, wooden shingles, clay tiles, rubble stone.
+/// (Otherworld's shader takes these numbers for its stone.)
+pub const MAT_PLASTER: f32 = 0.11;
+pub const MAT_BOARDS: f32 = 0.17;
+pub const MAT_LOGS: f32 = 0.23;
+pub const MAT_SHINGLES: f32 = 0.29;
+pub const MAT_TILES: f32 = 0.35;
+pub const MAT_RUBBLE: f32 = 0.41;
+/// ... and the farmland's: brick, and thatch.
+pub const MAT_BRICK: f32 = 0.44;
+pub const MAT_THATCH: f32 = 0.49;
 pub const MAT_WINDOW: f32 = 1.0;
 /// Paper screens (shoji): matt by day, lit from inside after dark.
 pub const MAT_PAPER: f32 = 1.25;
@@ -23,6 +36,15 @@ pub const MAT_CRYSTAL: f32 = 2.25;
 pub const MAT_GLOSS: f32 = 3.0;
 pub const MAT_REFLECTOR: f32 = 4.0;
 pub const MAT_LEAF: f32 = 5.0;
+/// Otherworld's hanging leaf, thin enough that light comes through all of it.
+pub const MAT_VEIL_LEAF: f32 = 5.5;
+/// Sprays (`japanese.rs`): leaf or blossom on a flat card, whose material
+/// runs from this in its middle to `SPRAY + SPRAY_EDGE` at its rim, so the
+/// shader can cut its outline ragged.
+pub const SPRAY: f32 = 5.4;
+pub const SPRAY_EDGE: f32 = 0.2;
+/// What each of a card's five corners adds to that, round from the first.
+pub const SPRAY_CORNER: f32 = 0.1;
 /// Cloth: matt, with a soft sheen.
 pub const MAT_FABRIC: f32 = 7.0;
 /// Chimney smoke, which the object shader moves (see `OBJECT_VS`).
@@ -31,6 +53,8 @@ pub const MAT_SMOKE: f32 = 8.0;
 /// ring, and falling water.
 pub const MAT_FILM: f32 = 10.0;
 pub const MAT_FALL: f32 = 11.0;
+/// The jellies of its air, which swim (see `OBJECT_VS`).
+pub const MAT_JELLY: f32 = 12.0;
 
 /// A place and three unit directions: forward, up and right.
 #[derive(Debug, Clone, Copy)]
@@ -540,7 +564,7 @@ impl Mesh {
 
     /// One whorl of conifer branches: a cone with a ragged, drooping rim.
     #[allow(clippy::too_many_arguments)]
-    fn whorl(
+    pub(super) fn whorl(
         &mut self,
         y0: f32,
         y1: f32,
@@ -1262,7 +1286,8 @@ pub fn plank() -> Mesh {
     m
 }
 
-/// Floats per grass vertex: position (3), colour (3).
+/// Floats per grass vertex: position (3), colour (3; for a blade -1, then
+/// which blade it is, from -1 down, and which of its five corners).
 pub const GRASS_STRIDE: usize = 6;
 
 /// A tuft of grass about one unit tall. Colours below zero take the meadow's
@@ -1270,16 +1295,15 @@ pub const GRASS_STRIDE: usize = 6;
 /// `seeding` tall stalks with seed heads.
 pub fn grass_tuft(blades: usize, flowers: usize, seeding: bool, seed: u32) -> Vec<f32> {
     let mut v = Vec::new();
-    let mut tri = |a: V3, b: V3, c: V3, col: V3| {
-        for (k, p) in [a, b, c].into_iter().enumerate() {
-            // A seed head's tip is told by a shade no eye can see: the
-            // farmland's wild flowers are drawn shorter (`GRASS_VS`).
-            let tip = if k == 2 && col[0] > 0.0 { 0.001 } else { 0.0 };
-            v.extend_from_slice(&[p[0], p[1], p[2], col[0], col[1], col[2] + tip]);
+    let mut tri = |at: [V3; 3], cols: [V3; 3]| {
+        for (p, col) in at.into_iter().zip(cols) {
+            v.extend_from_slice(&[p[0], p[1], p[2], col[0], col[1], col[2]]);
         }
     };
-    let green = [-1.0, -1.0, -1.0];
     for k in 0..blades {
+        // Its corners go round it in order, so that where flowers grow the
+        // shader can make a flower of the blade (`bloom_at` in `GRASS_VS`).
+        let green = |corner: usize| [-1.0, -1.0 - k as f32, corner as f32];
         let a = rnd(seed, k as u32, 0) * std::f32::consts::TAU;
         let (dx, dz) = (a.cos(), a.sin());
         let out = 0.1 + 0.5 * rnd(seed, k as u32, 1);
@@ -1303,9 +1327,13 @@ pub fn grass_tuft(blades: usize, flowers: usize, seeding: bool, seed: u32) -> Ve
             [mid[0] - sx * 0.7, mid[1], mid[2] - sz * 0.7],
             [mid[0] + sx * 0.7, mid[1], mid[2] + sz * 0.7],
         );
-        tri(r0, r1, m1, green);
-        tri(r0, m1, m0, green);
-        tri(m0, m1, tip, green);
+        for t in [
+            [(r0, 0), (r1, 1), (m1, 2)],
+            [(r0, 0), (m1, 2), (m0, 4)],
+            [(m0, 4), (m1, 2), (tip, 3)],
+        ] {
+            tri(t.map(|(p, _)| p), t.map(|(_, c)| green(c)));
+        }
     }
     for k in 0..flowers {
         let a = rnd(seed + 5, k as u32, 0) * std::f32::consts::TAU;
@@ -1315,16 +1343,20 @@ pub fn grass_tuft(blades: usize, flowers: usize, seeding: bool, seed: u32) -> Ve
         let top = [base[0] * 1.6, h, base[2] * 1.6];
         let stem = [-0.8, -0.8, -0.8];
         tri(
-            [base[0] - 0.012, 0.0, base[2]],
-            [base[0] + 0.012, 0.0, base[2]],
-            top,
-            stem,
+            [
+                [base[0] - 0.012, 0.0, base[2]],
+                [base[0] + 0.012, 0.0, base[2]],
+                top,
+            ],
+            [stem; 3],
         );
         tri(
-            [base[0], 0.0, base[2] - 0.012],
-            [base[0], 0.0, base[2] + 0.012],
-            top,
-            stem,
+            [
+                [base[0], 0.0, base[2] - 0.012],
+                [base[0], 0.0, base[2] + 0.012],
+                top,
+            ],
+            [stem; 3],
         );
         // The head: a little six-sided disc, tilted to the sky.
         let r = 0.085;
@@ -1335,10 +1367,12 @@ pub fn grass_tuft(blades: usize, flowers: usize, seeding: bool, seed: u32) -> Ve
                 (i + 1) as f32 / 6.0 * std::f32::consts::TAU,
             );
             tri(
-                [top[0], top[1] + 0.03, top[2]],
-                [top[0] + a0.cos() * r, top[1], top[2] + a0.sin() * r],
-                [top[0] + a1.cos() * r, top[1], top[2] + a1.sin() * r],
-                head,
+                [
+                    [top[0], top[1] + 0.03, top[2]],
+                    [top[0] + a0.cos() * r, top[1], top[2] + a0.sin() * r],
+                    [top[0] + a1.cos() * r, top[1], top[2] + a1.sin() * r],
+                ],
+                [head; 3],
             );
         }
     }
@@ -1349,14 +1383,18 @@ pub fn grass_tuft(blades: usize, flowers: usize, seeding: bool, seed: u32) -> Ve
             let h = 1.25 + 0.5 * rnd(seed + 9, k, 2);
             let top = [a.cos() * lean, h, a.sin() * lean];
             let straw = [0.3, 0.26, 0.1];
-            tri([-0.01, 0.0, 0.0], [0.01, 0.0, 0.0], top, [-0.9, -0.9, -0.9]);
+            tri([[-0.01, 0.0, 0.0], [0.01, 0.0, 0.0], top], [[-0.9; 3]; 3]);
             let (sx, sz) = (-a.sin() * 0.035, a.cos() * 0.035);
-            let head = [
-                [top[0] * 0.8 - sx, h * 0.8, top[2] * 0.8 - sz],
-                [top[0] * 0.8 + sx, h * 0.8, top[2] * 0.8 + sz],
-                [top[0] * 1.15, h * 1.08, top[2] * 1.15],
-            ];
-            tri(head[0], head[1], head[2], straw);
+            tri(
+                [
+                    [top[0] * 0.8 - sx, h * 0.8, top[2] * 0.8 - sz],
+                    [top[0] * 0.8 + sx, h * 0.8, top[2] * 0.8 + sz],
+                    [top[0] * 1.15, h * 1.08, top[2] * 1.15],
+                ],
+                // (Its tip told by a shade no eye can see: the farmland's wild
+                // flowers are drawn shorter, `GRASS_VS`.)
+                [straw, straw, add(straw, [0.0, 0.0, 0.001])],
+            );
         }
     }
     v

@@ -162,12 +162,24 @@ uniform float u_ground_half;   // half the window's size, or 0 without a map
 const float GROUND_MAP_WORLD = 2048.0;
 // At a render-space point inside the window: the meadow noise `n1`, the
 // coarse octaves of the ground's detail noise (as fbm3) and the patches
-// of wild flowers.
+// of wild flowers. (Its alpha is the noise of Japan's flower beds, read in
+// `FLOWER_BEDS`.)
 bool ground_map(vec3 p, out vec3 g) {
     if (u_ground_half <= 0.0) return false;
     if (abs(p.x) > u_ground_half || abs(p.z) > u_ground_half) return false;
     g = texture(u_ground, world_xz(p) / GROUND_MAP_WORLD).rgb;
     return true;
+}
+// The high pastures' flowers grow in drifts, each mostly of one colour
+// (buttercups, bellflowers, daisies, alpine roses): the colour of the
+// drift at `w` (world), and how thickly it flowers (from the ground map's
+// patches, `patches`).
+vec4 flower_drift(vec2 w, float patches) {
+    float k = vnoise(w * 0.017 + 40.0) + 0.35 * (vnoise(w * 0.09) - 0.5);
+    vec3 c = mix(vec3(0.3, 0.17, 0.52), vec3(0.64, 0.62, 0.55), smoothstep(0.28, 0.4, k));
+    c = mix(c, vec3(0.68, 0.46, 0.03), smoothstep(0.44, 0.56, k));
+    c = mix(c, vec3(0.58, 0.13, 0.26), smoothstep(0.66, 0.78, k));
+    return vec4(c, smoothstep(0.4, 0.66, patches));
 }
 // The finest two octaves of `fbm(q)`, which `ground_map` leaves out:
 // fbm(q) = (fbm3(q) * 0.875 + fbm_fine(q)) / 0.96875.
@@ -186,7 +198,8 @@ const float GROUND_MAP_WORLD = 2048.0;
 out vec4 frag;
 void main() {
     vec2 w = u_map_min + mod(gl_FragCoord.xy - u_map_min, GROUND_MAP_WORLD);
-    frag = vec4(fbm(w * 0.012), fbm3(w * 0.11), fbm3(w * 0.021 + 9.0), 1.0);
+    frag = vec4(fbm(w * 0.012), fbm3(w * 0.11), fbm3(w * 0.021 + 9.0),
+                0.75 * vnoise_hash(w * 0.0125 + 31.7) + 0.25 * vnoise_hash(w * 0.06 + 3.1));
 }
 "#;
 
@@ -641,6 +654,19 @@ float mountain_ribs(vec2 w, float y, vec2 t) {
     float b = vnoise(vec2(w.x * 0.012, y)) * 0.6 + vnoise(vec2(w.x * 0.028, y * 1.9) + 7.3) * 0.4;
     return mix(a, b, t.x * t.x);
 }
+// The Alpine ranges' pale limestone at `w`, `y` high, on a face whose way
+// across is `t`: beds of paler and yellower rock lying level through the
+// whole wall, dark cracks and water streaks down it.
+vec3 limestone(vec2 w, float y, vec2 t, float ribs) {
+    float bed = vnoise(vec2(y * 0.022 + 0.0011 * (w.x + w.y), 4.5)) * 0.6
+        + vnoise(vec2(y * 0.041 + 0.002 * (w.x - w.y), 9.5)) * 0.4;
+    float tone = vnoise(w * 0.0021 + 5.0);
+    vec3 c = mix(vec3(0.2, 0.19, 0.185), vec3(0.4, 0.34, 0.265), 0.65 * bed + 0.35 * tone);
+    float streak = mix(vnoise(vec2(w.y * 0.045, y * 0.004 + 2.0)),
+                       vnoise(vec2(w.x * 0.045, y * 0.004 + 2.0)), t.x * t.x);
+    streak = smoothstep(0.55, 0.85, streak);
+    return c * (0.3 + 0.95 * ribs) * (1.0 - 0.4 * streak);
+}
 "#;
 
 pub const TERRAIN_FS: &str = r#"
@@ -658,6 +684,9 @@ in vec3 v_nrm;
 in float v_dist;
 in float v_forest;
 out vec4 frag;
+#ifdef JAPAN
+uniform float u_standing;  // 1 where flowers stand in the beds, 0 with no grass drawn
+#endif
 #ifdef FAR_LAND
 uniform float u_cut;  // none of the distant land inside the window this far out
 #endif
@@ -670,6 +699,19 @@ void main() {
     vec3 n = normalize(v_nrm);
     vec2 w = world_xz(v_pos);
     float dcam = length(v_pos - u_cam);
+#if defined(JAPAN) && defined(FAR_LAND)
+    // The volcano stands clear above the haze, as on the mountains beyond;
+    // and on it nothing of the land shows, so that is not worked out.
+    vec3 cone_n = n;
+    vec4 cone = volcano_cone(w, v_pos.y, cone_n);
+    float clear_air = 0.62 * cone.a * smoothstep(60.0, 900.0, v_pos.y - u_cam.y)
+        * smoothstep(0.0022, 0.0009, u_fog);
+    if (cone.a >= 1.0) {
+        vec3 c = shade(cone.rgb, cone_n, 1.0 - 0.5 * smoothstep(0.3, 0.8, v_forest), sun_vis(v_pos, cone_n));
+        frag = out_col(mix(apply_fog(c, v_pos), c, clear_air));
+        return;
+    }
+#endif
     // Fine detail fades out with distance so it does not shimmer.
     float detail = 1.0 - smoothstep(40.0, 260.0, dcam);
     float near = 1.0 - smoothstep(10.0, 90.0, dcam);
@@ -696,10 +738,18 @@ void main() {
             grass = mix(grass, fcol, smoothstep(0.17, 0.07, length(ff)) * near * patchy);
         }
     }
+    if (u_snowy != 0 && detail > 0.0) {
+        // The pastures' drifts of flowers: heads close by, and further off
+        // the tint they give the grass between them.
+        vec4 drift = flower_drift(w, mapped ? gm.b : fbm3(w * 0.021 + 9.0));
+        float open_land = 1.0 - smoothstep(0.12, 0.35, v_forest);
+        float thick = drift.a * open_land * smoothstep(6.0, 9.0, v_dist);
+        grass += drift.rgb * thick * detail * mix(0.05, 0.16, smoothstep(15.0, 60.0, dcam));
+    }
     // Meadows seen from far off duller, as in the distance they are (not
     // lime through the haze).
-    float far_off = smoothstep(600.0, 2000.0, dcam);
-    grass = mix(grass, far_meadow(grass), far_off);
+    float far_off = u_snowy != 0 ? smoothstep(250.0, 900.0, dcam) : smoothstep(600.0, 2000.0, dcam);
+    grass = mix(grass, far_meadow(grass), smoothstep(600.0, 2000.0, dcam));
     vec3 col = grass;
     // How much of here is the open water of a flooded paddy.
     float paddy = 0.0;
@@ -796,11 +846,57 @@ void main() {
             crop = mix(sown, banks, on_bank);
             // Inside a field, as the patchwork's crops are.
             float field = id < 0.74 ? smoothstep(1.5, 4.5, edge) : 0.0;
+#ifdef JAPAN
+            // On a slope the paddies climb it in steps: narrow terraces that
+            // follow the contours, each a level strip of water behind a
+            // green bank.
+            float tilt = length(n.xz) / max(n.y, 0.2);
+            float step_up = tilt < 0.09 ? 0.9 : (tilt < 0.17 ? 1.7 : 3.0);
+            float climbs = smoothstep(0.03, 0.05, tilt);
+            float up = (v_pos.y + 0.35 * n1) / step_up;
+            float strip = fract(up) * step_up / max(tilt, 0.03);
+            float wide = step_up / max(tilt, 0.03);
+            float rim = min(strip, wide - strip);
+            float lip = 1.0 - smoothstep(0.35, 0.8 + 0.004 * dcam, rim);
+            float level = hash12(vec2(floor(up), cell.x + 3.0 * cell.y));
+            flooded = mix(flooded, level < 0.75 - 0.55 * smoothstep(0.05, 0.12, tilt) ? 1.0 : 0.0, climbs);
+            on_bank = mix(on_bank, max(lip, 0.0), climbs);
+            crop = mix(mix(mud, rice, flooded > 0.5 ? 0.35 * seedlings * near : 1.0), banks, on_bank);
+#endif
             paddy = mask * field * flooded * (1.0 - on_bank) * (1.0 - 0.45 * seedlings * near);
             crop = id < 0.74 ? crop : grass;
         }
         col = mix(col, crop, mask);
     }
+#ifdef JAPAN
+    // Beds of flowers beside the road, and the petals lying under the
+    // cherries (how many: the forest's share, negative; see `terrain.rs`).
+    if (v_dist < 31.0) {
+        float tall;
+        vec4 bed = flower_bed(w, v_dist, flower_land(v_pos.y - u_water, n.y), tall);
+        if (bed.a > 0.0) {
+            // Cushions half a metre across with leaves between them, and the
+            // flowers on them; from further off, what they come to together.
+            float cushion = near > 0.0 ? mix(0.5, vnoise(w * 2.7 + 9.0), near) : 0.5;
+            // (Finer than a pixel sooner: it would glitter as you ride.)
+            float close = near * smoothstep(24.0, 9.0, dcam);
+            float speck = close > 0.0 ? mix(0.5, vnoise(w * 17.0), close) : 0.5;
+            vec3 leaf = grass * vec3(0.62, 0.66, 0.6) * (0.55 + 0.9 * cushion);
+            float full = mix(0.72, smoothstep(0.27, 0.5, cushion + 0.3 * (n4 - 0.5)), near);
+            full *= mix(0.9, 0.4 + 0.6 * smoothstep(0.28, 0.5, speck), close);
+            vec3 petals = bed.rgb * (0.22 + 0.85 * cushion + 0.6 * speck) * (0.85 + 0.3 * n3);
+            // Close by, the flowers standing on it (`bloom_at`) are what you see.
+            full *= 1.0 - 0.6 * close * u_standing;
+            petals *= 1.0 - 0.3 * close * u_standing;
+            // Under rape it is mostly leaves; its flowers stand above.
+            full *= 1.0 - tall * mix(0.35, 0.94, near * u_standing);
+            col = mix(col, mix(leaf, petals, full), smoothstep(0.15, 0.75, bed.a + 0.4 * (n4 - 0.5)));
+        }
+        float fallen = clamp(-v_forest * 1.6, 0.0, 1.0);
+        fallen *= smoothstep(0.7 - 0.3 * fallen, 0.98 - 0.3 * fallen, 0.3 * n2 + 0.3 * n3 + 0.4 * n4 + 0.12);
+        col = mix(col, vec3(0.78, 0.4, 0.52) * (0.75 + 0.4 * n4), fallen * 0.8);
+    }
+#endif
     // Forest floor: needles, moss and leaf litter.
     vec3 floor_col = mix(vec3(0.03, 0.06, 0.018), vec3(0.075, 0.06, 0.03), n2) * (0.8 + 0.4 * n3);
     col = mix(col, floor_col, smoothstep(0.15, 0.55, v_forest));
@@ -809,7 +905,16 @@ void main() {
     float ribs = 0.5;
     vec3 rib_dir = vec3(0.0);
     if (u_snowy != 0) {
-        rock = max(rock, smoothstep(u_snow - 220.0, u_snow - 90.0, v_pos.y + n1 * 70.0) * 0.85);
+        // Far off, bare where the ranges beyond are (`mountains::vertex`).
+        float up = 0.12 * smoothstep(u_snow - 1000.0, u_snow - 600.0, v_pos.y);
+        rock = mix(rock, smoothstep(0.76 + up, 0.56 + 0.83 * up, n.y), far_off);
+        // Above the trees the turf is short and tawny, with pale scree
+        // where it steepens under the walls.
+        float high = smoothstep(u_snow - 760.0, u_snow - 480.0, v_pos.y + n1 * 160.0);
+        vec3 turf = vec3(0.17, 0.165, 0.055) * (0.72 + 0.5 * n2);
+        col = mix(col, turf, high * 0.55 * (1.0 - smoothstep(0.15, 0.55, v_forest)));
+        float scree = high * smoothstep(0.93, 0.8, n.y + (n2 - 0.5) * 0.12);
+        col = mix(col, vec3(0.36, 0.34, 0.31) * (0.65 + 0.6 * n3), scree * 0.85);
     }
     if (rock > 0.0) {
         // Layers about 2 m apart: from a few hundred metres off finer than a
@@ -846,11 +951,19 @@ void main() {
             grain = mix(grain, 0.42 + 0.3 * ribs, far_off);
         }
         vec3 rockc = mix(vec3(0.2, 0.185, 0.165), vec3(0.1, 0.098, 0.097), strata) * (0.75 + 0.5 * grain);
+        if (u_snowy != 0) {
+            rockc = mix(vec3(0.44, 0.4, 0.35), vec3(0.25, 0.24, 0.23), strata) * (0.7 + 0.6 * grain);
+            if (far_off > 0.0) {
+                float fl = length(n.xz);
+                vec2 t = fl > 1e-3 ? vec2(-n.z, n.x) / fl : vec2(1.0, 0.0);
+                rockc = mix(rockc, limestone(w, v_pos.y, t, ribs), far_off);
+            }
+        }
         col = mix(col, rockc, rock);
     }
     float gloss = 0.0;
     if (u_snowy != 0) {
-        float snow = smoothstep(u_snow - 15.0, u_snow + 25.0, v_pos.y + n1 * 90.0) * smoothstep(0.5, 0.75, n.y);
+        float snow = smoothstep(u_snow - 15.0, u_snow + 25.0, v_pos.y + n1 * 90.0) * smoothstep(0.66, 0.86, n.y + (ribs - 0.5) * 0.12);
         col = mix(col, vec3(0.86, 0.89, 0.95), snow);
         gloss = snow;
     }
@@ -870,10 +983,22 @@ void main() {
     col = mix(col, col * vec3(0.5, 0.75, 0.8), below);
     col *= 1.0 - 0.22 * u_wet;
 
-    vec3 nb = normalize(n + vec3(n2 - 0.5, 0.0, n3 - 0.5) * 0.45 * detail + rib_dir * (ribs - 0.5) * 1.2 * rock);
+#if defined(JAPAN) && defined(FAR_LAND)
+    col = mix(col, cone.rgb, cone.a);
+    n = cone_n;
+    rock *= 1.0 - cone.a;
+#endif
+    vec3 nb = normalize(n + vec3(n2 - 0.5, 0.0, n3 - 0.5) * 0.45 * detail + rib_dir * (ribs - 0.5) * (u_snowy != 0 ? 2.0 : 1.2) * rock);
     float ao = 1.0 - 0.5 * smoothstep(0.3, 0.8, v_forest);
     float vis = sun_vis(v_pos, n);
+#ifdef JAPAN
+    if (v_forest < 0.0) vis = max(vis, dapple(w) * min(-2.0 * v_forest, 1.0) * u_sm.x);
+#endif
     vec3 lit = shade(col, nb, ao, vis) + col * lamp_light(v_pos, n);
+#ifdef JAPAN
+    // By the lanterns' light, under the cherries after dark.
+    lit += col * vec3(1.0, 0.5, 0.22) * u_night * 0.22 * max(-v_forest, 0.0);
+#endif
     // Snow glitters towards the sun.
     vec3 view = normalize(u_cam - v_pos);
     vec3 hv = normalize(view + u_sun);
@@ -884,10 +1009,19 @@ void main() {
         float fres = 0.2 + 0.8 * pow(1.0 - max(view.y, 0.0), 4.0);
         // Muddy, shallow water: the sky's colour, darkened and greened.
         vec3 mirror = sky_color(reflect(-view, vec3(0.0, 1.0, 0.0))) * vec3(0.6, 0.68, 0.64);
+#ifdef JAPAN
+        // Far off, seedlings and banks break up the shine.
+        fres *= 1.0 - 0.45 * smoothstep(80.0, 500.0, dcam);
+#endif
         lit = mix(lit, mirror, paddy * fres * 0.85);
         lit += u_sun_col * vis * paddy * 0.6 * pow(max(dot(vec3(0.0, 1.0, 0.0), hv), 0.0), 120.0);
     }
+#if defined(JAPAN) && defined(FAR_LAND)
+    lit = mix(apply_fog(lit, v_pos), lit, clear_air);
+    frag = out_col(lit);
+#else
     frag = out_col(apply_fog(lit, v_pos));
+#endif
 }
 "#;
 
@@ -952,6 +1086,9 @@ void main() {
 "#;
 
 pub const ROAD_FS: &str = r#"
+#ifdef JAPAN
+uniform vec4 u_avenue;  // two stretches under cherries: from, to, from, to
+#endif
 uniform float u_wet;
 uniform float u_snow;
 in vec3 v_pos;
@@ -1044,6 +1181,33 @@ void main() {
     verge = mix(verge, vec3(0.86, 0.89, 0.95), snow * smoothstep(3.75, 4.3, a));
     float grassy = smoothstep(3.7 + 0.3 * g, 4.25, a);
     col = mix(col, verge, grassy);
+#ifdef JAPAN
+    // Fallen petals: drifts of them along the edges and between the wheel
+    // tracks, single ones blown over the rest.
+    float under = max(smoothstep(u_avenue.x, u_avenue.x + 40.0, v) * smoothstep(u_avenue.y, u_avenue.y - 40.0, v),
+                      smoothstep(u_avenue.z, u_avenue.z + 40.0, v) * smoothstep(u_avenue.w, u_avenue.w - 40.0, v));
+    if (under > 0.0) {
+        float lie = smoothstep(1.9, 3.7, a) * 0.75 + 0.22 * smoothstep(0.55, 0.0, a) + 0.07;
+        float drifts = lie * (0.35 + 1.3 * smoothstep(0.35, 0.75, vnoise(vec2(u * 0.9, v * 0.23) + 5.0)));
+        // One petal to a cell a few centimetres across; from further off,
+        // the share of the road they cover.
+        float close = 1.0 - smoothstep(5.0, 17.0, dcam);
+        float one = 0.0;
+        if (close > 0.0) {
+            vec2 cq = vec2(u, v) * 17.0;
+            vec2 pc = floor(cq);
+            float h1 = hash12(pc + 0.7);
+            if (h1 <= drifts) {
+                vec2 off = fract(cq) - 0.5 - (vec2(hash12(pc + 3.3), hash12(pc + 9.1)) - 0.5) * 0.62;
+                one = smoothstep(0.24, 0.16, length(off * vec2(1.0, 0.7 + 0.8 * h1)));
+            }
+        }
+        float petals = mix(drifts * 0.3, one, close) * under * (1.0 - 0.8 * smoothstep(3.7, 4.6, a));
+        col = mix(col, vec3(0.84, 0.42, 0.55) * (0.85 + 0.3 * fine), clamp(petals, 0.0, 0.92));
+    }
+    // After dark the lanterns strung overhead light the road in pools.
+    float pools = under * u_night;
+#endif
     float tarmac = 1.0 - smoothstep(3.0, 3.3, a);
     // Rain darkens the surface and leaves puddles that mirror the sky.
     float puddle = u_wet > 0.0 ? u_wet * tarmac * smoothstep(0.58, 0.7, fbm(vec2(u * 0.7, v * 0.09) + 11.0)) : 0.0;
@@ -1052,7 +1216,17 @@ void main() {
     vec3 up = vec3(0.0, 1.0, 0.0);
     vec3 n = normalize(vec3((g - 0.5) * 0.1 * tarmac, 1.0, (fine - 0.5) * 0.06 * tarmac));
     float vis = sun_vis(v_pos, up);
+#ifdef JAPAN
+    if (under > 0.0) vis = max(vis, dapple(w) * under * u_sm.x);
+#endif
     vec3 lit = shade(col, up, 1.0, vis) + col * lamp_light(v_pos, up);
+#ifdef JAPAN
+    if (pools > 0.0) {
+        float from = v - (under > 0.0 && v > u_avenue.x - 1.0 && v < u_avenue.y + 1.0 ? u_avenue.x : u_avenue.z);
+        float along = (fract(from / 44.0) - 0.5) * 44.0;
+        lit += (col + 0.012) * vec3(1.0, 0.5, 0.22) * pools * (0.1 + 0.75 * exp(-(along * along + u * u * 0.6) * 0.018));
+    }
+#endif
     vec3 view = normalize(u_cam - v_pos);
     // Low sun glares off the road surface.
     vec3 h = normalize(view + u_sun);
@@ -1217,15 +1391,18 @@ in vec3 v_tint;
 in vec2 v_lod;
 out vec4 frag;
 void main() {
-    if (!lod_keep(v_lod)) discard;
     vec3 col;
     vec3 n;
     float leaf;
     vec3 front;
     float cov = imp_surface(col, n, leaf, front);
+    float edge = fwidth(cov);
+    // (Left out only once the picture is read: what a neighbouring pixel
+    // that has been left out reads is anyone's guess.)
+    if (!lod_keep(v_lod)) discard;
     if (u_a2c > 0.5) {
         // Sharp, smooth edges at any size: coverage turned into samples.
-        cov = (cov - 0.5) / max(fwidth(cov), 1.0e-4) + 0.5;
+        cov = (cov - 0.5) / max(edge, 1.0e-4) + 0.5;
         if (cov <= 0.0) discard;
     } else if (cov < 0.5) {
         discard;
@@ -1234,10 +1411,18 @@ void main() {
     // Lit, shadowed and fogged where the leaves really are.
     vec3 p = v_pos + front;
     vec3 view = normalize(u_cam - p);
+#ifdef JAPAN
+    float vis = leaf_shadow(p, n) * cloud_shadow(p);
+#else
     float vis = sun_vis(p, n);
+#endif
     vec3 lamp = lamp_light(p, n);
     vec3 lit = mix(shade(col, n, 1.0, vis) + col * lamp,
                    foliage(col, n, view, vis, ambient(n), lamp), leaf);
+#ifdef JAPAN
+    float bloom = blossom(col) * leaf;
+    if (bloom > 0.0) lit = mix(lit, blossom_light(col, n, view, vis, lamp), bloom);
+#endif
 #ifdef OTHERWORLD
     // The beads of light in the picture are the brightest of its colours.
     vec2 w = world_xz(v_pos);
@@ -1295,6 +1480,7 @@ out vec3 v_nrm;
 out vec3 v_col;
 out float v_mat;
 out float v_h;
+out vec2 v_tex;
 #ifdef LOD_FADE
 in vec2 i_lod;
 out vec2 v_lod;
@@ -1318,6 +1504,19 @@ void main() {
         ap = a_nrm + vec3(1.2 * t * t, 6.0 * t, 0.5 * t) + a_pos * size;
         an = normalize(a_pos);
     }
+#ifdef OTHERWORLD
+    // The jellies of its air (material 12): the bell closes and opens, the
+    // stroke running on down the frills and tendrils, which trail behind.
+    if (a_mat > 11.5) {
+        float t = u_obj_time * 1.15 + i_scale.x * 40.0;
+        float down = max(-a_pos.y, 0.0);
+        float stroke = sin(t - 1.2 * (1.0 - a_pos.y));
+        ap.xz *= 1.0 + 0.11 * stroke * (1.0 - smoothstep(0.55, 1.0, a_pos.y)) * exp(-down * 0.7);
+        ap.y *= 1.0 - 0.06 * sin(t);
+        ap.x += 0.17 * down * sin(t * 0.5 - down * 1.5 + a_pos.z * 1.2);
+        ap.z += 0.17 * down * cos(t * 0.43 - down * 1.3 + a_pos.x * 1.2);
+    }
+#endif
     float c = cos(i_pos_rot.w);
     float s = sin(i_pos_rot.w);
     vec3 p = vec3(ap.x * i_scale.x, ap.y * i_scale.y, ap.z * i_scale.x);
@@ -1334,27 +1533,46 @@ void main() {
     p.z += sway * i_scale.y * 0.0042;
     vec3 n = vec3(c * an.x + s * an.z, an.y, -s * an.x + c * an.z);
     n = normalize(n / vec3(i_scale.x, i_scale.y, i_scale.x));
+#ifndef CALM_LEAVES
     if (a_mat > 4.5 && u_wind > 0.0) {
         float fl = sin(u_obj_time * 3.1 + a_pos.x * 37.0 + a_pos.z * 29.0 + ph * 3.0)
                  + sin(u_obj_time * 4.7 + a_pos.y * 41.0 + ph);
         p += n * fl * 0.0055 * i_scale.x * u_wind * (0.3 + 1.2 * gust);
     }
+#endif
     v_pos = p + i_pos_rot.xyz;
     v_nrm = n;
     v_col = a_mat > 7.5 && a_mat < 9.5 ? vec3(0.5, 0.5, 0.5) : a_col.r < 0.0 ? -a_col * i_tint : a_col;
     v_mat = a_mat;
     v_h = a_pos.y;
+    // Where on its surface a point of a house is, in metres: along it, and
+    // up it (`house_stuff`).
+    v_tex = vec2(0.0);
+    if (a_mat > 0.1 && a_mat < 0.5) {
+        vec3 along = abs(a_nrm.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : normalize(vec3(a_nrm.z, 0.0, -a_nrm.x));
+        v_tex = vec2(dot(a_pos, along), dot(a_pos, cross(a_nrm, along)));
+    }
 #ifdef LOD_FADE
     v_lod = i_lod;
 #endif
 #ifdef HAZE_OUT
     haze_out(v_pos);
 #endif
+#ifdef LEAF_OUT
+    v_leaf = vec4(0.0);
+    v_spray = vec2(0.0);
+    if (a_mat > 5.3 && a_mat < 6.5) {
+        v_mat = min(a_mat, 5.6);
+        v_spray = spray_place(a_mat, a_col, ph, i_scale.x);
+        leaf_out(v_pos, n, v_col);
+    }
+#endif
     gl_Position = u_vp * vec4(v_pos, 1.0);
 }
 "#;
 
-/// Materials (`a_mat`): 0 matt, 1 window (lit at night), 1.25 paper screen
+/// Materials (`a_mat`): 0 matt, 0.11 to 0.49 what houses are built
+/// of (`house_stuff`), 1 window (lit at night), 1.25 paper screen
 /// (lit at night, matt by day), 2 lamp, 2.9 a bike's lacquered paint,
 /// 3 glossy, 3.25 polished metal,
 /// 4 reflector, 5 leaves, 7 fabric, 8 smoke.
@@ -1364,10 +1582,199 @@ in vec3 v_nrm;
 in vec3 v_col;
 in float v_mat;
 in float v_h;
+#ifdef JAPAN
+in vec4 v_leaf;
+in vec2 v_spray;
+#endif
+in vec2 v_tex;
 #ifdef LOD_FADE
 in vec2 v_lod;
 #endif
 out vec4 frag;
+#ifndef OTHERWORLD
+// How much of a pattern to show whose parts are `size` metres across, when
+// a pixel covers `px` metres: it gives way to its average before it could
+// shimmer (where it darkens its surface, to one as dark, so a house does not
+// change as you ride up to it).
+float seen(float size, float px) { return 1.0 - smoothstep(0.25, 0.7, px / size); }
+
+// What the mountain houses are built of (`MAT_PLASTER` to `MAT_RUBBLE` in
+// `mesh.rs`): the colour at `t` (metres along the surface and up it) for a
+// surface painted `col`, turning `n` with its relief.
+vec3 house_stuff(vec2 t, vec3 col, vec3 view, float far, inout vec3 n) {
+    vec3 along = abs(n.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x));
+    vec3 up = cross(n, along);
+    // What a pixel covers along the surface and up it: about a thousandth of
+    // how far off it is, and more the way the surface leans from you.
+    float facing = max(dot(view, n), 0.04);
+    float lean = 1.0 / (facing * facing) - 1.0;
+    vec2 g = vec2(dot(view, along), dot(view, up));
+    g *= g / max(g.x * g.x + g.y * g.y, 1e-4);
+    vec2 pp = far * 0.001 * sqrt(1.0 + g * lean);
+    float px = max(pp.x, pp.y);
+    float broad = vnoise(t * 0.55 + 7.3) * 0.6 + vnoise(t * 1.7) * 0.4;
+    if (v_mat < 0.14) {
+        // Plaster: trowelled by hand, streaked by rain, damp at its foot.
+        float near = seen(0.09, px);
+        float mid = seen(0.35, px);
+        vec2 p = t * 5.5;
+        float b = vnoise(p);
+        n = normalize(n + (along * (b - vnoise(p + vec2(0.35, 0.0)))
+                         + up * (b - vnoise(p + vec2(0.0, 0.35)))) * 0.2 * mid);
+        col *= 1.0 + 0.2 * (broad - 0.5) + 0.1 * (b - 0.5) * mid + 0.12 * (vnoise(t * 24.0) - 0.5) * near;
+        float streak = smoothstep(0.62, 0.95, vnoise(vec2(t.x * 3.1, t.y * 0.3)));
+        col *= 1.0 - 0.16 * streak * seen(0.3, px);
+        float damp = 1.0 - smoothstep(0.3, 1.0 + 0.7 * broad, t.y);
+        return mix(col, col * vec3(0.66, 0.65, 0.56), damp * 0.8);
+    }
+    if (v_mat < 0.2) {
+        // Boards: each its own shade, with its grain, darker in the joints
+        // and silvered where the weather reaches it.
+        const float W = 0.23;
+        float id = floor(t.x / W);
+        float f = fract(t.x / W);
+        float k = seen(W, pp.x);
+        float h = hash12(vec2(id, 3.7));
+        float edge = min(f, 1.0 - f) * W;
+        float grain = vnoise(vec2(t.x * 42.0, t.y * 1.9 + id * 9.1)) * 0.6
+                    + vnoise(vec2(t.x * 90.0, t.y * 4.3 + id * 5.3)) * 0.4;
+        float weather = smoothstep(0.35, 0.8, broad + 0.35 * (h - 0.5) * k);
+        col = mix(col, vec3(dot(col, vec3(0.45, 0.4, 0.15))) * vec3(1.45, 1.32, 1.18), weather * 0.5);
+        col *= 1.0 + 0.62 * (h - 0.45) * k;
+        col *= 1.0 + 0.6 * (grain - 0.5) * seen(0.045, pp.x);
+        // Two lengths of board meet somewhere up the wall.
+        float butt = abs(fract((t.y + h * 7.0) / 2.9) - 0.5) * 2.9;
+        float gap = 1.0 - smoothstep(0.008, 0.02 + pp.x, min(edge, butt));
+        n = normalize(n + along * (f - 0.5) * 0.22 * k);
+        return col * mix(0.9, 1.0 - 0.68 * gap, k);
+    }
+    if (v_mat < 0.26) {
+        // Logs: round, moss and lime in the seams between.
+        const float H = 0.3;
+        float id = floor(t.y / H);
+        float f = fract(t.y / H) * 2.0 - 1.0;
+        float k = seen(H, pp.y);
+        float h = hash12(vec2(id, 11.3));
+        float grain = vnoise(vec2(t.x * 1.3 + id * 7.7, t.y * 40.0)) * 0.6
+                    + vnoise(vec2(t.x * 3.7 + id * 3.1, t.y * 85.0)) * 0.4;
+        col *= (0.86 + 0.3 * broad) * (1.0 + 0.45 * (h - 0.5) * k);
+        col *= 1.0 + 0.6 * (grain - 0.5) * seen(0.05, pp.y);
+        float seam = smoothstep(0.78, 0.97, abs(f));
+        n = normalize(n + up * f * 0.95 * k);
+        return col * mix(0.92, 1.0 - 0.62 * seam, k);
+    }
+    if (v_mat < 0.32) {
+        // Shingles: split by hand, no two the same grey, in courses that
+        // shade the one below; lichen where they stay damp.
+        const float H = 0.3;
+        float row = floor(t.y / H);
+        float f = fract(t.y / H);
+        float x = t.x / 0.21 + hash12(vec2(row, 1.9)) * 9.0;
+        x += 0.28 * sin(x * 1.7 + row);
+        float id = floor(x);
+        float s = fract(x);
+        float k = seen(0.21, px);
+        float h = hash12(vec2(id, row) + 0.5);
+        float grain = vnoise(vec2(x * 7.0, t.y * 2.2 + h * 30.0));
+        col *= 1.0 + 0.85 * (h - 0.45) * k;
+        col = mix(col, col * vec3(1.18, 0.98, 0.8), hash12(vec2(row, id)) * 0.6 * k);
+        col *= 1.0 + 0.5 * (grain - 0.5) * seen(0.05, px);
+        // Streaks the rain has washed down the roof: what still shows of it
+        // seen along its slope.
+        float wash = vnoise(vec2(t.x * 2.6, t.y * 0.35)) * 0.6 + vnoise(vec2(t.x * 6.5 + 4.0, t.y * 0.5)) * 0.4;
+        col *= 1.0 + 0.75 * (wash - 0.5) * seen(0.2, pp.x);
+        // The foot of a shingle is uneven, and shades the course below it.
+        float foot = f + 0.12 * (h - 0.5);
+        float shade = smoothstep(0.76, 0.98, foot) * 0.55;
+        float split = 1.0 - smoothstep(0.03, 0.09 + px * 4.0, min(s, 1.0 - s));
+        n = normalize(n + up * (f - 0.6) * 0.3 * seen(H, pp.y) + along * (h - 0.5) * 0.2 * k);
+        col *= mix(0.9, 1.0 - shade, seen(H, pp.y)) * mix(0.93, 1.0 - 0.5 * split, k);
+        float lichen = smoothstep(0.55, 0.8, broad + 0.25 * (h - 0.5) * k);
+        return mix(col, vec3(0.13, 0.145, 0.07), lichen * 0.45);
+    }
+    if (v_mat < 0.38) {
+        // Clay tiles: rounded, in courses, some paler, some burnt dark.
+        const float W = 0.26;
+        const float H = 0.38;
+        float row = floor(t.y / H);
+        float f = fract(t.y / H);
+        float id = floor(t.x / W);
+        float s = fract(t.x / W);
+        float k = seen(W, px);
+        float h = hash12(vec2(id, row) + 0.5);
+        col *= 1.0 + 0.75 * (h - 0.45) * k;
+        col = mix(col, col * vec3(0.8, 0.95, 1.05), hash12(vec2(row, id)) * 0.5 * k);
+        n = normalize(n + along * cos(s * 3.14159) * -0.75 * seen(W, pp.x) + up * (f - 0.6) * 0.2 * k);
+        float ku = seen(W, pp.x);
+        col *= mix(0.95, 1.0 - 0.5 * smoothstep(0.8, 1.0, f), seen(H, pp.y));
+        col *= mix(0.92, 0.4 + 0.6 * smoothstep(0.02, 0.14, min(s, 1.0 - s)), ku);
+        col *= 1.0 + 0.5 * (vnoise(vec2(t.x * 2.2, t.y * 0.4)) - 0.5) * seen(0.25, pp.x);
+        col *= 0.88 + 0.24 * vnoise(t * 11.0);
+        float moss = smoothstep(0.6, 0.85, broad);
+        return mix(col, vec3(0.12, 0.12, 0.06), moss * 0.35);
+    }
+    if (v_mat > 0.48) {
+        // Thatch: straws combed down the roof, laid in thick coats, bleached
+        // where the sun gets at it and mossy where it does not.
+        float comb = vnoise(vec2(t.x * 9.0, t.y * 0.8)) * 0.5 + vnoise(vec2(t.x * 24.0 + 3.0, t.y * 1.7)) * 0.5;
+        float straw = vnoise(vec2(t.x * 62.0, t.y * 3.1));
+        float coat = fract((t.y + 0.22 * vnoise(vec2(t.x * 1.6, floor(t.y))) ) / 0.95);
+        col *= 1.0 + 0.62 * (comb - 0.5) * seen(0.07, pp.x) + 0.6 * (straw - 0.5) * seen(0.03, pp.x);
+        col *= mix(0.94, 1.0 - 0.34 * smoothstep(0.72, 0.98, coat), seen(0.4, pp.y));
+        n = normalize(n + along * (comb - 0.5) * 0.7 * seen(0.09, pp.x) + up * (coat - 0.5) * 0.18 * seen(0.4, pp.y));
+        col *= 0.74 + 0.52 * broad;
+        float damp = smoothstep(0.58, 0.8, vnoise(t * 0.42 + 19.0));
+        return mix(col, vec3(0.115, 0.125, 0.05), damp * 0.4);
+    }
+    if (v_mat > 0.425) {
+        // Brick: laid by hand, each its own red, a few burnt blue, the
+        // mortar pale between; stained in patches that show from far off.
+        const float H = 0.105;
+        const float W = 0.31;
+        float row = floor(t.y / H);
+        float f = fract(t.y / H);
+        float x = t.x / W + 0.5 * mod(row, 2.0);
+        float id = floor(x);
+        float s = fract(x);
+        float k = seen(H, px);
+        float kw = seen(W, px);
+        float h = hash12(vec2(id, row) + 0.5);
+        float e = min(min(f, 1.0 - f) * H, min(s, 1.0 - s) * W);
+        vec3 c = col * (1.0 + 0.7 * (h - 0.5) * kw);
+        c = mix(c, vec3(0.13, 0.075, 0.075), step(0.86, hash12(vec2(row, id) + 2.5)) * 0.65 * kw);
+        c = mix(c, c * vec3(1.18, 1.35, 1.3), hash12(vec2(id + 7.0, row)) * 0.6 * kw);
+        c *= 1.0 + 0.3 * (vnoise(t * 17.0) - 0.5) * seen(0.09, px);
+        float joint = 1.0 - smoothstep(0.004, 0.016 + 0.5 * px, e);
+        n = normalize(n + (along * (s - 0.5) + up * (f - 0.5)) * 0.35 * k);
+        c = mix(c, vec3(0.36, 0.31, 0.24), mix(0.14, joint * 0.8, k));
+        float worn = vnoise(t * vec2(0.9, 0.6) + 3.0);
+        c = mix(c, c * vec3(1.25, 1.3, 1.2), smoothstep(0.5, 0.85, worn) * 0.6);
+        float damp = 1.0 - smoothstep(0.4, 1.3 + broad, t.y);
+        return c * (0.72 + 0.56 * broad) * (1.0 - 0.3 * damp);
+    }
+    // Rubble: stones of all widths in uneven courses, pale mortar between.
+    const float H = 0.33;
+    vec2 q = t + 0.1 * vec2(vnoise(t * 2.3) - 0.5, vnoise(t * 2.3 + 31.0) - 0.5);
+    float row = floor(q.y / H);
+    float f = fract(q.y / H);
+    float w = 0.36 + 0.3 * hash12(vec2(row, 5.1));
+    float x = q.x / w + hash12(vec2(row, 8.3)) * 9.0;
+    x += 0.24 * sin(x * 2.1 + row * 1.3);
+    float id = floor(x);
+    float s = fract(x);
+    float k = seen(H, px);
+    float h = hash12(vec2(id, row) + 0.5);
+    float e = min(min(f, 1.0 - f) * H, min(s, 1.0 - s) * w);
+    float stone = smoothstep(0.012, 0.05, e);
+    vec3 c = col * (1.0 + 0.8 * (h - 0.45) * k);
+    c = mix(c, c * vec3(1.2, 1.0, 0.78), hash12(vec2(row, id)) * k);
+    c *= 0.8 + 0.4 * mix(0.5, vnoise(t * 13.0), seen(0.08, px));
+    n = normalize(n + (along * (s - 0.5) * (1.0 - smoothstep(0.02, 0.14, min(s, 1.0 - s) * w))
+                     + up * (f - 0.5) * (1.0 - smoothstep(0.02, 0.12, min(f, 1.0 - f) * H))) * 1.3 * k);
+    c = mix(c, vec3(0.33, 0.31, 0.27), (1.0 - stone) * 0.75 * k);
+    return c * (0.85 + 0.3 * broad);
+}
+#endif
 void main() {
 #ifdef LOD_FADE
     if (!lod_keep(v_lod)) discard;
@@ -1375,7 +1782,48 @@ void main() {
     vec3 n = normalize(v_nrm);
     vec3 view = normalize(u_cam - v_pos);
     vec3 col = v_col;
+#ifdef JAPAN
+    float bloom = 0.0;
+    float vis;
+    if (v_mat > 4.5 && v_mat < 6.5) {
+        // Sprays of leaf or blossom, before anything else: what is cut away
+        // is then never lit.
+        float near = 1.0 - smoothstep(45.0, 130.0, length(v_pos - u_cam));
+        bloom = blossom(v_col);
+        if (v_mat > 5.3) {
+            vec4 spray = spray_at(v_spray);
+            float s = mix(0.5, spray.x, near);
+            col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
+            // A spray's card, cut to the shape of what grows on it, by how
+            // far out from its middle it is (see `SPRAY`); its light worked
+            // out at its corners (`leaf_out`), all but the finest turns.
+            if (clamp((v_mat - 5.4) * 5.0, 0.0, 1.0) > 0.12 + 1.25 * s) discard;
+            float turned = dot(spray.yzw, u_sun) * near * v_leaf.a;
+            vec3 light = max(v_leaf.rgb + u_sun_col * turned, v_leaf.rgb * 0.4);
+            frag = out_col(apply_fog(col * light, v_pos));
+            return;
+        }
+        vec3 gn = normalize(cross(dFdx(v_pos), dFdy(v_pos)) + vec3(0.0, 1.0e-9, 0.0));
+        vec4 spray = sprays(v_pos, gn);
+        float s = mix(0.5, spray.x, near);
+        col *= mix(0.42 + 1.16 * s, 0.6 + 0.8 * s, bloom);
+        n = normalize(n + spray.yzw * near);
+        // Ragged where a clump turns away from you: sprays against the sky,
+        // not the straight edge of a triangle.
+        if (abs(dot(gn, view)) < (0.72 - s) * 0.95 * near) discard;
+        vis = leaf_shadow(v_pos, n) * cloud_shadow(v_pos);
+    } else {
+        vis = sun_vis(v_pos, n);
+    }
+#elif defined(OTHERWORLD)
+    // Curtains of hanging leaf let the light through to one another: a
+    // quick look at the shadows does for them.
+    float vis = v_mat > 5.25 && v_mat < 5.75
+        ? 0.7 + 0.3 * sun_shadow_fast(v_pos)
+        : sun_vis(v_pos, n);
+#else
     float vis = sun_vis(v_pos, n);
+#endif
     vec3 lamp = lamp_light(v_pos, n);
     vec3 lit;
 #ifdef OTHERWORLD
@@ -1391,6 +1839,15 @@ void main() {
             grain = mix(0.5, vnoise(fc * vec2(0.5, 1.1)) * 0.55 + vnoise(fc * vec2(2.7, 4.1)) * 0.45, detail);
         }
         col *= 0.7 + 0.6 * grain;
+        if (dcam < 60.0) {
+            // Close by, the fine beds it was laid down in, and pits.
+            float by = 1.0 - smoothstep(25.0, 60.0, dcam);
+            vec2 fc = abs(n.x) > abs(n.z) ? vec2(v_pos.z, v_pos.y) : vec2(v_pos.x, v_pos.y);
+            float beds = vnoise(vec2(fc.x * 0.7, v_pos.y * 7.0 + 1.5 * grain));
+            float pits = vnoise(fc * vec2(9.0, 13.0));
+            col *= mix(1.0, (0.62 + 0.55 * beds) * (0.75 + 0.4 * pits), by);
+            grain = mix(grain, 0.5 * grain + 0.5 * beds, by);
+        }
         float moss = smoothstep(0.55, 0.8, n.y + (grain - 0.5) * 0.3);
         col = mix(col, grass_albedo(vnoise(w * 0.03)) * (0.75 + 0.5 * grain), moss);
         n = normalize(n + (vec3(grain, 0.5, vnoise(v_pos.zy * 1.3)) - 0.5) * 0.35 * detail);
@@ -1414,6 +1871,12 @@ void main() {
         lit += v_col * u_life * breath * (0.7 + 1.6 * rim) + v_col * pulse_wave(v_pos) * 6.0;
     } else
 #endif
+#ifndef OTHERWORLD
+    if (v_mat > 0.1 && v_mat < 0.5) {
+        col = house_stuff(v_tex, col, view, length(u_cam - v_pos), n);
+        lit = shade(col, n, 1.0, vis) + col * lamp;
+    } else
+#endif
     if (v_mat > 7.5) {
         // Smoke: soft, lit mostly by the sky, a little by the sun.
         lit = v_col * (ambient(n) * 1.15 + u_sun_col * vis * max(dot(n, u_sun) * 0.5 + 0.5, 0.0) * 0.55);
@@ -1424,7 +1887,18 @@ void main() {
         lit += (u_sun_col * vis * max(dot(n, u_sun), 0.0) * 0.5 + ambient(n)) * rim * (0.08 + col * 0.5);
     } else if (v_mat > 4.5) {
         // Leaves (see `FOLIAGE`).
+#ifdef JAPAN
+        if (bloom >= 1.0) {
+            lit = blossom_light(col, n, view, vis, lamp);
+        } else if (bloom > 0.0) {
+            lit = mix(foliage(col, n, view, vis, ambient(n), lamp),
+                      blossom_light(col, n, view, vis, lamp), bloom);
+        } else {
+            lit = foliage(col, n, view, vis, ambient(n), lamp);
+        }
+#else
         lit = foliage(v_col, n, view, vis, ambient(n), lamp);
+#endif
 #ifdef OTHERWORLD
         // Its leaves hold some of the day's light.
         lit += v_col * u_life * (0.2 + 0.2 * sin(u_time * 0.5 + w.x * 0.05 + w.y * 0.04));
@@ -1685,10 +2159,12 @@ uniform float u_gust;
 uniform vec2 u_shift;   // the terrain window's origin, modulo the patch
 uniform vec2 u_lap;     // ... and in whole patches
 uniform int u_fields;   // 2: farmland, its crops standing in the fields (`FARM`)
+uniform float u_drifts;  // 1: flowers in drifts (the high pastures)
 uniform float u_outer;  // 0: the dense patch; 1: the sparse grass around and under it
 out vec4 t_base;   // the tuft's foot, and its size (0: not drawn)
 out vec4 t_turn;   // cosine and sine of its angle, its bend in the wind, random
-out vec4 t_blade;  // the colour of its blades, and which crop it is (0: grass)
+out vec4 t_blade;  // the colour of its blades (1 after it: of their tips, in flower;
+                   // 11 and up: which crop it is, `FARM`)
 
 vec4 ground(vec2 xz) {
     vec2 g = vec2(xz.x + u_hmap.x, u_hmap.x - xz.y) / u_hmap.y;
@@ -1778,7 +2254,7 @@ void main() {
     float turn = i_seed.z + again * 6.2832;
     vec2 w = vec2(xz.x + u_origin.x, -xz.y + u_origin.y);
     // The meadow's colour noise, from the ground map where there is one.
-    vec3 gm;
+    vec3 gm = vec3(0.0);
     bool mapped = ground_map(vec3(xz.x, 0.0, xz.y), gm);
     float n1 = mapped ? gm.r : fbm(w * 0.012);
     // Only a few tips show through the snow.
@@ -1809,16 +2285,46 @@ void main() {
         && inside(r2, r3, 1.0, base, r);
     t_base = vec4(base, seen && size > 0.01 ? size : 0.0);
     t_turn = vec4(cos(turn), sin(turn), sway, rnd);
-    t_blade = vec4(grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd), 0.0);
+    vec3 blade = grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd);
+    float flowering = 0.0;
+#ifdef JAPAN
+    // In a flower bed: low cushions of phlox, or rape standing tall.
+    float tall;
+    vec4 bed = flower_bed(w, g.y, flower_land(g.x - u_water, 1.0 / sqrt(1.0 + steep * steep)), tall);
+    if (bed.a > 0.3 + 0.4 * fract(rnd * 5.3)) {
+        t_base.w *= tall > 0.5 ? 1.4 : 1.0;
+        blade = tall > 0.5 ? blade * 0.8 : bed.rgb * (0.85 + 0.3 * rnd);
+        flowering = 1.0 + tall;
+    }
+#endif
+#ifdef OTHERWORLD
+    // In its drifts of flowers the blades carry petals: most, not all.
+    if (ground_map(vec3(xz.x, 0.0, xz.y), gm)) {
+        vec4 b = bloom(gm.r, gm.b);
+        b.a *= smoothstep(0.12, 0.3, fract(rnd * 5.13)) * (1.0 - 0.7 * smoothstep(0.2, 0.7, g.z));
+        blade = mix(blade, b.rgb * (0.7 + 0.6 * rnd), b.a);
+        flowering = b.a;
+    }
+#else
+    if (u_drifts > 0.5) {
+        // Tufts in flower, more of them where a drift is thick.
+        vec4 drift = flower_drift(w, gm.b);
+        if (g.y > 7.5 && fract(rnd * 13.7) < drift.a * 0.42) {
+            blade = drift.rgb * (0.8 + 0.3 * rnd);
+            flowering = 1.0;
+        }
+    }
+#endif
+    t_blade = vec4(blade, flowering);
     if (u_fields == 2) {
         // The crop's stems, and which heads they carry (`GRASS_VS`): 9 for
         // poppies, 10 for the verges' wild flowers.
         float drift = poppies(mapped ? gm.b : 0.5, crop > 0 ? field_edge : 3.0);
         float pick = fract(rnd * 13.7);
-        t_blade.w = float(crop);
+        t_blade.w = crop > 0 ? 10.0 + float(crop) : 0.0;
         if (crop == WHEAT || crop == BARLEY) {
             t_blade.rgb = crop_heads(crop) * (0.8 + 0.35 * rnd);
-            if (pick < drift * 0.5) t_blade.w = 9.0;
+            if (pick < drift * 0.5) t_blade.w = 19.0;
         } else if (crop == RAPESEED) {
             t_blade.rgb = vec3(0.13, 0.2, 0.035) * (0.8 + 0.4 * rnd);
         } else if (crop == LAVENDER) {
@@ -1833,7 +2339,7 @@ void main() {
             t_blade.rgb = mix(vec3(0.17, 0.235, 0.05), vec3(0.25, 0.28, 0.085),
                               smoothstep(-0.25, 0.25, sin(across * 0.785))) * (0.95 + 0.25 * rnd);
         } else if (crop == 0) {
-            t_blade.w = pick < 0.15 + 0.85 * drift ? 9.0 : 10.0;
+            t_blade.w = pick < 0.15 + 0.85 * drift ? 19.0 : 20.0;
         }
     }
 }
@@ -1853,11 +2359,51 @@ in vec3 a_col;
 in vec4 i_base;   // from the tuft pass (`GRASS_TUFT_VS`)
 in vec4 i_turn;
 in vec4 i_blade;
+uniform vec3 u_grass1;
 uniform mat4 u_vp;
 out vec3 v_col;
 out vec3 v_pos;
 out vec3 v_base;
 out float v_h;
+
+#ifdef JAPAN
+// Where on its flower this is, of radius 1 (2), how large on the screen the
+// flower is, roughly, and whether it is one.
+out vec4 v_petal;
+// Where flowers grow, a blade's five corners become the five petals of a
+// flower: of moss phlox, on a low cushion; of rape, in heads at the top of
+// stems (every third blade stays one). Moves `p` there, and says how light
+// the flower is (0: no flower).
+float bloom_at(inout vec3 p, float size) {
+    v_petal = vec4(0.0);
+    if (i_blade.w < 0.5) return 0.0;
+    bool rape = i_blade.w > 1.5;
+    if (a_col.r != -1.0) {
+        // No seed heads here, nor meadow flowers among phlox.
+        if (!rape || a_col.r > -0.95 && a_col.r != -0.8) p = vec3(0.0);
+        return 0.0;
+    }
+    float k = -1.0 - a_col.g;
+    float own = fract(sin(k * 12.99 + i_turn.w * 78.2) * 437.5);
+    if (rape && mod(k, 3.0) < 0.5) return 0.0;
+    // Which way out from the middle of the plant, and how far.
+    float a = k * 2.39996 + own;
+    float far = rape ? 0.05 + 0.13 * own : 0.3 * sqrt((k + 0.4) / 6.0);
+    vec3 out_ = vec3(cos(a), 0.0, sin(a));
+    float up = rape ? size * (0.3 + 0.17 * own) : (0.13 - 0.75 * far * far) * (0.7 + 0.5 * own);
+    // The flower faces up and out.
+    vec3 face = normalize(out_ * (rape ? 0.9 : 0.35 + 1.6 * far) + vec3(0.0, 1.0, 0.0));
+    vec3 u = normalize(cross(face, vec3(0.31, 0.2, 0.93)));
+    vec3 v = cross(face, u);
+    float b = a_col.b * 1.25664 + own * 6.0;
+    p = out_ * far + vec3(0.0, up, 0.0)
+        + (u * cos(b) + v * sin(b)) * (rape ? 0.056 : 0.072) * (0.75 + 0.5 * own);
+    v_petal = vec4(cos(b), sin(b), rape ? 2.0 : 1.0, 1.0);
+    // Darker low down among the others.
+    return (0.62 + 0.42 * fract(own * 7.7))
+        * (rape ? 0.6 + 1.0 * clamp(up / size - 0.27, 0.0, 0.4) * 2.5 : 0.72 + 2.6 * max(up, 0.0));
+}
+#endif
 
 void main() {
     float size = i_base.w;
@@ -1871,11 +2417,14 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
-    int crop = int(i_blade.w + 0.5);
+    int crop = max(int(i_blade.w + 0.5) - 10, 0);
     vec3 ap = a_pos;
     // Wild flowers: a seed head's tip drawn in, to a petal's length.
     if (crop >= 6 && a_col.b > 0.1005 && a_col.b < 0.102) ap *= vec3(0.87, 0.81, 0.87);
     vec3 p = ap * vec3(0.5, 0.42, 0.5) * vec3(1.0, size, 1.0);
+#ifdef JAPAN
+    float bloom = bloom_at(p, size);
+#endif
     float c = i_turn.x;
     float s = i_turn.y;
     p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
@@ -1895,6 +2444,10 @@ void main() {
     v_h = a_pos.y;
     float rnd = i_turn.w;
     vec3 blade = i_blade.rgb;
+#if !defined(OTHERWORLD) && !defined(JAPAN)
+    // In flower: green stems, the flowers' colour at their tops.
+    if (i_blade.w > 0.5 && crop == 0) blade = mix(u_grass1, blade, smoothstep(0.4, 0.72, a_pos.y));
+#endif
     if (crop > 0 && (a_col.r < -1.5 || a_col.r >= 0.0)) {
         // Farmland: the crop's own heads, poppies in the corn and by the
         // road, daisies, cornflowers and buttercups in the verges.
@@ -1910,13 +2463,24 @@ void main() {
     } else if (a_col.r < -1.5) {
         // Flower heads: the kind is chosen per tuft.
 #ifdef OTHERWORLD
-        v_col = rnd < 0.4 ? vec3(0.7, 0.55, 0.42) : (rnd < 0.7 ? vec3(0.62, 0.16, 0.34) : vec3(0.3, 0.6, 0.62));
+        v_col = i_blade.a > 0.3 ? blade * 1.15 : rnd < 0.4 ? vec3(0.7, 0.55, 0.42) : (rnd < 0.7 ? vec3(0.62, 0.16, 0.34) : vec3(0.3, 0.6, 0.62));
 #else
+#ifdef JAPAN
+        if (i_blade.w > 0.5) v_col = i_blade.w > 1.5 ? vec3(0.7, 0.5, 0.03) : blade * 1.1;
+        else
+#endif
         v_col = rnd < 0.3 ? vec3(0.6, 0.59, 0.55) : (rnd < 0.58 ? vec3(0.62, 0.43, 0.03) : (rnd < 0.82 ? vec3(0.33, 0.16, 0.5) : vec3(0.55, 0.05, 0.035)));
 #endif
     } else if (a_col.r < 0.0) {
         // Darker at the root, sunlit at the tip.
-        v_col = blade * (-a_col) * mix(0.55, 1.12, a_pos.y);
+#ifdef OTHERWORLD
+        // (Petals only above the leaves.)
+        blade = mix(blade, vec3(0.02, 0.13, 0.115), i_blade.a * (1.0 - smoothstep(0.3, 0.62, a_pos.y)));
+#endif
+        v_col = blade * (-a_col.r) * mix(0.55, 1.12, a_pos.y);
+#ifdef JAPAN
+        if (bloom > 0.0) v_col = (i_blade.w > 1.5 ? vec3(0.7, 0.49, 0.035) : blade) * bloom;
+#endif
     } else {
         v_col = a_col;
     }
@@ -1930,14 +2494,36 @@ in vec3 v_pos;
 in vec3 v_base;
 in float v_h;
 out vec4 frag;
+#ifdef JAPAN
+in vec4 v_petal;
+#endif
 void main() {
     vec3 up = vec3(0.0, 1.0, 0.0);
+    vec3 col = v_col;
+#ifdef JAPAN
+    if (v_petal.w > 0.5) {
+        // Cut into petals, round an eye, where near enough to see them.
+        float px = length(fwidth(v_petal.xy));
+        float seen = smoothstep(0.55, 0.2, px);
+        if (seen > 0.0) {
+            float r = length(v_petal.xy);
+            bool rape = v_petal.z > 1.5;
+            // Four petals to rape's flowers, five to phlox's.
+            float turn = atan(v_petal.y, v_petal.x) * (rape ? 2.0 : 2.5);
+            float petal = abs(cos(turn));
+            if (r > mix(1.0, 0.36 + 0.6 * sqrt(petal), seen)) discard;
+            float eye = smoothstep(0.34, 0.16, r) * seen;
+            col *= mix(1.0, 0.72 + 0.45 * r * petal + 0.1, seen);
+            col = mix(col, rape ? vec3(0.3, 0.3, 0.02) : col * vec3(0.55, 0.22, 0.5), eye * 0.8);
+        }
+    }
+#endif
     float vis = sun_shadow_fast(v_base) * cloud_shadow(v_base);
-    vec3 lit = shade(v_col, normalize(vec3(u_sun.x * 0.2, 1.0, u_sun.z * 0.2)), 0.75 + 0.25 * v_h, vis);
+    vec3 lit = shade(col, normalize(vec3(u_sun.x * 0.2, 1.0, u_sun.z * 0.2)), 0.75 + 0.25 * v_h, vis);
     // Blades glow when the sun is behind them.
     vec3 view = normalize(u_cam - v_pos);
-    lit += v_col * vec3(1.2, 1.3, 0.45) * u_sun_col * vis * pow(max(dot(view, -u_sun), 0.0), 3.0) * 0.5 * v_h;
-    lit += v_col * lamp_light(v_pos, up);
+    lit += col * vec3(1.2, 1.3, 0.45) * u_sun_col * vis * pow(max(dot(view, -u_sun), 0.0), 3.0) * 0.5 * v_h;
+    lit += col * lamp_light(v_pos, up);
 #ifdef OTHERWORLD
     // Gusts of light run through the meadow as the wind does, and each
     // blade's tip lights as the rider's rings of light pass.
@@ -1945,7 +2531,7 @@ void main() {
     if (u_life > 0.02) {
         float gust = vnoise(w * 0.035 - vec2(u_time * 0.35, u_time * 0.12));
         gust = smoothstep(0.55, 0.9, gust);
-        lit += (GLOW * 0.14 + v_col * 1.2) * u_life * v_h * v_h * (0.1 + 1.1 * gust);
+        lit += (GLOW * 0.14 + col * 1.2) * u_life * v_h * v_h * (0.1 + 1.1 * gust);
     }
     lit += u_pulse_col * pulse_wave(v_base) * v_h * v_h * 1.3;
 #endif
@@ -2027,33 +2613,49 @@ vec3 mirrored(vec3 sky, vec3 r, float dist) {
     vec4 step_ = u_mirror_vp * vec4(normalize(r), 0.0);
     float t = 3.0 + dist * 0.04;
     float last = 0.0;
-    for (int i = 0; i < 18; i++) {
+    for (int i = 0; i < 15; i++) {
         vec4 q = from + step_ * t;
         if (q.w <= 0.1) return sky;
         vec3 s = q.xyz / q.w * 0.5 + 0.5;
         if (s.x < 0.0 || s.x > 1.0 || s.y > 1.0) return sky;
         float z = texture(u_depth, s.xy).r;
-        if (z < s.z) {
+        // (What stands nearer than the water here only hides what it mirrors.)
+        if (z < s.z && z > gl_FragCoord.z) {
             // Between the last stride and this one: closer in.
             float lo = last, hi = t;
+            vec3 hit = s;
+            float ray = q.w;
             for (int k = 0; k < 5; k++) {
                 float mid = 0.5 * (lo + hi);
                 q = from + step_ * mid;
                 s = q.xyz / q.w * 0.5 + 0.5;
                 z = texture(u_depth, s.xy).r;
-                if (z < s.z) hi = mid; else lo = mid;
+                if (z < s.z) { hi = mid; hit = s; ray = q.w; } else lo = mid;
             }
             // Something far in front of the ray only hides it.
-            float seen = length(behind(s.xy) - u_cam);
-            float ray = q.w;
+            float seen = length(behind(hit.xy) - u_cam);
             if (ray - seen > 0.12 * ray + (hi - lo) * 2.0 + 4.0) return sky;
-            float edge = smoothstep(0.0, 0.08, s.x) * smoothstep(1.0, 0.92, s.x) * smoothstep(1.0, 0.9, s.y);
-            return mix(sky, texture(u_scene, s.xy).rgb, edge * 0.92);
+            float edge = smoothstep(0.0, 0.08, hit.x) * smoothstep(1.0, 0.92, hit.x) * smoothstep(1.0, 0.9, hit.y);
+            return mix(sky, texture(u_scene, hit.xy).rgb, edge * 0.92);
         }
         last = t;
-        t *= 1.42;
+        t *= 1.5;
     }
     return sky;
+}
+#endif
+#ifdef JAPAN
+uniform sampler2D u_mirror;   // the shores upside down (`mirror_pass`)
+uniform float u_mirrored;     // 1 when there is such a picture
+// The lake's mirror along the reflected ray `r`: on flat water the same
+// point of the picture as this one, and with a ripple a little beside it.
+vec3 lake_mirror(vec3 sky, vec3 r, float dist) {
+    float reach = 30.0 + 0.8 * dist;
+    vec4 q = u_mirror_vp * vec4(v_pos + vec3(r.x, -r.y, r.z) * reach, 1.0);
+    if (q.w <= 0.1) return sky;
+    vec2 uv = clamp(q.xy / q.w * 0.5 + 0.5, 0.002, 0.998);
+    vec4 m = texture(u_mirror, uv);
+    return sky * (1.0 - 0.94 * m.a) + m.rgb * 0.94;
 }
 #endif
 
@@ -2076,7 +2678,14 @@ void main() {
 #ifdef OTHERWORLD
     // Still, heavy water: a mirror for what hangs over it.
     n = normalize(vec3(n.x * 0.34, n.y, n.z * 0.34));
-    vec3 deep = vec3(0.006, 0.075, 0.085);
+    vec3 deep = vec3(0.006, 0.105, 0.12);
+#elif defined(JAPAN)
+    // A still lake: the mountain and the trees mirrored in it, a breath of
+    // wind roughening it in patches.
+    float breeze = smoothstep(0.42, 0.7, vnoise(w * 0.006 + u_time * 0.01));
+    float rough = mix(0.16, 0.42, breeze) * (0.35 + 0.65 / (1.0 + dist * 0.012));
+    n = normalize(vec3(n.x * rough, n.y, n.z * rough));
+    vec3 deep = vec3(0.006, 0.05, 0.062);
 #else
     vec3 deep = mix(vec3(0.008, 0.045, 0.055), vec3(0.004, 0.035, 0.07), u_sea);
 #endif
@@ -2121,6 +2730,9 @@ void main() {
     sky = mix(sky, pl.rgb, pl.a);
     sky = mix(sky, u_cloud_lit * 0.9, cov * 0.45);
     if (u_has_scene > 0.5) sky = mirrored(sky, r, dist);
+#elif defined(JAPAN)
+    sky = mix(sky, u_cloud_lit * 0.9, cov * 0.6);
+    if (u_mirrored > 0.5) sky = lake_mirror(sky, r, dist);
 #else
     sky = mix(sky, u_cloud_lit * 0.9, cov * 0.8);
 #endif
@@ -2169,6 +2781,7 @@ in vec3 v_pos;
 in vec3 v_nrm;
 in vec4 v_mat;
 in float v_beyond;
+uniform int u_snowy;     // the Alpine ranges
 out vec4 frag;
 // Haze as on the land (`apply_fog`) at the distant land's edge, where the
 // two meet; beyond it the low haze thins (the ranges stand above it) and
@@ -2181,26 +2794,51 @@ vec3 mountain_haze(vec3 col, vec3 p) {
     float low = 1.0 - exp(-(dist - v_beyond * 0.85) * density);
     float air = 1.0 - exp(-v_beyond * 3.5e-5);
     vec3 fc = haze_color(d);
-    return mix(col, fc, clamp(1.0 - (1.0 - low) * (1.0 - air), 0.0, 1.0));
+    float haze = clamp(1.0 - (1.0 - low) * (1.0 - air), 0.0, 1.0);
+#ifdef JAPAN
+    // The volcano stands clear above the haze its foot is lost in.
+    haze *= 1.0 - 0.62 * smoothstep(60.0, 900.0, p.y - u_cam.y) * smoothstep(0.0022, 0.0009, u_fog);
+#endif
+    return mix(col, fc, haze);
 }
 void main() {
     vec3 n = normalize(v_nrm);
     vec2 w = world_xz(v_pos);
+#ifdef JAPAN
+    // On the volcano itself nothing of the ranges shows.
+    vec4 cone = volcano_cone(w, v_pos.y, n);
+    if (cone.a >= 1.0) {
+        frag = out_col(mountain_haze(shade(cone.rgb, n, v_mat.w, 1.0), v_pos));
+        return;
+    }
+#endif
     // Ribs and gullies down the fall line, finer than the mesh.
     float fl = length(n.xz);
     vec2 t = fl > 1e-3 ? vec2(-n.z, n.x) / fl : vec2(1.0, 0.0);
     float ribs = mountain_ribs(w, v_pos.y, t);
     float patchy = vnoise(w * 0.0035 + 3.0);
     float face = smoothstep(0.92, 0.6, n.y);
-    n = normalize(n + vec3(t.x, 0.0, t.y) * (ribs - 0.5) * 1.2 * face);
+    n = normalize(n + vec3(t.x, 0.0, t.y) * (ribs - 0.5) * 1.2 * face
+#ifdef JAPAN
+        * (1.0 - cone.a)
+#endif
+    );
     // Ragged edges to the forest and the snow; snow lies on in the gullies.
     float forest = smoothstep(0.35, 0.6, v_mat.x + (patchy - 0.5) * 0.5);
     float snow = smoothstep(0.42, 0.58, v_mat.y + (0.5 - ribs) * 0.55 * (0.4 + face) + (patchy - 0.5) * 0.25);
     float rock = clamp(v_mat.z + (ribs - 0.5) * 0.3, 0.0, 1.0);
     // Rock: paler and darker faces across a range, a little banded.
     vec3 stone = mix(vec3(0.2, 0.185, 0.165), vec3(0.11, 0.105, 0.1), patchy) * (0.85 + 0.3 * ribs);
+    if (u_snowy != 0) {
+        stone = limestone(w, v_pos.y, t, ribs);
+        n = normalize(n + vec3(t.x, 0.0, t.y) * (ribs - 0.5) * 0.9 * face);
+    }
     vec3 col = mix(far_meadow(grass_albedo(patchy)), stone, rock);
     col = mix(col, vec3(0.025, 0.05, 0.022) * (0.8 + 0.4 * patchy), forest);
+#ifdef JAPAN
+    col = mix(col, cone.rgb, cone.a);
+    snow *= 1.0 - cone.a;
+#endif
     col = mix(col, vec3(0.86, 0.89, 0.95), snow);
 #ifdef OTHERWORLD
     float soft = smoothstep(3000.0, 9000.0, length(v_pos - u_cam));

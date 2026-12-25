@@ -142,6 +142,7 @@ pub struct Plants {
 pub enum Tree {
     Pine,
     Birch,
+    Larch,
     Oak,
     Maple,
     Cherry,
@@ -180,6 +181,9 @@ pub enum Buildings {
     /// Farmsteads: a house facing the road, often a barn behind it and
     /// sometimes a shed, fruit trees in the garden.
     Farms,
+    /// The high valleys: chalets, log farmhouses, stone and painted houses,
+    /// hay huts out on the meadows, and herds of cows grazing by the road.
+    Alpine,
     /// The Japanese countryside: thatched farmhouses with a tree and a
     /// stone lantern in the garden, small shrines with their gates, and
     /// now and then a temple's pagoda behind its gate.
@@ -467,40 +471,36 @@ const ALPINE: Spec = Spec {
     water: Water::None,
     land: Land {
         shape: LandShape::Ridged,
-        height: 170.0,
-        size: 800.0,
-        near: 0.35,
-        growth: 450.0,
+        // Low enough by the road for the great walls to stand over it.
+        height: 105.0,
+        size: 900.0,
+        near: 0.3,
+        growth: 620.0,
     },
     mountains: mountains::Kind::Alpine,
     snow: true,
     fields: false,
     paddies: false,
-    fences: false,
+    fences: true,
     walled: 2..3,
     plants: Plants {
-        trees: &[
-            (Tree::Pine, 0.95),
-            (Tree::Birch, 0.3),
-            (Tree::Oak, 0.0),
-            (Tree::Maple, 0.25),
-        ],
+        trees: &[(Tree::Larch, 0.27), (Tree::Pine, 0.96), (Tree::Birch, 0.4)],
         bushes: 0.02,
         rocks: 0.05,
         bales: 0.0,
     },
-    buildings: Buildings::None,
+    buildings: Buildings::Alpine,
     planting: Planting::Natural,
     look: Look {
         sky_top: [28, 86, 190],
         sky_horizon: [160, 194, 228],
         sun: [1.16, 1.07, 0.94],
         // Clear mountain air: the distant land shows, out to the peaks.
-        fog: 0.0006,
+        fog: 0.00036,
         grass: [
-            [0.032, 0.092, 0.028],
-            [0.072, 0.155, 0.042],
-            [0.125, 0.165, 0.065],
+            [0.045, 0.1, 0.024],
+            [0.092, 0.165, 0.036],
+            [0.16, 0.175, 0.05],
         ],
     },
     otherworld: false,
@@ -697,15 +697,11 @@ const JAPAN: Spec = Spec {
     look: Look {
         // A soft spring sky; the air clear enough that the volcano
         // stands out across the land.
-        sky_top: [50, 112, 200],
-        sky_horizon: [198, 214, 232],
+        sky_top: [40, 104, 206],
+        sky_horizon: [172, 206, 240],
         sun: [1.12, 1.02, 0.9],
-        fog: 0.00072,
-        grass: [
-            [0.034, 0.095, 0.03],
-            [0.074, 0.16, 0.045],
-            [0.15, 0.17, 0.068],
-        ],
+        fog: 0.00058,
+        grass: [[0.05, 0.1, 0.03], [0.105, 0.165, 0.048], [0.19, 0.19, 0.08]],
     },
     otherworld: false,
     sounds: Sounds {
@@ -797,9 +793,9 @@ const OTHERWORLD: Spec = Spec {
     buildings: Buildings::None,
     planting: Planting::Otherworld,
     look: Look {
-        // Violet-blue overhead, down to rose and pale gold.
-        sky_top: [14, 44, 158],
-        sky_horizon: [255, 188, 150],
+        // Deep blue overhead, down to pale gold and rose.
+        sky_top: [8, 58, 176],
+        sky_horizon: [255, 200, 172],
         sun: [1.24, 1.02, 0.78],
         fog: 0.00034,
         // Blue-green moss, and mauve where it is dry.

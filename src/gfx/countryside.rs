@@ -1,70 +1,169 @@
 //! What stands in the farmland and hills scenery besides its farms: Lombardy
-//! poplars, hedges, sheep and cows, windmills with turning sails, village
-//! churches, and the hot-air balloons over it all.
+//! poplars, hedges, sheep and cows, windmills with turning sails, and the hot-air balloons over it all.
 
 use super::buildings::{FOUNDATION, STONE, TIMBER};
 use super::math::*;
 use super::mesh::{
-    hued, rnd, tinted, Crown, Mesh, MAT_BALLOON, MAT_LEAF, MAT_MATT, MAT_SAIL, MAT_WINDOW,
+    hued, rnd, tinted, Crown, Mesh, MAT_BALLOON, MAT_LEAF, MAT_MATT, MAT_PLASTER, MAT_RUBBLE,
+    MAT_SAIL, MAT_WINDOW,
 };
 use std::f32::consts::{PI, TAU};
 
-/// Unit-height Lombardy poplar: one tall flame of leaves from near the
-/// ground up, its branches all reaching for the sky.
+/// A Lombardy poplar in full leaf, unit height: slender plumes of leaves,
+/// each on a branch of its own, all reaching up beside the trunk.
 pub fn poplar() -> Mesh {
+    poplar_of(77, 1.0, 0.0)
+}
+
+/// An old one, its outline broken: a second head, gaps the wind has made,
+/// branches standing out of it.
+pub fn old_poplar() -> Mesh {
+    poplar_of(1213, 1.3, 1.0)
+}
+
+/// A poplar `wide` times as broad as the slender one, and from whole (0) to
+/// `broken` (1).
+fn poplar_of(seed: u32, wide: f32, broken: f32) -> Mesh {
     let mut m = Mesh::default();
+    let bark = [0.12, 0.1, 0.075];
     m.sweep(
         &[
             ([0.0, 0.0, 0.0], 0.1),
             ([0.0, 0.05, 0.0], 0.065),
-            ([0.01, 0.5, 0.0], 0.045),
-            ([0.0, 0.85, 0.01], 0.02),
+            ([0.012, 0.5, 0.0], 0.045),
+            ([0.0, 0.85, 0.01], 0.015),
         ],
         6,
-        |_, _| [0.12, 0.1, 0.075],
+        |_, j| scale(bark, if j % 2 == 0 { 1.1 } else { 0.85 }),
     );
     m.mat = MAT_LEAF;
-    // A core, and clumps of leaves climbing round it in a spiral.
-    let crown = |y: f32| Crown {
-        c: [0.0, y - 0.06, 0.0],
-        r: 0.42,
-    };
-    let wide = |y: f32| {
-        let t = ((y - 0.06) / 0.94).clamp(0.0, 1.0);
-        0.4 * (t * PI).sin().powf(0.45) * (1.0 - 0.62 * t * t)
-    };
-    let leaf = [0.085, 0.165, 0.04];
-    m.clump(
-        [0.0, 0.5, 0.0],
-        [0.24, 0.42, 0.24],
-        7,
-        7,
-        tinted(scale(leaf, 0.75)),
-        70,
-        0.1,
-        crown(0.5),
-    );
-    const CLUMPS: usize = 44;
-    for k in 0..CLUMPS {
-        let t = (k as f32 + 0.5) / CLUMPS as f32;
-        let y = 0.1 + 0.87 * t;
-        let a = k as f32 * 2.4;
-        let r = wide(y);
-        let q = rnd(77, k as u32, 1);
-        let size = 0.05 + 0.32 * r * (0.85 + 0.3 * q);
-        let out = (r - 0.6 * size).max(0.0);
-        m.clump(
-            [a.cos() * out, y, a.sin() * out],
-            [size, 0.036 + 0.02 * q, size],
-            3,
-            5,
-            tinted(hued(leaf, 0.4 * (q - 0.5), 0.92 + 0.16 * q)),
-            100 + k as u32,
-            0.22,
-            crown(y),
+    const PLUMES: u32 = 66;
+    for k in 0..PLUMES {
+        let q = |i: u32| rnd(seed, k, i);
+        // From the lowest branches to the leader, the lower ones longest.
+        let t = (k as f32 + 0.8 * q(1)) / PLUMES as f32;
+        if broken > 0.0 && k > 12 && q(2) < 0.16 {
+            continue;
+        }
+        let a = k as f32 * 2.399_963 + 0.9 * (q(3) - 0.5);
+        let foot = 0.07 + 0.77 * t.powf(0.92);
+        let long = (0.235 - 0.07 * t) * (0.7 + 0.65 * q(4));
+        // How far its tip stands from the trunk: most below the middle.
+        let belly = (0.35 + 1.5 * t).min(1.0) * (1.0 - t.powf(2.2)).max(0.05);
+        let out = 0.33 * wide * belly * (0.72 + 0.56 * q(5)) * (1.0 + 0.35 * broken * (q(6) - 0.4));
+        // The second head of an old one leans off to a side.
+        let lean = broken * 0.13 * t * t * if k % 3 == 0 { 1.6 } else { -0.5 };
+        let top = (foot + long).min(1.0 - 0.13 * (1.0 - t) * q(7));
+        let dir = [a.cos(), 0.0, a.sin()];
+        let from = [0.42 * out * dir[0] + 0.7 * lean, foot, 0.42 * out * dir[2]];
+        let tip = [out * dir[0] + lean, top, out * dir[2]];
+        let tone = hued(
+            [0.088, 0.168, 0.042],
+            0.5 * (q(8) - 0.5),
+            (0.74 + 0.46 * q(9)) * (0.82 + 0.26 * t),
         );
+        let r = (0.05 + 0.042 * belly) * (0.8 + 0.4 * q(10)) * wide.sqrt();
+        m.plume(from, tip, r, tinted(tone), seed + 31 * k);
     }
     m
+}
+
+impl Mesh {
+    /// A plume of leaves from `from` up to `tip`, `r` at its thickest:
+    /// bowed outwards, darker towards its foot and the trunk (the y axis),
+    /// with sprigs that break its outline.
+    fn plume(&mut self, from: V3, tip: V3, r: f32, col: V3, seed: u32) {
+        const RINGS: usize = 4;
+        const SIDES: usize = 4;
+        let along = sub(tip, from);
+        // It stands out from the trunk early, then climbs.
+        let axis = |t: f32| {
+            let s = 1.0 - (1.0 - t) * (1.0 - t);
+            [
+                from[0] + along[0] * s,
+                from[1] + along[1] * t,
+                from[2] + along[2] * s,
+            ]
+        };
+        let girth = |t: f32| r * (t * PI).sin().max(0.0).powf(0.6) * (1.25 - 0.6 * t);
+        // Lit as part of the whole tree, a little as a thing of its own.
+        let light = |p: V3, own: V3| {
+            let whole = norm([p[0], 0.1, p[2]]);
+            norm(add(
+                add(scale(whole, 0.65), scale(own, 0.5)),
+                [0.0, 0.18, 0.0],
+            ))
+        };
+        let shade = |p: V3, t: f32| (0.5 + 0.62 * t) * (0.72 + 1.0 * p[0].hypot(p[2])).min(1.12);
+        let pt = |i: usize, j: usize| {
+            let t = i as f32 / RINGS as f32;
+            let c = axis(t);
+            let j = if i == 0 || i == RINGS { 0 } else { j % SIDES };
+            let a = (j as f32 + 0.5 * (i % 2) as f32 + 0.6 * (rnd(seed, i as u32, 7) - 0.5))
+                / SIDES as f32
+                * TAU;
+            let g = girth(t) * (0.72 + 0.56 * rnd(seed, i as u32, j as u32 + 20));
+            let own = [a.cos(), 0.0, a.sin()];
+            // (Leaning, so that no ring shows as a level line.)
+            let p = add(
+                c,
+                [
+                    own[0] * g,
+                    0.5 * g * (rnd(seed, 40 + i as u32, j as u32) - 0.5),
+                    own[2] * g,
+                ],
+            );
+            (p, light(p, own), scale(col, shade(p, t)))
+        };
+        for i in 0..RINGS {
+            for j in 0..SIDES {
+                let quad = [pt(i, j), pt(i, j + 1), pt(i + 1, j + 1), pt(i + 1, j)];
+                let turns: &[usize] = if i == 0 {
+                    &[0, 3, 2]
+                } else if i + 1 == RINGS {
+                    &[0, 3, 1]
+                } else {
+                    &[0, 2, 1, 0, 3, 2]
+                };
+                for &idx in turns {
+                    let (p, n, c) = quad[idx];
+                    self.push(p, n, c);
+                }
+            }
+        }
+        // Sprigs, pointing up and out, seen from both sides.
+        for k in 0..9 {
+            let q = |i: u32| rnd(seed + 5, k, i);
+            let t = 0.12 + 0.86 * (k as f32 + q(1)) / 9.0;
+            let c = axis(t);
+            let a = k as f32 * 2.4 + q(2);
+            let own = [a.cos(), 0.0, a.sin()];
+            let side = [-own[2], 0.0, own[0]];
+            let g = girth(t) * 0.8;
+            let (w, h) = (0.017 + 0.014 * q(3), 0.026 + 0.026 * q(4));
+            let root = add(c, scale(own, g));
+            let (p0, p1) = (add(root, scale(side, w)), sub(root, scale(side, w)));
+            let end = add(
+                root,
+                [
+                    own[0] * (0.03 + 0.03 * q(5)),
+                    h,
+                    own[2] * (0.03 + 0.03 * q(5)),
+                ],
+            );
+            let n = light(root, own);
+            let c0 = scale(col, shade(root, t) * 0.9);
+            let c1 = scale(col, shade(end, t) * (1.1 + 0.2 * q(6)));
+            for tri in [
+                [(p0, c0), (p1, c0), (end, c1)],
+                [(p1, c0), (p0, c0), (end, c1)],
+            ] {
+                for (p, c) in tri {
+                    self.push(p, n, c);
+                }
+            }
+        }
+    }
 }
 
 /// How long a piece of hedge is, from the middle of one to the next (m).
@@ -232,22 +331,30 @@ pub fn windmill() -> Mesh {
     let white = [0.68, 0.65, 0.57];
     let wood = [0.5, 0.47, 0.41];
     let cap = tinted([1.0, 1.0, 1.0]);
-    m.sweep(
-        &[([0.0, -FOUNDATION, 0.0], 3.75), ([0.0, 1.0, 0.0], 3.65)],
+    m.mat = MAT_RUBBLE;
+    m.drum(
+        [0.0, 0.0],
+        &[(-FOUNDATION, 3.75), (1.0, 3.65)],
         16,
-        |_, j| scale(STONE, if j % 2 == 0 { 1.0 } else { 0.86 }),
+        scale(STONE, 1.3),
     );
+    m.mat = MAT_PLASTER;
+    m.drum(
+        [0.0, 0.0],
+        &[(0.9, 3.4), (5.0, 2.95), (12.2, 2.2)],
+        16,
+        white,
+    );
+    m.mat = MAT_MATT;
     m.disc([0.0, 1.0, 0.0], 3.65, [0.0, 1.0, 0.0], 16, STONE);
     m.sweep(
         &[
-            ([0.0, 0.9, 0.0], 3.4),
-            ([0.0, 5.0, 0.0], 2.95),
             ([0.0, 12.2, 0.0], 2.2),
             ([0.0, 12.5, 0.0], 2.4),
             ([0.0, 12.8, 0.0], 2.4),
         ],
         16,
-        |i, _| if i > 2 { wood } else { white },
+        |_, _| wood,
     );
     // The cap: a dome drawn out a little to front and back.
     let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -359,139 +466,6 @@ pub fn windmill() -> Mesh {
         }
         board(2.0, 9.9, -0.56, -0.46, 0.03, wood);
     }
-    m
-}
-
-/// A village church, in metres: a nave of golden stone with a slate roof
-/// (the instance's tint), and a square tower with a spire at its west end,
-/// its windows lit after dark.
-pub fn church() -> Mesh {
-    let mut m = Mesh::default();
-    let stone = [0.44, 0.375, 0.27];
-    let dressed = [0.56, 0.5, 0.39];
-    let slate = tinted([1.0, 1.0, 1.0]);
-    m.gabled(17.0, 8.4, 5.6, 10.4, 0.25, stone, 0.7);
-    // The chancel, lower, at the east end; the porch on the front.
-    m.cuboid([8.4, -FOUNDATION, -3.0], [13.6, 4.4, 3.0], stone);
-    for s in [-1.0f32, 1.0] {
-        let e = |x: f32| [x, 4.25, s * 3.3];
-        let r = |x: f32| [x, 7.7, 0.0];
-        if s > 0.0 {
-            m.quad(e(8.4), e(13.9), r(13.9), r(8.4), slate);
-        } else {
-            m.quad(e(13.9), e(8.4), r(8.4), r(13.9), slate);
-        }
-    }
-    m.tri([13.6, 4.4, 3.0], [13.6, 4.4, -3.0], [13.6, 7.6, 0.0], stone);
-    // The tower.
-    let (tx, hw) = (-10.6, 2.7);
-    m.cuboid(
-        [tx - hw - 0.15, -FOUNDATION, -hw - 0.15],
-        [tx + hw + 0.15, 1.0, hw + 0.15],
-        STONE,
-    );
-    m.cuboid([tx - hw, 1.0, -hw], [tx + hw, 15.0, hw], stone);
-    for y in [5.6, 10.2, 14.8] {
-        m.cuboid(
-            [tx - hw - 0.12, y, -hw - 0.12],
-            [tx + hw + 0.12, y + 0.28, hw + 0.12],
-            dressed,
-        );
-    }
-    // Buttresses, and pinnacles over them.
-    for (sx, sz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-        let (x, z) = (tx + sx * hw, sz * hw);
-        m.cuboid(
-            [x - 0.38, -1.0, z - 0.38],
-            [x + 0.38, 15.7, z + 0.38],
-            dressed,
-        );
-        m.tube([x, 15.6, z], [x, 17.4, z], 0.42, 0.0, 4, dressed);
-    }
-    // The spire: eight-sided, splayed at its foot.
-    m.sweep(
-        &[
-            ([tx, 15.0, 0.0], 2.75),
-            ([tx, 16.2, 0.0], 2.15),
-            ([tx, 28.5, 0.0], 0.06),
-        ],
-        8,
-        |_, _| slate,
-    );
-    m.tube(
-        [tx, 28.3, 0.0],
-        [tx, 29.6, 0.0],
-        0.05,
-        0.05,
-        4,
-        [0.5, 0.36, 0.08],
-    );
-    m.tube(
-        [tx - 0.45, 29.1, 0.0],
-        [tx + 0.45, 29.1, 0.0],
-        0.05,
-        0.05,
-        4,
-        [0.5, 0.36, 0.08],
-    );
-    // Pointed windows: along the nave and high in the tower.
-    let mut lancet = |c: V3, out: V3, w: f32, h: f32| {
-        let right = [out[2], 0.0, -out[0]];
-        for (k, d, mat, col) in [
-            (1.32, 0.03, MAT_MATT, dressed),
-            (1.0, 0.07, MAT_WINDOW, [0.035, 0.04, 0.06]),
-        ] {
-            m.mat = mat;
-            let p = |u: f32, v: f32| {
-                add(
-                    add(c, scale(out, d)),
-                    add(
-                        scale(right, u * w * k),
-                        [0.0, v * h + (k - 1.0) * 0.4 * v.signum(), 0.0],
-                    ),
-                )
-            };
-            m.quad(
-                p(-1.0, -1.0),
-                p(1.0, -1.0),
-                p(1.0, 0.55),
-                p(-1.0, 0.55),
-                col,
-            );
-            m.tri(p(-1.0, 0.55), p(1.0, 0.55), p(0.0, 1.25), col);
-        }
-        m.mat = MAT_MATT;
-    };
-    for s in [-1.0f32, 1.0] {
-        for x in [-5.6, -2.4, 0.8, 4.0, 7.0] {
-            // (The porch stands before one of them.)
-            if s < 0.0 || x != -5.6 {
-                lancet([x, 3.2, s * 4.2], [0.0, 0.0, s], 0.45, 1.3);
-            }
-        }
-        lancet([11.0, 2.6, s * 3.0], [0.0, 0.0, s], 0.4, 1.0);
-        lancet([tx, 12.5, s * hw], [0.0, 0.0, s], 0.7, 1.3);
-        lancet([tx, 7.8, s * hw], [0.0, 0.0, s], 0.3, 0.8);
-        lancet([tx + s * hw, 12.5, 0.0], [s, 0.0, 0.0], 0.7, 1.3);
-    }
-    lancet([13.6, 3.2, 0.0], [1.0, 0.0, 0.0], 0.9, 1.5);
-    m.cuboid([-6.9, -FOUNDATION, 4.0], [-4.3, 2.7, 6.2], stone);
-    m.quad(
-        [-7.1, 2.6, 6.4],
-        [-5.6, 4.2, 6.4],
-        [-5.6, 4.2, 4.0],
-        [-7.1, 2.6, 4.0],
-        slate,
-    );
-    m.quad(
-        [-4.1, 2.6, 6.4],
-        [-4.1, 2.6, 4.0],
-        [-5.6, 4.2, 4.0],
-        [-5.6, 4.2, 6.4],
-        slate,
-    );
-    m.tri([-6.9, 2.7, 6.2], [-4.3, 2.7, 6.2], [-5.6, 4.1, 6.2], stone);
-    m.cuboid([-6.2, 0.1, 6.1], [-5.0, 2.3, 6.24], TIMBER);
     m
 }
 

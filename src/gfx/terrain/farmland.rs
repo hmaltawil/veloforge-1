@@ -91,8 +91,8 @@ impl FarmField {
 }
 
 impl RouteGeo {
-    /// Windmills on the rises beside the road, and villages: a church and
-    /// a few houses round it. `farm` numbers from a million up, each
+    /// Windmills on the rises beside the road, and villages: an inn, an
+    /// oast house and a few houses round them. `farm` numbers from a million up, each
     /// building with a level yard of its own.
     pub(super) fn landmarks(&self, (x0, z0, size): (f64, f64, f64), out: &mut Vec<Building>) {
         let route = &self.route;
@@ -183,30 +183,40 @@ impl RouteGeo {
                 }
             }
         }
-        // Villages: one about every 5 km.
-        let roofs = [[0.42, 0.2, 0.13], [0.33, 0.3, 0.27], [0.4, 0.27, 0.17]];
+        // Villages: one about every 5 km, its inn by the road, an oast house
+        // behind and its houses along the same side.
         for k in 0..(route.span() / 5000.0).ceil() as i64 {
             let mut rng = Rng(hash2(k, 2, self.seed + 1213));
-            for _ in 0..16 {
+            for _ in 0..24 {
                 let d = k as f64 * 5000.0 + 2600.0 + 2000.0 * (rng.next() - 0.5);
                 let side = if rng.next() < 0.5 { -1.0 } else { 1.0 };
-                let lateral = side * (75.0 + 45.0 * rng.next());
+                let lateral = side * (36.0 + 16.0 * rng.next());
                 if d > route.span()
-                    || !place(CHURCH, d, lateral, 0.0, 1.0, [0.17, 0.18, 0.21], 15.0)
+                    || !place(INN, d, lateral, 0.0, 1.0, roof(INN, rng.next()), 10.5)
                 {
                     continue;
                 }
-                for n in 0..9 {
-                    let along = (n as f64 - 4.0) * 21.0 + 9.0 * (rng.next() - 0.5);
-                    let back = [-34.0, 32.0][n % 2] + 10.0 * (rng.next() - 0.5);
-                    let (kind, reach) = if rng.next() < 0.45 {
-                        (TOWNHOUSE, 7.5)
-                    } else {
-                        (HOUSE, 10.5)
+                let (off, tone) = (24.0 * (rng.next() - 0.5), rng.next());
+                place(
+                    OAST_HOUSE,
+                    d,
+                    lateral + side * 38.0,
+                    off,
+                    1.0,
+                    roof(OAST_HOUSE, tone),
+                    9.0,
+                );
+                for n in 0..11 {
+                    let along = (n as f64 - 5.0) * 19.0 + 7.0 * (rng.next() - 0.5);
+                    let back = [2.0, 33.0][n % 2] + 8.0 * (rng.next() - 0.5);
+                    let kind = match rng.next() {
+                        r if r < 0.4 => COTTAGE,
+                        r if r < 0.7 => BRICK_HOUSE,
+                        _ => STONE_HOUSE,
                     };
-                    let roof = roofs[(rng.next() * 3.0) as usize % 3];
-                    let scale = (0.9 + 0.15 * rng.next()) as f32;
-                    place(kind, d, lateral + side * back, along, scale, roof, reach);
+                    let tint = roof(kind, rng.next());
+                    let scale = (0.92 + 0.14 * rng.next()) as f32;
+                    place(kind, d, lateral + side * back, along, scale, tint, 7.8);
                 }
                 break;
             }
@@ -440,13 +450,15 @@ impl RouteGeo {
             let trees = 7 + (12.0 * rng.next()) as usize;
             let (both, side) = (rng.next() < 0.5, if rng.next() < 0.5 { -1.0 } else { 1.0 });
             for _ in 0..trees {
-                let p = route.at(d);
                 for s in [side, -side] {
                     let (tall, tone, turn, off) = (rng.next(), rng.next(), rng.next(), rng.next());
-                    if s != side && !both {
+                    let (shift, age, full) = (rng.next(), rng.next(), rng.next());
+                    // Some are gone from the row.
+                    if (s != side && !both) || age > 0.9 {
                         continue;
                     }
-                    let lateral = s * (11.4 + 0.5 * off);
+                    let p = route.at(d + 3.4 * (shift - 0.5));
+                    let lateral = s * (11.4 + 1.1 * off);
                     let (x, z) = (
                         p.x + lateral * p.heading.cos(),
                         p.z - lateral * p.heading.sin(),
@@ -463,18 +475,25 @@ impl RouteGeo {
                     {
                         continue;
                     }
-                    let height = 13.0 + 4.0 * tall;
+                    // Mostly grown, no two alike; here and there one planted
+                    // since, or an old one the wind has broken.
+                    let old = (0.62..0.8).contains(&age);
+                    let height = if age < 0.12 {
+                        6.5 + 3.5 * tall
+                    } else {
+                        11.5 + 7.0 * tall
+                    };
                     plant_tinted(
                         out,
                         shadows,
-                        POPLAR,
+                        if old { OLD_POPLAR } else { POPLAR },
                         rel(x, z),
                         ground,
                         (x, z),
                         height,
-                        height * (0.29 + 0.05 * off),
+                        (2.2 + height * 0.16) * (0.82 + 0.42 * full),
                         turn,
-                        leaf_tint(tone as f32, 0.3 * off as f32),
+                        leaf_tint(1.3 * tone as f32 - 0.2, 0.75 * off as f32),
                     );
                 }
                 d += 11.0;
@@ -482,6 +501,22 @@ impl RouteGeo {
             d += 700.0 + 900.0 * rng.next();
         }
     }
+}
+
+/// The colour of a building's roof, by its kind: thatch, slate or clay tiles.
+/// `pick` (0 to 1) chooses among them.
+pub(super) fn roof(kind: usize, pick: f64) -> [f32; 3] {
+    let of = match kind {
+        COTTAGE => [[0.4, 0.31, 0.18], [0.3, 0.25, 0.175], [0.46, 0.34, 0.17]],
+        STONE_HOUSE => [
+            [0.17, 0.175, 0.185],
+            [0.2, 0.185, 0.165],
+            [0.26, 0.215, 0.16],
+        ],
+        BRICK_HOUSE => [[0.16, 0.17, 0.19], [0.38, 0.145, 0.08], [0.33, 0.13, 0.085]],
+        _ => [[0.4, 0.155, 0.08], [0.33, 0.125, 0.075], [0.45, 0.2, 0.105]],
+    };
+    of[(pick * 3.0) as usize % 3]
 }
 
 /// How steeply the ground as drawn slopes at `x`, `z`.
@@ -533,7 +568,7 @@ mod tests {
         for b in g
             .farms
             .iter()
-            .filter(|b| [WINDMILL, CHURCH].contains(&b.kind))
+            .filter(|b| [WINDMILL, INN, OAST_HOUSE].contains(&b.kind))
         {
             let near = g.nearest(b.x, b.z);
             println!(
@@ -543,7 +578,7 @@ mod tests {
                 near.side * near.dist
             );
         }
-        for (kind, least) in [(WINDMILL, 2), (CHURCH, 1)] {
+        for (kind, least) in [(WINDMILL, 2), (INN, 1), (OAST_HOUSE, 1)] {
             let n = g.farms.iter().filter(|b| b.kind == kind).count();
             assert!(n >= least, "{n} of kind {kind}");
         }
