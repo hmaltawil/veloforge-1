@@ -3594,29 +3594,326 @@ fn noise_stream(seed: u64) -> impl FnMut() -> f32 {
     }
 }
 
-impl GlState {
-    unsafe fn compile(
-        &mut self,
-        gl: &glow::Context,
-        name: &'static str,
-        vs: &[&str],
-        fs: &[&str],
-        attribs: &[&str],
-    ) -> Result<(), String> {
-        unsafe { self.compile_feedback(gl, name, vs, fs, attribs, &[]) }
-    }
+/// A shader program's text: its parts from `shaders.rs`, joined.
+struct Source {
+    name: &'static str,
+    vs: String,
+    fs: String,
+    /// What each vertex carries, in order.
+    attribs: &'static [&'static str],
+    /// What the vertex shader works out that is kept (transform feedback).
+    captured: &'static [&'static str],
+}
 
-    /// `compile`, capturing the vertex shader's `varyings` (interleaved)
-    /// by transform feedback.
-    unsafe fn compile_feedback(
-        &mut self,
-        gl: &glow::Context,
-        name: &'static str,
-        vs: &[&str],
-        fs: &[&str],
-        attribs: &[&str],
-        varyings: &[&str],
-    ) -> Result<(), String> {
+/// The programs of `world` that differ from the usual ones of their name,
+/// or are its alone.
+fn own_programs(world: World) -> Vec<Source> {
+    let usual = programs(World::Usual);
+    let mut own = programs(world);
+    own.retain(|p| !(usual.iter()).any(|u| u.name == p.name && u.vs == p.vs && u.fs == p.fs));
+    own
+}
+
+/// Every program `world` is drawn with. One list for them all, so a part
+/// added to a shared shader is there in every scenery.
+fn programs(world: World) -> Vec<Source> {
+    use japan_shaders::*;
+    use other_shaders::*;
+    use shaders::*;
+    const LAND: &[&str] = &["a_pos", "a_nrm", "a_dist", "a_forest"];
+    const OBJECT: &[&str] = &[
+        "a_pos",
+        "a_nrm",
+        "a_col",
+        "a_mat",
+        "i_pos_rot",
+        "i_scale",
+        "i_tint",
+    ];
+    const FADE: &[&str] = &[
+        "a_pos",
+        "a_nrm",
+        "a_col",
+        "a_mat",
+        "i_pos_rot",
+        "i_scale",
+        "i_tint",
+        "i_lod",
+    ];
+    const CARD: &[&str] = &["a_corner", "i_pos_rot", "i_scale", "i_tint", "i_lod"];
+    let other = world == World::Otherworld;
+    let lake = world.still_lake();
+    // A part only some sceneries have.
+    let when = |on: bool, part: &'static str| if on { part } else { "" };
+
+    // What turns on a scenery's parts of the shared shaders, and Otherworld's
+    // alone.
+    let its = match world {
+        World::Usual => "",
+        World::Otherworld => OTHERWORLD,
+        World::Japan => JAPAN,
+        World::Lakeside => LAKESIDE,
+    };
+    let ow = when(other, OTHERWORLD);
+    // Otherworld's light, after `LIGHT`; what grows on the ground.
+    let shine = when(other, OTHER);
+    let blooms = [when(other, OTHER_BLOOM), when(lake, FLOWER_BEDS)].concat();
+    let (blooms, ribs) = (blooms.as_str(), when(!other, MOUNTAIN_RIBS));
+    let (volcano, dapple) = (when(lake, VOLCANO), when(lake, DAPPLE));
+    let (sky_fs, terrain_fs, road_fs) = if other {
+        (OTHER_SKY_FS, OTHER_TERRAIN_FS, OTHER_ROAD_FS)
+    } else {
+        (SKY_FS, TERRAIN_FS, ROAD_FS)
+    };
+    // The ground and road, and the clouds (in the sky, mirrored in the water
+    // and their shadows), read their noise from a texture; so do the objects
+    // of the sceneries with shaders of their own.
+    let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
+    let nt = noise_tex.as_str();
+    let object_nt = if world == World::Usual { "" } else { nt };
+    // The haze's colour at each vertex of the ground, road, trees, objects
+    // and riders (`HAZE_VS`), unless asked to work it out in every pixel as
+    // before (`haze_off`).
+    let (hn, hl, hv, hf) = if haze_off() {
+        ("", "", "", "")
+    } else {
+        (NOISE, LIGHT, HAZE_VS, "#define HAZE_VERTEX\n")
+    };
+    // By a still lake the leaves are lit at their corners.
+    let spray = if lake {
+        format!("#define SPRAY_TILE {SPRAY_TILE:.1}\n")
+    } else {
+        String::new()
+    };
+    let leaves = when(lake, JAPAN_LEAVES);
+    let object_vs = if lake {
+        [
+            its,
+            &spray,
+            NOISE,
+            LIGHT,
+            hv,
+            FOLIAGE,
+            "#define LEAF_OUT\n",
+            leaves,
+            WIND,
+            OBJECT_VS,
+        ]
+        .concat()
+    } else {
+        [NOISE, hl, hv, WIND, OBJECT_VS].concat()
+    };
+    let object_vs = object_vs.as_str();
+    // The shadows of its leaves sway with their trees, but do not flutter.
+    let calm = when(lake, "#define CALM_LEAVES\n");
+
+    let mut all = Vec::new();
+    let mut add = |name, vs: &[&str], fs: &[&str], attribs| {
+        all.push(Source {
+            name,
+            vs: vs.concat(),
+            fs: fs.concat(),
+            attribs,
+            captured: &[],
+        })
+    };
+    add(
+        "sky",
+        &[SCREEN_VS],
+        &[ow, nt, NOISE, LIGHT, shine, sky_fs],
+        &[],
+    );
+    add(
+        "cloud_map",
+        &[SCREEN_VS],
+        &[nt, NOISE, LIGHT, CLOUD_MAP_FS],
+        &[],
+    );
+    add("ground_map", &[SCREEN_VS], &[NOISE, GROUND_MAP_FS], &[]);
+    add(
+        "road_map",
+        &[SCREEN_VS],
+        &[nt, NOISE, GROUND_MAP, ROAD_MAP, ROAD_MAP_FS],
+        &[],
+    );
+    add("haze_map", &[SCREEN_VS], &[NOISE, LIGHT, HAZE_MAP_FS], &[]);
+    add("touch", &[SCREEN_VS], &[TOUCH_FS], &[]);
+    for (name, haze, far) in [
+        ("terrain", [hn, hl, hv].concat(), hf),
+        ("terrain_far", String::new(), FAR_LAND),
+    ] {
+        add(
+            name,
+            &[&haze, TERRAIN_VS],
+            &[
+                its, far, nt, NOISE, LIGHT, shine, GROUND_MAP, ribs, blooms, volcano, dapple,
+                terrain_fs,
+            ],
+            LAND,
+        );
+    }
+    add(
+        "road",
+        &[hn, hl, hv, ROAD_VS],
+        &[
+            its,
+            hf,
+            nt,
+            NOISE,
+            LIGHT,
+            shine,
+            GROUND_MAP,
+            when(!other, ROAD_MAP),
+            when(other, OTHER_BLOOM),
+            dapple,
+            road_fs,
+        ],
+        &["a_pos", "a_uv"],
+    );
+    add(
+        "object",
+        &[object_vs],
+        &[
+            its, hf, object_nt, &spray, NOISE, LIGHT, shine, FOLIAGE, leaves, OBJECT_FS,
+        ],
+        OBJECT,
+    );
+    add(
+        "object_fade",
+        &[LOD_FADE, object_vs],
+        &[
+            its, hf, LOD_FADE, object_nt, &spray, NOISE, LIGHT, shine, FOLIAGE, leaves, LOD_FS,
+            OBJECT_FS,
+        ],
+        FADE,
+    );
+    add(
+        "card",
+        &[NOISE, WIND, IMPOSTOR_VS],
+        &[
+            its,
+            NOISE,
+            LIGHT,
+            shine,
+            FOLIAGE,
+            leaves,
+            LOD_FS,
+            IMPOSTOR_SURFACE,
+            IMPOSTOR_FS,
+        ],
+        CARD,
+    );
+    add(
+        "sh_card",
+        &[NOISE, WIND, IMPOSTOR_VS],
+        &[IMPOSTOR_SURFACE, IMPOSTOR_DEPTH_FS],
+        CARD,
+    );
+    add(
+        "blob",
+        &[BLOB_VS],
+        &[NOISE, LIGHT, BLOB_FS],
+        &["a_corner", "i_shadow", "i_long"],
+    );
+    add(
+        "grass",
+        &[its, GRASS_VS],
+        &[its, NOISE, LIGHT, shine, GRASS_FS],
+        &["a_pos", "a_col", "i_base", "i_turn", "i_blade"],
+    );
+    add(
+        "grass_tufts",
+        &[its, NOISE, WIND, GROUND_MAP, blooms, GRASS_TUFT_VS],
+        &[GRASS_TUFT_FS],
+        &["i_seed"],
+    );
+    add(
+        "rain",
+        &[NOISE, RAIN_VS],
+        &[NOISE, LIGHT, RAIN_FS],
+        &["a_corner", "i_seed"],
+    );
+    add(
+        "water",
+        &[WATER_VS],
+        &[its, nt, NOISE, LIGHT, shine, WATER_FS],
+        &["a_pos"],
+    );
+    add(
+        "mountain",
+        &[MOUNTAIN_VS],
+        &[
+            its,
+            nt,
+            NOISE,
+            LIGHT,
+            shine,
+            MOUNTAIN_RIBS,
+            volcano,
+            MOUNTAIN_FS,
+        ],
+        &["a_pos", "a_nrm", "a_mat", "a_beyond"],
+    );
+    add(
+        "beam",
+        &[NOISE, WIND, OBJECT_VS],
+        &[NOISE, LIGHT, BEAM_FS],
+        OBJECT,
+    );
+    // Depth-only versions for the shadow maps.
+    add("sh_terrain", &[TERRAIN_VS], &[DEPTH_FS], LAND);
+    add(
+        "sh_object",
+        &[calm, NOISE, WIND, OBJECT_VS],
+        &[DEPTH_FS],
+        OBJECT,
+    );
+    add(
+        "figure",
+        &[hn, hl, hv, FIGURE_VS],
+        &[ow, hf, NOISE, LIGHT, shine, FIGURE_FS],
+        &FIGURE_ATTRIBS,
+    );
+    add("sh_figure", &[FIGURE_VS], &[DEPTH_FS], &FIGURE_ATTRIBS);
+    // Post-processing.
+    add("down", &[SCREEN_VS], &[DOWN_FS], &[]);
+    add("up", &[SCREEN_VS], &[UP_FS], &[]);
+    add("sky_mask", &[SCREEN_VS], &[SKY_MASK_FS], &[]);
+    add("rays", &[SCREEN_VS], &[RAYS_FS], &[]);
+    add("composite", &[SCREEN_VS], &[GRADE, COMPOSITE_FS], &[]);
+    add("grade_lut", &[SCREEN_VS], &[GRADE, GRADE_LUT_FS], &[]);
+    // What drifts in the air.
+    if lake {
+        add(
+            "petals",
+            &[its, NOISE, PETAL_VS],
+            &[its, NOISE, LIGHT, PETAL_FS],
+            &["a_corner", "i_seed"],
+        );
+    }
+    if other {
+        add(
+            "spores",
+            &[NOISE, SPORE_VS],
+            &[NOISE, LIGHT, OTHER, SPORE_FS],
+            &["a_corner", "i_seed"],
+        );
+        add(
+            "veil",
+            &[ow, NOISE, WIND, OBJECT_VS],
+            &[nt, NOISE, LIGHT, OTHER, VEIL_FS],
+            OBJECT,
+        );
+    }
+    for p in all.iter_mut().filter(|p| p.name == "grass_tufts") {
+        p.captured = &["t_base", "t_turn", "t_blade"];
+    }
+    all
+}
+
+impl GlState {
+    unsafe fn compile(&mut self, gl: &glow::Context, source: &Source) -> Result<(), String> {
+        let Source { name, attribs, .. } = *source;
         unsafe {
             let v = gl.version();
             let header = if v.is_embedded {
@@ -3628,8 +3925,8 @@ impl GlState {
             let program = gl.create_program()?;
             let mut shaders = Vec::new();
             for (kind, src) in [
-                (glow::VERTEX_SHADER, vs.concat()),
-                (glow::FRAGMENT_SHADER, fs.concat()),
+                (glow::VERTEX_SHADER, &source.vs),
+                (glow::FRAGMENT_SHADER, &source.fs),
             ] {
                 let sh = gl.create_shader(kind)?;
                 gl.shader_source(sh, &format!("{header}{src}"));
@@ -3643,8 +3940,8 @@ impl GlState {
             for (i, a) in attribs.iter().enumerate() {
                 gl.bind_attrib_location(program, i as u32, a);
             }
-            if !varyings.is_empty() {
-                gl.transform_feedback_varyings(program, varyings, glow::INTERLEAVED_ATTRIBS);
+            if !source.captured.is_empty() {
+                gl.transform_feedback_varyings(program, source.captured, glow::INTERLEAVED_ATTRIBS);
             }
             gl.link_program(program);
             if !gl.get_program_link_status(program) {
@@ -3677,215 +3974,10 @@ impl GlState {
                     v.major, v.minor
                 ));
             }
-            use shaders::*;
-            let terrain_attribs = ["a_pos", "a_nrm", "a_dist", "a_forest"];
-            let object_attribs = [
-                "a_pos",
-                "a_nrm",
-                "a_col",
-                "a_mat",
-                "i_pos_rot",
-                "i_scale",
-                "i_tint",
-            ];
-            // The ground and road, and the clouds (in the sky, mirrored in
-            // the water and their shadows), read their noise from a texture.
-            let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
-            // The haze's colour at each vertex of the ground, road, trees,
-            // objects and riders (`HAZE_VS`), unless asked to work it out
-            // in every pixel as before (`haze_off`).
-            let (hn, hl, hv, hf) = if haze_off() {
-                ("", "", "", "")
-            } else {
-                (NOISE, LIGHT, HAZE_VS, "#define HAZE_VERTEX\n")
-            };
-            self.compile(
-                gl,
-                "sky",
-                &[SCREEN_VS],
-                &[&noise_tex, NOISE, LIGHT, SKY_FS],
-                &[],
-            )?;
-            self.compile(
-                gl,
-                "cloud_map",
-                &[SCREEN_VS],
-                &[&noise_tex, NOISE, LIGHT, CLOUD_MAP_FS],
-                &[],
-            )?;
-            self.compile(gl, "ground_map", &[SCREEN_VS], &[NOISE, GROUND_MAP_FS], &[])?;
-            self.compile(
-                gl,
-                "road_map",
-                &[SCREEN_VS],
-                &[&noise_tex, NOISE, GROUND_MAP, ROAD_MAP, ROAD_MAP_FS],
-                &[],
-            )?;
-            self.compile(
-                gl,
-                "haze_map",
-                &[SCREEN_VS],
-                &[NOISE, LIGHT, HAZE_MAP_FS],
-                &[],
-            )?;
-            self.compile(gl, "touch", &[SCREEN_VS], &[TOUCH_FS], &[])?;
-            self.compile(
-                gl,
-                "terrain",
-                &[hn, hl, hv, TERRAIN_VS],
-                &[
-                    hf,
-                    &noise_tex,
-                    NOISE,
-                    LIGHT,
-                    GROUND_MAP,
-                    MOUNTAIN_RIBS,
-                    TERRAIN_FS,
-                ],
-                &terrain_attribs,
-            )?;
-            self.compile(
-                gl,
-                "terrain_far",
-                &[TERRAIN_VS],
-                &[
-                    FAR_LAND,
-                    &noise_tex,
-                    NOISE,
-                    LIGHT,
-                    GROUND_MAP,
-                    MOUNTAIN_RIBS,
-                    TERRAIN_FS,
-                ],
-                &terrain_attribs,
-            )?;
-            self.compile(
-                gl,
-                "road",
-                &[hn, hl, hv, ROAD_VS],
-                &[hf, &noise_tex, NOISE, LIGHT, GROUND_MAP, ROAD_MAP, ROAD_FS],
-                &["a_pos", "a_uv"],
-            )?;
+            for source in programs(World::Usual) {
+                self.compile(gl, &source)?;
+            }
             self.noise_tex = Some(Self::noise_texture(gl)?);
-            self.compile(
-                gl,
-                "object",
-                &[NOISE, hl, hv, WIND, OBJECT_VS],
-                &[hf, NOISE, LIGHT, FOLIAGE, OBJECT_FS],
-                &object_attribs,
-            )?;
-            let mut fade_attribs = object_attribs.to_vec();
-            fade_attribs.push("i_lod");
-            self.compile(
-                gl,
-                "object_fade",
-                &[LOD_FADE, NOISE, hl, hv, WIND, OBJECT_VS],
-                &[hf, LOD_FADE, NOISE, LIGHT, FOLIAGE, LOD_FS, OBJECT_FS],
-                &fade_attribs,
-            )?;
-            let card_attribs = ["a_corner", "i_pos_rot", "i_scale", "i_tint", "i_lod"];
-            self.compile(
-                gl,
-                "card",
-                &[NOISE, WIND, IMPOSTOR_VS],
-                &[NOISE, LIGHT, FOLIAGE, LOD_FS, IMPOSTOR_SURFACE, IMPOSTOR_FS],
-                &card_attribs,
-            )?;
-            self.compile(
-                gl,
-                "sh_card",
-                &[NOISE, WIND, IMPOSTOR_VS],
-                &[IMPOSTOR_SURFACE, IMPOSTOR_DEPTH_FS],
-                &card_attribs,
-            )?;
-            self.compile(
-                gl,
-                "blob",
-                &[BLOB_VS],
-                &[NOISE, LIGHT, BLOB_FS],
-                &["a_corner", "i_shadow", "i_long"],
-            )?;
-            self.compile(
-                gl,
-                "grass",
-                &[GRASS_VS],
-                &[NOISE, LIGHT, GRASS_FS],
-                &["a_pos", "a_col", "i_base", "i_turn", "i_blade"],
-            )?;
-            self.compile_feedback(
-                gl,
-                "grass_tufts",
-                &[NOISE, WIND, GROUND_MAP, GRASS_TUFT_VS],
-                &[GRASS_TUFT_FS],
-                &["i_seed"],
-                &["t_base", "t_turn", "t_blade"],
-            )?;
-            self.compile(
-                gl,
-                "rain",
-                &[NOISE, RAIN_VS],
-                &[NOISE, LIGHT, RAIN_FS],
-                &["a_corner", "i_seed"],
-            )?;
-            self.compile(
-                gl,
-                "water",
-                &[WATER_VS],
-                &[&noise_tex, NOISE, LIGHT, WATER_FS],
-                &["a_pos"],
-            )?;
-            self.compile(
-                gl,
-                "mountain",
-                &[MOUNTAIN_VS],
-                &[&noise_tex, NOISE, LIGHT, MOUNTAIN_RIBS, MOUNTAIN_FS],
-                &["a_pos", "a_nrm", "a_mat", "a_beyond"],
-            )?;
-            self.compile(
-                gl,
-                "beam",
-                &[NOISE, WIND, OBJECT_VS],
-                &[NOISE, LIGHT, BEAM_FS],
-                &[
-                    "a_pos",
-                    "a_nrm",
-                    "a_col",
-                    "a_mat",
-                    "i_pos_rot",
-                    "i_scale",
-                    "i_tint",
-                ],
-            )?;
-            // Depth-only versions for the shadow maps.
-            self.compile(
-                gl,
-                "sh_terrain",
-                &[TERRAIN_VS],
-                &[DEPTH_FS],
-                &terrain_attribs,
-            )?;
-            self.compile(
-                gl,
-                "sh_object",
-                &[NOISE, WIND, OBJECT_VS],
-                &[DEPTH_FS],
-                &object_attribs,
-            )?;
-            self.compile(
-                gl,
-                "figure",
-                &[hn, hl, hv, FIGURE_VS],
-                &[hf, NOISE, LIGHT, FIGURE_FS],
-                &FIGURE_ATTRIBS,
-            )?;
-            self.compile(gl, "sh_figure", &[FIGURE_VS], &[DEPTH_FS], &FIGURE_ATTRIBS)?;
-            // Post-processing.
-            self.compile(gl, "down", &[SCREEN_VS], &[DOWN_FS], &[])?;
-            self.compile(gl, "up", &[SCREEN_VS], &[UP_FS], &[])?;
-            self.compile(gl, "sky_mask", &[SCREEN_VS], &[SKY_MASK_FS], &[])?;
-            self.compile(gl, "rays", &[SCREEN_VS], &[RAYS_FS], &[])?;
-            self.compile(gl, "composite", &[SCREEN_VS], &[GRADE, COMPOSITE_FS], &[])?;
-            self.compile(gl, "grade_lut", &[SCREEN_VS], &[GRADE, GRADE_LUT_FS], &[])?;
             self.sky_vao = Some(gl.create_vertex_array()?);
             // For troubleshooting: draw straight to the screen, no post pass.
             self.direct = std::env::var("VELOFORGE_POST").is_ok_and(|v| v == "0");
@@ -4051,12 +4143,7 @@ impl GlState {
         }
         if self.own[to as usize].is_empty() {
             let usual = std::mem::take(&mut self.programs);
-            let made = unsafe {
-                match to {
-                    World::Otherworld => self.make_otherworld(gl),
-                    _ => self.make_japan(gl, to),
-                }
-            };
+            let made = unsafe { self.make_world(gl, to) };
             let own = std::mem::replace(&mut self.programs, usual);
             made?;
             self.own[to as usize] = own.keys().copied().collect();
@@ -4086,353 +4173,21 @@ impl GlState {
         Ok(())
     }
 
-    /// Japan's shaders (into `programs`) and landmarks: the shared ones with
-    /// their Japanese parts, and the petals.
-    /// The Lakeside scenery's are the same with parts of their own.
-    unsafe fn make_japan(&mut self, gl: &glow::Context, world: World) -> Result<(), String> {
-        use japan_shaders::*;
-        use shaders::*;
-        let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
-        let nt = noise_tex.as_str();
-        let (hn, hl, hv, hf) = if haze_off() {
-            ("", "", "", "")
-        } else {
-            (NOISE, LIGHT, HAZE_VS, "#define HAZE_VERTEX\n")
-        };
-        let terrain = ["a_pos", "a_nrm", "a_dist", "a_forest"];
-        let object = [
-            "a_pos",
-            "a_nrm",
-            "a_col",
-            "a_mat",
-            "i_pos_rot",
-            "i_scale",
-            "i_tint",
-        ];
-        let mut fade = object.to_vec();
-        fade.push("i_lod");
-        let card = ["a_corner", "i_pos_rot", "i_scale", "i_tint", "i_lod"];
-        let ja = if world == World::Lakeside {
-            LAKESIDE
-        } else {
-            JAPAN
-        };
-        let spray = format!("#define SPRAY_TILE {SPRAY_TILE:.1}\n");
-        // The leaves are lit at their corners.
-        let leaves = [
-            ja,
-            &spray,
-            NOISE,
-            LIGHT,
-            hv,
-            FOLIAGE,
-            "#define LEAF_OUT\n",
-            JAPAN_LEAVES,
-        ];
+    /// The shaders of `world` that are its own (into `programs`), and its
+    /// models.
+    unsafe fn make_world(&mut self, gl: &glow::Context, world: World) -> Result<(), String> {
         unsafe {
-            for (name, vs, far) in [
-                ("terrain", [hn, hl, hv, TERRAIN_VS], hf),
-                ("terrain_far", ["", "", "", TERRAIN_VS], FAR_LAND),
-            ] {
-                self.compile(
-                    gl,
-                    name,
-                    &vs,
-                    &[
-                        ja,
-                        far,
-                        nt,
-                        NOISE,
-                        LIGHT,
-                        GROUND_MAP,
-                        MOUNTAIN_RIBS,
-                        FLOWER_BEDS,
-                        VOLCANO,
-                        DAPPLE,
-                        TERRAIN_FS,
-                    ],
-                    &terrain,
-                )?;
+            for source in own_programs(world) {
+                self.compile(gl, &source)?;
             }
-            self.compile(
-                gl,
-                "road",
-                &[hn, hl, hv, ROAD_VS],
-                &[
-                    ja, hf, nt, NOISE, LIGHT, GROUND_MAP, ROAD_MAP, DAPPLE, ROAD_FS,
-                ],
-                &["a_pos", "a_uv"],
-            )?;
-            // The shadows of leaves sway with their trees, but do not flutter.
-            self.compile(
-                gl,
-                "sh_object",
-                &["#define CALM_LEAVES\n", NOISE, WIND, OBJECT_VS],
-                &[DEPTH_FS],
-                &object,
-            )?;
-            self.compile(
-                gl,
-                "object",
-                &[&leaves[..], &[WIND, OBJECT_VS]].concat(),
-                &[
-                    ja,
-                    hf,
-                    nt,
-                    &spray,
-                    NOISE,
-                    LIGHT,
-                    FOLIAGE,
-                    JAPAN_LEAVES,
-                    OBJECT_FS,
-                ],
-                &object,
-            )?;
-            self.compile(
-                gl,
-                "object_fade",
-                &[&[LOD_FADE], &leaves[..], &[WIND, OBJECT_VS]].concat(),
-                &[
-                    ja,
-                    &spray,
-                    hf,
-                    LOD_FADE,
-                    nt,
-                    NOISE,
-                    LIGHT,
-                    FOLIAGE,
-                    JAPAN_LEAVES,
-                    LOD_FS,
-                    OBJECT_FS,
-                ],
-                &fade,
-            )?;
-            self.compile(
-                gl,
-                "card",
-                &[NOISE, WIND, IMPOSTOR_VS],
-                &[
-                    ja,
-                    NOISE,
-                    LIGHT,
-                    FOLIAGE,
-                    JAPAN_LEAVES,
-                    LOD_FS,
-                    IMPOSTOR_SURFACE,
-                    IMPOSTOR_FS,
-                ],
-                &card,
-            )?;
-            self.compile(
-                gl,
-                "grass",
-                &[ja, GRASS_VS],
-                &[ja, NOISE, LIGHT, GRASS_FS],
-                &["a_pos", "a_col", "i_base", "i_turn", "i_blade"],
-            )?;
-            self.compile_feedback(
-                gl,
-                "grass_tufts",
-                &[ja, NOISE, WIND, GROUND_MAP, FLOWER_BEDS, GRASS_TUFT_VS],
-                &[GRASS_TUFT_FS],
-                &["i_seed"],
-                &["t_base", "t_turn", "t_blade"],
-            )?;
-            self.compile(
-                gl,
-                "water",
-                &[WATER_VS],
-                &[ja, nt, NOISE, LIGHT, WATER_FS],
-                &["a_pos"],
-            )?;
-            self.compile(
-                gl,
-                "mountain",
-                &[MOUNTAIN_VS],
-                &[ja, nt, NOISE, LIGHT, MOUNTAIN_RIBS, VOLCANO, MOUNTAIN_FS],
-                &["a_pos", "a_nrm", "a_mat", "a_beyond"],
-            )?;
-            self.compile(
-                gl,
-                "petals",
-                &[ja, NOISE, PETAL_VS],
-                &[ja, NOISE, LIGHT, PETAL_FS],
-                &["a_corner", "i_seed"],
-            )?;
-            if self.spray_tex.is_none() {
+            if world.still_lake() && self.spray_tex.is_none() {
                 self.spray_tex = Some(Self::spray_texture(gl)?);
             }
-            self.make_wonders(gl, world.solid())
-        }
-    }
-
-    /// Otherworld's shaders (into `programs`) and models.
-    unsafe fn make_otherworld(&mut self, gl: &glow::Context) -> Result<(), String> {
-        use other_shaders::*;
-        use shaders::*;
-        let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
-        let nt = noise_tex.as_str();
-        let (hn, hl, hv, hf) = if haze_off() {
-            ("", "", "", "")
-        } else {
-            (NOISE, LIGHT, HAZE_VS, "#define HAZE_VERTEX\n")
-        };
-        let terrain = ["a_pos", "a_nrm", "a_dist", "a_forest"];
-        let object = [
-            "a_pos",
-            "a_nrm",
-            "a_col",
-            "a_mat",
-            "i_pos_rot",
-            "i_scale",
-            "i_tint",
-        ];
-        let mut fade = object.to_vec();
-        fade.push("i_lod");
-        let card = ["a_corner", "i_pos_rot", "i_scale", "i_tint", "i_lod"];
-        let ow = OTHERWORLD;
-        unsafe {
-            self.compile(
-                gl,
-                "sky",
-                &[SCREEN_VS],
-                &[ow, nt, NOISE, LIGHT, OTHER, OTHER_SKY_FS],
-                &[],
-            )?;
-            self.compile(
-                gl,
-                "figure",
-                &[hn, hl, hv, FIGURE_VS],
-                &[ow, hf, NOISE, LIGHT, OTHER, FIGURE_FS],
-                &FIGURE_ATTRIBS,
-            )?;
-            self.compile(
-                gl,
-                "terrain",
-                &[hn, hl, hv, TERRAIN_VS],
-                &[
-                    ow,
-                    hf,
-                    nt,
-                    NOISE,
-                    LIGHT,
-                    OTHER,
-                    GROUND_MAP,
-                    OTHER_BLOOM,
-                    OTHER_TERRAIN_FS,
-                ],
-                &terrain,
-            )?;
-            self.compile(
-                gl,
-                "terrain_far",
-                &[TERRAIN_VS],
-                &[
-                    ow,
-                    FAR_LAND,
-                    nt,
-                    NOISE,
-                    LIGHT,
-                    OTHER,
-                    GROUND_MAP,
-                    OTHER_BLOOM,
-                    OTHER_TERRAIN_FS,
-                ],
-                &terrain,
-            )?;
-            self.compile(
-                gl,
-                "road",
-                &[hn, hl, hv, ROAD_VS],
-                &[
-                    ow,
-                    hf,
-                    nt,
-                    NOISE,
-                    LIGHT,
-                    OTHER,
-                    GROUND_MAP,
-                    OTHER_BLOOM,
-                    OTHER_ROAD_FS,
-                ],
-                &["a_pos", "a_uv"],
-            )?;
-            self.compile(
-                gl,
-                "object",
-                &[NOISE, hl, hv, WIND, OBJECT_VS],
-                &[ow, hf, nt, NOISE, LIGHT, OTHER, FOLIAGE, OBJECT_FS],
-                &object,
-            )?;
-            self.compile(
-                gl,
-                "object_fade",
-                &[LOD_FADE, NOISE, hl, hv, WIND, OBJECT_VS],
-                &[
-                    ow, hf, LOD_FADE, nt, NOISE, LIGHT, OTHER, FOLIAGE, LOD_FS, OBJECT_FS,
-                ],
-                &fade,
-            )?;
-            self.compile(
-                gl,
-                "card",
-                &[NOISE, WIND, IMPOSTOR_VS],
-                &[
-                    ow,
-                    NOISE,
-                    LIGHT,
-                    OTHER,
-                    FOLIAGE,
-                    LOD_FS,
-                    IMPOSTOR_SURFACE,
-                    IMPOSTOR_FS,
-                ],
-                &card,
-            )?;
-            self.compile(
-                gl,
-                "grass",
-                &[ow, GRASS_VS],
-                &[ow, NOISE, LIGHT, OTHER, GRASS_FS],
-                &["a_pos", "a_col", "i_base", "i_turn", "i_blade"],
-            )?;
-            self.compile_feedback(
-                gl,
-                "grass_tufts",
-                &[ow, NOISE, WIND, GROUND_MAP, OTHER_BLOOM, GRASS_TUFT_VS],
-                &[GRASS_TUFT_FS],
-                &["i_seed"],
-                &["t_base", "t_turn", "t_blade"],
-            )?;
-            self.compile(
-                gl,
-                "water",
-                &[WATER_VS],
-                &[ow, nt, NOISE, LIGHT, OTHER, WATER_FS],
-                &["a_pos"],
-            )?;
-            self.compile(
-                gl,
-                "mountain",
-                &[MOUNTAIN_VS],
-                &[ow, nt, NOISE, LIGHT, OTHER, MOUNTAIN_RIBS, MOUNTAIN_FS],
-                &["a_pos", "a_nrm", "a_mat", "a_beyond"],
-            )?;
-            self.compile(
-                gl,
-                "spores",
-                &[NOISE, SPORE_VS],
-                &[NOISE, LIGHT, OTHER, SPORE_FS],
-                &["a_corner", "i_seed"],
-            )?;
-            self.compile(
-                gl,
-                "veil",
-                &[ow, NOISE, WIND, OBJECT_VS],
-                &[nt, NOISE, LIGHT, OTHER, VEIL_FS],
-                &object,
-            )?;
-            self.make_wonders(gl, 0..wonders::OTHERS)
+            let models = match world {
+                World::Otherworld => 0..wonders::OTHERS,
+                _ => world.solid(),
+            };
+            self.make_wonders(gl, models)
         }
     }
 
@@ -9014,6 +8769,219 @@ mod tests {
             }
         }
         (drawn, missed)
+    }
+
+    /// What is left of a shader once its `#ifdef`s are settled and its
+    /// comments gone, and the names it `#define`s.
+    fn settled(source: &str) -> (String, Vec<String>) {
+        let mut defined: Vec<String> = Vec::new();
+        let mut out = String::new();
+        // For each `#if` open: whether this part is in, and whether one of
+        // its parts was already.
+        let mut open: Vec<(bool, bool)> = Vec::new();
+        for line in source.lines() {
+            let line = line.split("//").next().unwrap();
+            let Some(rule) = line.trim().strip_prefix('#') else {
+                if open.iter().all(|o| o.0) {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+                continue;
+            };
+            let (word, rest) = rule.split_once(' ').unwrap_or((rule, ""));
+            let has = |name: &str| defined.iter().any(|d| d == name.trim());
+            // `defined(A) && !defined(B) || ...`
+            let holds = |rest: &str| {
+                rest.split("||").any(|any| {
+                    any.split("&&").all(|one| {
+                        let one = one.trim();
+                        let name = one.trim_start_matches('!');
+                        let name = name.strip_prefix("defined(").expect(one);
+                        has(name.trim_end_matches(')')) != one.starts_with('!')
+                    })
+                })
+            };
+            match word {
+                "define" if open.iter().all(|o| o.0) => {
+                    let name = rest.split([' ', '(']).next().unwrap();
+                    defined.push(name.to_string());
+                    // (What it stands for is looked at too.)
+                    let rest = &rest[name.len()..];
+                    let value = if rest.starts_with('(') {
+                        rest.split_once(')').map_or("", |r| r.1)
+                    } else {
+                        rest
+                    };
+                    out.push_str(value);
+                    out.push('\n');
+                }
+                "define" => {}
+                "ifdef" => open.push((has(rest), has(rest))),
+                "ifndef" => open.push((!has(rest), !has(rest))),
+                "if" => open.push((holds(rest), holds(rest))),
+                "elif" => {
+                    let last = open.last_mut().unwrap();
+                    let now = !last.1 && holds(rest);
+                    *last = (now, last.1 || now);
+                }
+                "else" => {
+                    let last = open.last_mut().unwrap();
+                    *last = (!last.1, true);
+                }
+                "endif" => {
+                    open.pop().unwrap();
+                }
+                _ => panic!("#{word}"),
+            }
+        }
+        assert!(open.is_empty());
+        (out, defined)
+    }
+
+    /// The functions a shader calls and the `u_`, `v_` and other such names
+    /// it reads that it has not declared by then.
+    fn undeclared(source: &str) -> Vec<String> {
+        const BUILT_IN: &str = "abs acos all any asin atan bvec2 bvec3 ceil clamp cos cross dFdx \
+            dFdy degrees determinant distance dot equal exp exp2 float floor for fract fwidth \
+            greaterThan greaterThanEqual if int inverse inversesqrt isnan ivec2 ivec3 ivec4 length \
+            lessThan lessThanEqual log log2 mat2 mat3 mat4 max min mix mod normalize not pow \
+            radians reflect refract return round sign sin smoothstep sqrt step tan texelFetch \
+            texture textureGrad textureLod textureSize transpose trunc uint uvec2 uvec3 uvec4 vec2 \
+            vec3 vec4 while switch bool else layout";
+        let (text, defined) = settled(source);
+        let mut known: std::collections::HashSet<String> =
+            BUILT_IN.split_whitespace().map(String::from).collect();
+        known.extend(defined);
+        let mut words: Vec<&str> = Vec::new();
+        let mut rest = text.as_str();
+        while let Some(c) = rest.chars().next() {
+            let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            let n = match word(c) {
+                true => rest.find(|c| !word(c)).unwrap_or(rest.len()),
+                false => c.len_utf8(),
+            };
+            if !c.is_whitespace() {
+                words.push(&rest[..n]);
+            }
+            rest = &rest[n..];
+        }
+        let name = |w: &str| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+        let (mut missing, mut depth, mut declaring) = (Vec::new(), 0, false);
+        for i in 0..words.len() {
+            let w = words[i];
+            match w {
+                "{" => depth += 1,
+                "}" => depth -= 1,
+                ";" => declaring = false,
+                "uniform" | "in" | "out" if depth == 0 => declaring = true,
+                _ => {}
+            }
+            // (`a.xy(` never happens, and `.x` is no name of its own.)
+            if !name(w) || i == 0 || words[i - 1] == "." {
+                continue;
+            }
+            let called = words.get(i + 1) == Some(&"(");
+            let after_type = name(words[i - 1]) && !["return", "else"].contains(&words[i - 1]);
+            if called && depth == 0 && after_type || declaring || !called && after_type {
+                known.insert(w.to_string());
+                continue;
+            }
+            let shared = ["u_", "v_", "i_", "a_", "t_"]
+                .iter()
+                .any(|p| w.starts_with(p));
+            if (called || shared) && !known.contains(w) && !missing.contains(&w.to_string()) {
+                missing.push(w.to_string());
+            }
+        }
+        missing
+    }
+
+    /// A part of the shared shaders missing from a scenery's programs fails
+    /// here, not on the rider's screen (which would fall back to the simple
+    /// view).
+    #[test]
+    fn every_scenery_has_the_parts_its_shaders_use() {
+        assert_eq!(
+            undeclared(
+                "#define ON\nuniform float u_a;\nfloat f(float x) { return x * u_a; }\n\
+                 #ifdef ON\nvoid main() { float b = g(f(u_b)); }\n#else\nh();\n#endif\n"
+            ),
+            ["g", "u_b"]
+        );
+        for world in [
+            World::Usual,
+            World::Otherworld,
+            World::Japan,
+            World::Lakeside,
+        ] {
+            for p in programs(world) {
+                for (stage, text) in [("vertex", &p.vs), ("fragment", &p.fs)] {
+                    let missing = undeclared(text);
+                    assert!(
+                        missing.is_empty(),
+                        "{world:?} {} {stage}: {missing:?}",
+                        p.name
+                    );
+                }
+                // What one stage reads, the one before hands on.
+                let (vs, _) = settled(&p.vs);
+                let (fs, _) = settled(&p.fs);
+                for line in fs.lines().map(|l| l.trim().trim_start_matches("flat ")) {
+                    let Some(carried) = line.strip_prefix("in ") else {
+                        continue;
+                    };
+                    assert!(
+                        vs.contains(&format!("out {carried}")),
+                        "{world:?} {}: nothing sets {carried}",
+                        p.name
+                    );
+                }
+            }
+        }
+    }
+
+    /// A scenery only builds the programs that are really its own.
+    #[test]
+    fn sceneries_share_the_programs_they_can() {
+        let own = |w| -> Vec<&str> { own_programs(w).iter().map(|p| p.name).collect() };
+        assert!(own(World::Usual).is_empty());
+        assert_eq!(
+            own(World::Japan),
+            [
+                "terrain",
+                "terrain_far",
+                "road",
+                "object",
+                "object_fade",
+                "card",
+                "grass",
+                "grass_tufts",
+                "water",
+                "mountain",
+                "sh_object",
+                "petals"
+            ]
+        );
+        assert_eq!(own(World::Japan), own(World::Lakeside));
+        assert_eq!(
+            own(World::Otherworld),
+            [
+                "sky",
+                "terrain",
+                "terrain_far",
+                "road",
+                "object",
+                "object_fade",
+                "card",
+                "grass",
+                "grass_tufts",
+                "water",
+                "mountain",
+                "figure",
+                "spores",
+                "veil"
+            ]
+        );
     }
 
     #[test]
