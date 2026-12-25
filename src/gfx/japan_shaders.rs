@@ -217,9 +217,7 @@ vec2 spray_place(float mat, vec3 col, float tree, float size) {
 // read at one point, a corner slipping in and out of a twig's shadow in the
 // wind would switch the light of its whole side of the card. From a little
 // nearer the sun, so that its own card is never what shades it.
-#ifdef LAKESIDE
 uniform float u_mirroring;  // 1 while the lake's mirror is drawn
-#endif
 float soft_shadow(vec3 p, vec3 n) {
     if (u_sm.x <= 0.0) return 1.0;
     float k = 1.0 + 2.0 * (1.0 - clamp(dot(n, u_sun), 0.0, 1.0));
@@ -234,13 +232,9 @@ float soft_shadow(vec3 p, vec3 n) {
     if (far >= 1.0 && out_ >= 1.0) return 1.0;
     float near_sum = 0.0;
     float far_sum = 0.0;
-#ifdef LAKESIDE
     // Fewer looks where they can't be told apart: in the coarse far map, and
     // in the lake's mirror.
     int looks = far >= 1.0 || u_mirroring > 0.5 ? 4 : 12;
-#else
-    const int looks = 12;
-#endif
     for (int i = 0; i < looks; i++) {
         float t = float(i) * 2.39996;
         float r = 0.65 * sqrt((float(i) + 0.5) / float(looks));

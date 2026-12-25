@@ -4665,7 +4665,7 @@ impl GlState {
         let mut card: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut shadow_card: [Vec<f32>; TREE_COUNT] = Default::default();
         // By a still lake, what its mirror shows of them.
-        let by_lake = f.world == World::Lakeside;
+        let by_lake = f.world.still_lake();
         let mut mirrored: [[Vec<f32>; 2]; TREE_COUNT] = Default::default();
         let mut shadow_mesh: [Vec<f32>; TREE_COUNT] = Default::default();
         // Whether something of radius `r` at `p` is in view (or partly).
@@ -5972,7 +5972,7 @@ impl GlState {
 
             // Only the trees the lake can show, all but the nearest as cards
             // (softened by the water, they look the same).
-            let chosen = f.world == World::Lakeside && self.has_cards();
+            let chosen = self.has_cards();
             if chosen {
                 self.turn_to_mirrored(gl, true);
             }
