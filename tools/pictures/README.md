@@ -18,10 +18,12 @@ It needs Python's Pillow, and Xvfb where there is no screen. While it
 runs, leave the app's window open; it closes by itself.
 
 On GitHub it runs for every pull request that changes the 3D world ("Scenery
-pictures", on Linux only, beside the tests; about half an hour). The run's summary lists what looks different and
-links to the page. It fails only when the detailed 3D view does, for riders
-would then get the simple one. A picture that changed is not a failure:
-look at the page, and see whether it is what the change was meant to do.
+pictures", on Linux only, beside the tests), the sceneries shared out over
+six machines (`--share 2/6` takes the second share of six). The run's
+summary lists what looks different and links to the page. It fails only when
+the detailed 3D view does, for riders would then get the simple one. A
+picture that changed is not a failure: look at the page, and see whether it
+is what the change was meant to do.
 
 ## What is pictured
 

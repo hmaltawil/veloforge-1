@@ -72,6 +72,5 @@ echo "Taking yours"
 take after
 
 args=(--about "Before: $(git log -1 --format='%h %s' "$before"). After: $(git log -1 --format='%h %s')")
-[ -z "${GITHUB_STEP_SUMMARY:-}" ] || args+=(--markdown "$GITHUB_STEP_SUMMARY")
 python3 "$root/tools/pictures/compare.py" "$out/before" "$out/after" "$out/report.html" "${args[@]}"
 echo "The page: $out/report.html"

@@ -44,8 +44,9 @@ struct Shot {
 
 /// The pictures to take: all along one built-in route of each scenery by
 /// day, some at sunset and at night, and one in the rain; or the same along
-/// the route `only`.
-fn shots(routes: &[Route], only: Option<usize>) -> Vec<Shot> {
+/// the route `only`. Of the sceneries, those of `share` (which, out of how
+/// many): several computers can take one share each.
+fn shots(routes: &[Route], only: Option<usize>, share: (usize, usize)) -> Vec<Shot> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for (i, r) in routes.iter().enumerate() {
@@ -53,6 +54,9 @@ fn shots(routes: &[Route], only: Option<usize>) -> Vec<Shot> {
             Some(o) if o != i => continue,
             None if seen.contains(&r.scenery) => continue,
             _ => seen.push(r.scenery),
+        }
+        if (seen.len() - 1) % share.1 != share.0 {
+            continue;
         }
         let spots = ((r.length - FIRST) / APART).ceil().max(1.0) as usize;
         for k in 0..spots {
@@ -97,6 +101,13 @@ pub(super) struct Pictures {
     restless: Vec<String>,
 }
 
+/// The share `text` names, as in `2/6` (the second of six), counted from 0.
+fn share(text: &str) -> Option<(usize, usize)> {
+    let (which, of) = text.split_once('/')?;
+    let (which, of): (usize, usize) = (which.parse().ok()?, of.parse().ok()?);
+    (1..=of).contains(&which).then(|| (which - 1, of))
+}
+
 /// Whether the app was started to take pictures.
 pub fn wanted() -> bool {
     std::env::args().any(|a| a == "--pictures")
@@ -124,7 +135,8 @@ fn give_up(why: &str) -> ! {
 
 impl App {
     /// Get ready to take pictures into the folder named after `--pictures`,
-    /// all of them or only those along the route `only`.
+    /// all of them, only those along the route `only`, or the share of the
+    /// sceneries named after `--share`.
     pub(super) fn start_pictures(&mut self, args: &[String], only: Option<usize>) {
         let folder = args
             .iter()
@@ -140,6 +152,18 @@ impl App {
         if !self.gpu_capable {
             give_up("the detailed 3D view does not run here");
         }
+        let share = match args.iter().position(|a| a == "--share") {
+            None => (0, 1),
+            Some(i) => match args.get(i + 1).and_then(|t| share(t)) {
+                Some(s) => s,
+                None => give_up("--share takes one like 2/6: the second of six"),
+            },
+        };
+        let shots = shots(&self.routes, only, share);
+        if shots.is_empty() {
+            println!("No pictures in this share.");
+            std::process::exit(0);
+        }
         let s = &mut self.store.settings;
         s.view_3d = true;
         s.gpu_3d = true;
@@ -152,7 +176,7 @@ impl App {
         self.tab = Tab::Ride;
         self.pictures = Some(Pictures {
             folder,
-            shots: shots(&self.routes, only),
+            shots,
             now: 0,
             since: Instant::now(),
             last: None,
@@ -328,7 +352,7 @@ mod tests {
     #[test]
     fn every_scenery_is_pictured_at_every_time_of_day() {
         let routes = route::builtin();
-        let all = shots(&routes, None);
+        let all = shots(&routes, None, (0, 1));
         for scenery in routes.iter().map(|r| r.scenery) {
             let of: Vec<&Shot> = all
                 .iter()
@@ -355,10 +379,27 @@ mod tests {
     }
 
     #[test]
+    fn the_shares_are_all_the_pictures_once() {
+        let routes = route::builtin();
+        for of in [2, 6, 9] {
+            let mut together: Vec<Shot> = (1..=of)
+                .flat_map(|k| shots(&routes, None, share(&format!("{k}/{of}")).unwrap()))
+                .collect();
+            together.sort_by(|a, b| a.name.cmp(&b.name));
+            let mut all = shots(&routes, None, (0, 1));
+            all.sort_by(|a, b| a.name.cmp(&b.name));
+            assert_eq!(together, all, "{of} shares");
+        }
+        for wrong in ["0/6", "7/6", "1/0", "2", "a/b", ""] {
+            assert_eq!(share(wrong), None, "{wrong:?}");
+        }
+    }
+
+    #[test]
     fn one_route_can_be_pictured_alone() {
         let routes = route::builtin();
         for i in 0..routes.len() {
-            let some = shots(&routes, Some(i));
+            let some = shots(&routes, Some(i), (0, 1));
             assert!(some.len() >= 4, "{}: {}", routes[i].name, some.len());
             assert!(some.iter().all(|s| s.route == i));
         }
