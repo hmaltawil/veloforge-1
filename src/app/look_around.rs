@@ -2,6 +2,7 @@
 //! with the ride paused meanwhile, its keys, and the panels that say where
 //! it is.
 
+use super::debug_keys::{Do, Keys};
 use super::*;
 use crate::gfx::Glass;
 use crate::look::{Flight, Look, Wish};
@@ -21,17 +22,18 @@ pub(super) struct LookAround {
 
 /// How far one press moves along the road (metres).
 const JUMP: f64 = 250.0;
+/// How far one press moves the rider along it.
+const NUDGE: f64 = 50.0;
+/// How near the camera may be to the spot the rider is brought to: nearer,
+/// they are put as far ahead of it as `IN_VIEW`.
+const TOO_NEAR: f64 = 5.0;
+const IN_VIEW: f64 = 8.0;
 /// How far dragging turns the camera (radians a point).
 const DRAG: f64 = 0.0035;
 
 const MARGIN: f32 = 14.0;
 const PAD: f32 = 14.0;
 const PLACE: Vec2 = Vec2::new(280.0, 141.0);
-const KEYS: &str = "Drag or arrow keys: look  ·  W A S D: fly  ·  E / Q: up / down  ·  \
-                    Shift: faster  ·  + / -: speed  ·  ] / [ or Page Up / Down: along the road  ·  \
-                    T: time of day  ·  Space: ride on / pause  ·  P: report this spot (picture and place)  ·  \
-                    H: hide these  ·  B: debugging menu  ·  L: back to the rider";
-
 impl App {
     /// Whether the detailed 3D world is what the ride screen shows.
     pub(super) fn detailed_3d(&self) -> bool {
@@ -101,6 +103,7 @@ impl App {
     /// dialog is open, nothing is being typed).
     pub(super) fn look_keys(&mut self, ctx: &egui::Context, listen: bool) {
         use egui::Key;
+        let keys = &self.debug.keys;
         let Some(l) = &mut self.looking else {
             return;
         };
@@ -108,10 +111,11 @@ impl App {
         if !listen {
             return;
         }
-        let pressed = |keys: &[Key]| {
+        let pressed = |what: Do| {
             ctx.input_mut(|i| {
                 // With Shift too: it is held to fly faster.
-                keys.iter()
+                keys.of(what)
+                    .iter()
                     .map(|&k| {
                         i.count_and_consume_key(egui::Modifiers::NONE, k)
                             + i.count_and_consume_key(egui::Modifiers::SHIFT, k)
@@ -120,50 +124,72 @@ impl App {
             })
         };
         l.wish = ctx.input(|i| {
-            let held = |keys: &[Key]| f64::from(u8::from(keys.iter().any(|&k| i.key_down(k))));
+            let held = |what: Do| f64::from(u8::from(keys.of(what).iter().any(|&k| i.key_down(k))));
             // Ctrl+C and the like are not for flying.
             if i.modifiers.command || i.modifiers.alt {
                 return Wish::default();
             }
             Wish {
-                ahead: held(&[Key::W]) - held(&[Key::S]),
-                right: held(&[Key::D]) - held(&[Key::A]),
-                up: held(&[Key::E]) - held(&[Key::Q]),
-                turn: held(&[Key::ArrowRight]) - held(&[Key::ArrowLeft]),
-                tilt: held(&[Key::ArrowUp]) - held(&[Key::ArrowDown]),
+                ahead: held(Do::Ahead) - held(Do::Back),
+                right: held(Do::Right) - held(Do::Left),
+                up: held(Do::Up) - held(Do::Down),
+                turn: held(Do::TurnRight) - held(Do::TurnLeft),
+                tilt: held(Do::LookUp) - held(Do::LookDown),
                 hurry: i.modifiers.shift,
             }
         });
-        let faster = pressed(&[Key::Plus, Key::Equals]) - pressed(&[Key::Minus]);
-        l.flight.change_speed(faster);
-        let jumps = pressed(&[Key::CloseBracket, Key::PageUp])
-            - pressed(&[Key::OpenBracket, Key::PageDown]);
+        l.flight
+            .change_speed(pressed(Do::Faster) - pressed(Do::Slower));
+        let jumps = pressed(Do::RoadOn) - pressed(Do::RoadBack);
+        let nudges = pressed(Do::RiderOn) - pressed(Do::RiderBack);
+        let bring = pressed(Do::BringRider) > 0;
+        let to_rider = pressed(Do::ToRider) > 0;
+        let hide = pressed(Do::Hide) % 2 == 1;
+        let report = pressed(Do::Report) > 0;
+        let time = pressed(Do::Time) > 0;
+        let ride_on = pressed(Do::Ride) % 2 == 1;
+        // L and Esc, and C as it changes the camera while you ride.
+        let leave = ctx.input_mut(|i| {
+            [Key::L, Key::Escape, Key::C]
+                .into_iter()
+                .any(|k| !keys.uses(k) && i.consume_key(egui::Modifiers::NONE, k))
+        });
         if jumps != 0 {
             self.look_along(JUMP * jumps as f64);
         }
-        if pressed(&[Key::H]) % 2 == 1 {
+        if nudges != 0 {
+            let d = self.ride.route_pos() + NUDGE * nudges as f64;
+            self.move_rider(d);
+        }
+        if bring {
+            self.bring_rider();
+        }
+        if to_rider {
+            self.look_at_rider();
+        }
+        if hide {
             if let Some(l) = &mut self.looking {
                 l.bare = !l.bare;
             }
         }
-        if pressed(&[Key::P]) > 0 {
+        if report {
             self.report_spot(ctx);
         }
-        if pressed(&[Key::T]) > 0 {
+        if time {
             let s = &mut self.store.settings;
             let all = TimeOfDay::ALL;
             let i = all.iter().position(|&t| t == s.time_of_day).unwrap_or(0);
             s.time_of_day = all[(i + 1) % all.len()];
             self.mark_dirty();
         }
-        if pressed(&[Key::Space]) % 2 == 1 {
+        if ride_on {
             // The rider rides on, or waits, as you say from now on.
             if let Some(l) = &mut self.looking {
                 l.paused = false;
             }
             self.ride_action(crate::remote::Action::Toggle);
         }
-        if pressed(&[Key::L, Key::Escape, Key::C]) > 0 {
+        if leave {
             self.stop_looking();
         }
     }
@@ -174,6 +200,49 @@ impl App {
             let gpu = &self.gpu;
             let route = &self.routes[self.route_idx];
             l.flight.along(route, by, |x, z| gpu.ground(x, z));
+            l.flight.on_lap_of(route, self.ride.route_pos());
+        }
+    }
+
+    /// Whether the rider may be put elsewhere: not in a real ride, whose
+    /// track is kept.
+    pub(super) fn rider_moves(&self) -> bool {
+        !self.ride_active() || self.practice()
+    }
+
+    /// Put the rider at `d` along the route.
+    pub(super) fn move_rider(&mut self, d: f64) {
+        if !self.rider_moves() {
+            self.notify("The rider stays where they are in a real ride, which is recorded");
+            return;
+        }
+        self.ride.move_to(&self.routes[self.route_idx], d);
+        self.seg_tracker.reset();
+    }
+
+    /// Bring the rider to the road beside the free camera, in its view if
+    /// it is on the road itself.
+    pub(super) fn bring_rider(&mut self) {
+        let Some(look) = self.look() else {
+            return;
+        };
+        let route = &self.routes[self.route_idx];
+        let (aside, up) = look.beside_road(route);
+        let mut d = look.d;
+        if aside.hypot(up) < TOO_NEAR {
+            let facing = (look.yaw - route.at(d).heading).cos();
+            d += IN_VIEW.copysign(facing);
+        }
+        self.move_rider(d);
+    }
+
+    /// Fly the free camera to just behind the rider.
+    pub(super) fn look_at_rider(&mut self) {
+        let d = self.ride.route_pos();
+        let route = &self.routes[self.route_idx];
+        let (eye, target) = crate::world::Camera::Chase.rig(route, d, crate::world::LANE);
+        if let Some(l) = &mut self.looking {
+            l.flight.go(Look::at(route, eye, target, d));
         }
     }
 
@@ -241,7 +310,7 @@ impl App {
         if self.taking_spot() {
             return vec![(place, 14.0)];
         }
-        let keys = keys_text(painter, view).size() + Vec2::new(2.0 * PAD, 18.0);
+        let keys = keys_text(painter, view, &self.debug.keys).size() + Vec2::new(2.0 * PAD, 18.0);
         let keys = Rect::from_min_size(
             Pos2::new(
                 view.center().x - keys.x / 2.0,
@@ -320,14 +389,45 @@ impl App {
         let Some((keys, _)) = panels.get(1) else {
             return;
         };
-        let text = keys_text(painter, view);
+        let text = keys_text(painter, view, &self.debug.keys);
         painter.galley(keys.min + Vec2::new(PAD, 9.0), text, theme::TEXT);
     }
 }
 
-fn keys_text(painter: &egui::Painter, view: Rect) -> std::sync::Arc<egui::Galley> {
+fn keys_text(painter: &egui::Painter, view: Rect, keys: &Keys) -> std::sync::Arc<egui::Galley> {
+    let k = |what: Do| keys.words(what);
+    let line = [
+        format!(
+            "Drag or {} / {} / {} / {}: look",
+            k(Do::TurnLeft),
+            k(Do::TurnRight),
+            k(Do::LookUp),
+            k(Do::LookDown)
+        ),
+        format!(
+            "{} / {} / {} / {}: fly",
+            k(Do::Ahead),
+            k(Do::Left),
+            k(Do::Back),
+            k(Do::Right)
+        ),
+        format!("{} / {}: up / down", k(Do::Up), k(Do::Down)),
+        "Shift: faster".into(),
+        format!("{} / {}: speed", k(Do::Faster), k(Do::Slower)),
+        format!("{} / {}: along the road", k(Do::RoadOn), k(Do::RoadBack)),
+        format!("{}: bring the rider here", k(Do::BringRider)),
+        format!("{}: go to the rider", k(Do::ToRider)),
+        format!("{} / {}: move the rider", k(Do::RiderBack), k(Do::RiderOn)),
+        format!("{}: ride on / pause", k(Do::Ride)),
+        format!("{}: time of day", k(Do::Time)),
+        format!("{}: report this spot", k(Do::Report)),
+        format!("{}: hide these", k(Do::Hide)),
+        "B: debugging menu, where the keys can be changed".into(),
+        "L: leave".into(),
+    ]
+    .join("  ·  ");
     painter.layout(
-        KEYS.to_string(),
+        line,
         theme::regular(12.5),
         theme::TEXT,
         (view.width() - 2.0 * (MARGIN + PAD)).min(900.0),

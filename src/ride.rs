@@ -3,7 +3,7 @@
 
 use crate::devices::Control;
 use crate::gears;
-use crate::route::Route;
+use crate::route::{Route, Shape};
 use crate::workout::{self, Segment, Workout};
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -686,6 +686,22 @@ impl Ride {
     /// Position along the route (where the ride began plus distance ridden).
     pub fn route_pos(&self) -> f64 {
         self.start_pos + self.distance
+    }
+
+    /// Put the rider at `d` along the route: nothing is ridden or climbed on
+    /// the way there. On a loop the lap ridden stays the same.
+    pub fn move_to(&mut self, route: &Route, d: f64) {
+        let d = match route.shape() {
+            Shape::PointToPoint => d.clamp(START_OFFSET, route.length.max(START_OFFSET)),
+            Shape::Loop => {
+                let lap = (self.route_pos() / route.length).floor();
+                lap * route.length + route.along(d)
+            }
+        };
+        self.start_pos = d - self.distance;
+        if self.last_ele.is_some() {
+            self.last_ele = Some(route.at(d).ele);
+        }
     }
 
     /// The companion's distance ridden, in metres.
@@ -1542,6 +1558,22 @@ mod tests {
         let ride = ridden_from(r, None, 30);
         assert_eq!(ride.start_pos, START_OFFSET);
         assert!((ride.route_pos() - (ride.distance + 12.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_rider_put_elsewhere_has_not_ridden_there() {
+        let r = climb();
+        let mut ride = ridden_from(&r, None, 10);
+        let (ridden, climbed) = (ride.distance, ride.ascent);
+        ride.move_to(&r, r.length * 0.75);
+        assert!((r.along(ride.route_pos()) - r.length * 0.75).abs() < 1e-6);
+        assert_eq!((ride.distance, ride.ascent), (ridden, climbed));
+        assert_eq!(ride.last_ele, Some(r.at(r.length * 0.75).ele));
+        // On a loop, past the line either way is round it, on the same lap.
+        let r = &route::builtin()[0];
+        let mut ride = ridden_from(r, Some(2.0 * r.length + 20.0), 1);
+        ride.move_to(r, 2.0 * r.length - 30.0);
+        assert!((ride.route_pos() - (3.0 * r.length - 30.0)).abs() < 1e-6);
     }
 
     #[test]

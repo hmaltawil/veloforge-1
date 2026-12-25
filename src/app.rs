@@ -27,6 +27,7 @@ use std::time::Instant;
 
 mod bench;
 mod calendar_screen;
+mod debug_keys;
 mod debug_menu;
 mod devices_screen;
 mod history_find;
@@ -420,6 +421,7 @@ impl App {
 
         let paths = Paths::new();
         let lock = paths.lock();
+        let debug_keys = debug_keys::Keys::load(&paths.data);
         let ours = matches!(lock, crate::store::Lock::Ours(_));
         let loaded = Store::load(&paths.state_file(), &paths.backups());
         let mut store = loaded.store;
@@ -553,7 +555,7 @@ impl App {
             frame_marks: (None, None),
             frame_rate: Default::default(),
             looking: None,
-            debug: Default::default(),
+            debug: debug_menu::DebugMenu::new(debug_keys),
             still: std::env::var("VELOFORGE_STILL")
                 .ok()
                 .and_then(|v| v.parse().ok()),
@@ -1596,6 +1598,7 @@ impl App {
 
         // Keyboard shortcuts while riding (not behind a dialog: Space there
         // would start a ride nobody can see).
+        self.change_key(&ctx);
         let riding =
             self.tab == Tab::Ride && !self.dialog_open() && !ctx.egui_wants_keyboard_input();
         if riding && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::B)) {

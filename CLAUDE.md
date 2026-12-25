@@ -69,6 +69,10 @@ is made on a branch of its own from `main`.
 - **B** opens the menu, `src/app/debug_menu.rs`; what it asks of the picture
   is `gfx::Debug` (`src/gfx/debug.rs`): parts left out, wires, distances, and
   the flicker finder (surfaces within a few depth steps of each other).
+- The camera's keys can be changed in the menu (`src/app/debug_keys.rs`, saved
+  as `debug-keys.json` in the data folder). **R** brings the rider to the
+  camera, **G** flies to the rider, `,` and `.` move them (`Ride::move_to`;
+  not in a real ride).
 - **P** reports a spot: a picture in `Pictures/VeloForge` (its place written
   in it) and the place copied as `--route … --look east,up,north,facing,tilt`.
   Opening the app with those arguments shows the same spot, under Xvfb too.

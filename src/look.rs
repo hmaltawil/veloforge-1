@@ -209,6 +209,21 @@ impl Flight {
         self.settle(route, ground);
     }
 
+    /// Straight to `look`.
+    pub fn go(&mut self, look: Look) {
+        self.look = look;
+        self.velocity = [0.0; 3];
+    }
+
+    /// On a loop, count the road from the lap of `d` (where the rider is),
+    /// once it is more than a lap away: the road's pattern is worked out
+    /// from the distance, and breaks up when that grows without end.
+    pub fn on_lap_of(&mut self, route: &Route, d: f64) {
+        if route.shape() == Shape::Loop && (self.look.d - d).abs() > route.length {
+            self.look.d -= ((self.look.d - d) / route.length).round() * route.length;
+        }
+    }
+
     /// To the middle of the road beside it, at a rider's height, looking
     /// along it.
     pub fn onto_road(&mut self, route: &Route) {
@@ -395,6 +410,18 @@ mod tests {
             let want = beside(&r, 950.0, 5.0, 3.0);
             let off = (f.look.eye[0] - want[0]).hypot(f.look.eye[2] - want[2]);
             assert!(off < 1.5, "{}: {off:.1} m off", r.name);
+        }
+    }
+    #[test]
+    fn round_and_round_a_loop_it_stays_near_the_riders_lap() {
+        let r = &crate::route::builtin()[0];
+        let eye = beside(r, 700.0, 5.0, 3.0);
+        let mut f = Flight::new(Look::at(r, eye, [0.0; 3], 700.0));
+        let rider = 5.0 * r.length + 40.0;
+        for _ in 0..200 {
+            f.along(r, r.length - 1.0, flat);
+            f.on_lap_of(r, rider);
+            assert!((f.look.d - rider).abs() <= r.length);
         }
     }
 }

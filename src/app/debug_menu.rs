@@ -3,6 +3,7 @@
 //! of the picture to leave out, the flicker finder, distances, and what each
 //! part costs the graphics card. Kept on its own branch: not for a release.
 
+use super::debug_keys::{cap, Do, Keys};
 use super::*;
 use crate::gfx;
 
@@ -19,8 +20,21 @@ pub(super) struct DebugMenu {
     pub(super) open: bool,
     /// The world's clock stands still: wind, water, clouds and boats.
     pub(super) frozen: bool,
+    /// What each key does while the camera flies, and what the next key
+    /// pressed is to do.
+    pub(super) keys: Keys,
+    pub(super) changing: Option<Do>,
     /// A picture being taken of the spot these words name, since then.
     spot: Option<Spot>,
+}
+
+impl DebugMenu {
+    pub(super) fn new(keys: Keys) -> DebugMenu {
+        DebugMenu {
+            keys,
+            ..Default::default()
+        }
+    }
 }
 
 impl App {
@@ -28,6 +42,7 @@ impl App {
         let taking = self.taking_spot();
         self.save_spot(ctx);
         if !self.debug.open || self.tab != Tab::Ride || taking {
+            self.debug.changing = None;
             return;
         }
         let mut open = true;
@@ -51,6 +66,8 @@ impl App {
                 self.debug_sky(ui);
                 ui.separator();
                 self.debug_distances(ui);
+                ui.separator();
+                self.debug_keys(ui);
             });
         self.debug.open = open;
     }
@@ -72,18 +89,17 @@ impl App {
             return;
         };
         // Along the course; the camera keeps its place beside the road.
-        let at = route.along(look.d) / 1000.0;
-        let mut km = at;
-        let end = route.length / 1000.0;
-        let slider = egui::Slider::new(&mut km, 0.0..=end)
-            .fixed_decimals(2)
-            .suffix(" km");
-        // (The slider rounds what it shows: that alone moves nothing.)
-        if ui.add(slider).changed() && (km - at).abs() > 0.006 {
-            self.look_along((km - at) * 1000.0);
+        if let Some(by) = along_slider(ui, route, look.d, "camera") {
+            self.look_along(by);
         }
         ui.horizontal(|ui| {
-            if ui.button("Report this spot (P)").clicked() {
+            if ui
+                .button(format!(
+                    "Report this spot ({})",
+                    self.debug.keys.words(Do::Report)
+                ))
+                .clicked()
+            {
                 self.report_spot(ui.ctx());
             }
             if ui.button("Onto the road").clicked() {
@@ -99,6 +115,111 @@ impl App {
                 // The menu keeps its height as things come and go.
                 None => ui.label(""),
             };
+        }
+        ui.separator();
+        self.debug_rider(ui);
+    }
+
+    /// Where the rider is, and moving them.
+    fn debug_rider(&mut self, ui: &mut egui::Ui) {
+        ui.strong("Rider");
+        let can = self.rider_moves();
+        ui.add_enabled_ui(can, |ui| {
+            let d = self.ride.route_pos();
+            let route = &self.routes[self.route_idx];
+            if let Some(by) = along_slider(ui, route, d, "rider") {
+                self.move_rider(d + by);
+            }
+        });
+        ui.horizontal(|ui| {
+            let keys = &self.debug.keys;
+            let bring = format!("Bring here ({})", keys.words(Do::BringRider));
+            let go = format!("Go to them ({})", keys.words(Do::ToRider));
+            if ui.add_enabled(can, egui::Button::new(bring)).clicked() {
+                self.bring_rider();
+            }
+            if ui.button(go).clicked() {
+                self.look_at_rider();
+            }
+        });
+        if !can {
+            ui.weak("They stay where they are in a real ride, which is recorded.");
+        }
+    }
+
+    /// The free camera's keys, to change.
+    fn debug_keys(&mut self, ui: &mut egui::Ui) {
+        ui.strong("Keys");
+        ui.weak("Press one, then the key you want for it (Esc: as it was).");
+        let mut want = self.debug.changing;
+        egui::Grid::new("debug-keys").num_columns(2).show(ui, |ui| {
+            for (what, label) in Keys::all() {
+                ui.label(label);
+                let waits = self.debug.changing == Some(what);
+                let text = if waits {
+                    "press a key…".to_string()
+                } else {
+                    self.debug.keys.words(what)
+                };
+                let button = egui::Button::selectable(waits, text)
+                    .frame_when_inactive(true)
+                    .min_size(Vec2::new(110.0, 0.0));
+                if ui.add(button).clicked() {
+                    want = if waits { None } else { Some(what) };
+                }
+                ui.end_row();
+            }
+        });
+        self.debug.changing = want;
+        ui.weak("L (camera), B (this menu) and Shift (fly faster) stay as they are.");
+        let usual = self.debug.keys == Keys::default();
+        if ui
+            .add_enabled(!usual, egui::Button::new("Usual keys"))
+            .clicked()
+        {
+            self.debug.keys = Keys::default();
+            self.debug.changing = None;
+            self.save_keys();
+        }
+    }
+
+    /// The key pressed for what the menu waits to change, before anything
+    /// else hears of it.
+    pub(super) fn change_key(&mut self, ctx: &egui::Context) {
+        let Some(what) = self.debug.changing else {
+            return;
+        };
+        let mut key = None;
+        ctx.input_mut(|i| {
+            i.events.retain(|e| match e {
+                egui::Event::Key {
+                    key: k, pressed, ..
+                } => {
+                    if *pressed && key.is_none() {
+                        key = Some(*k);
+                    }
+                    false
+                }
+                _ => true,
+            })
+        });
+        let Some(key) = key else {
+            return;
+        };
+        self.debug.changing = None;
+        if key == egui::Key::Escape {
+            return;
+        }
+        if self.debug.keys.set(what, key) {
+            self.save_keys();
+        } else {
+            self.notify(format!("{} stays as it is: choose another", cap(key)));
+        }
+    }
+
+    fn save_keys(&mut self) {
+        if let Err(e) = self.debug.keys.save(&self.paths.data) {
+            self.notify(format!("Could not save the keys: {e}"));
         }
     }
 
@@ -384,4 +505,21 @@ fn write_png(
     png.write_header()
         .and_then(|mut w| w.write_image_data(&rgb))
         .map_err(|e| e.to_string())
+}
+
+/// A slider along the course for something at `d`: how far to move it, if
+/// it was moved.
+fn along_slider(ui: &mut egui::Ui, route: &Route, d: f64, what: &str) -> Option<f64> {
+    let at = route.along(d) / 1000.0;
+    let mut km = at;
+    // (To the last whole 10 m, which it rounds to, before the end: on a loop
+    // that is its start, and a slider held there would go round again every
+    // frame.)
+    let end = ((route.length - 1.0) / 10.0).floor() / 100.0;
+    let slider = egui::Slider::new(&mut km, 0.0..=end)
+        .fixed_decimals(2)
+        .suffix(" km")
+        .text(what);
+    // (The slider rounds what it shows: that alone moves nothing.)
+    (ui.add(slider).changed() && (km - at).abs() > 0.006).then_some((km - at) * 1000.0)
 }
