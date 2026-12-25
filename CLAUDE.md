@@ -97,20 +97,19 @@ shadows every other frame, packed colour buffers, cheaper clouds, and
 haze and road detail worked out per corner or once rather than per pixel
 (at 2540x1287).
 
-### Every scenery (MX250, High, 2540x1296, Dec 24-25, 2026)
+### Every scenery (MX250, High, 2540x1296, Dec 25, 2026)
 
-Benched one at a time, by hand, before `--bench all`. Farmland and Japan are
-`main` after all six makeovers; the others are their own branches just
-before merging.
+`--bench all` on `main` after all six makeovers (1.22.0 and after), graphics
+card times in ms. Within half a millisecond of each scenery benched alone.
 
-| Scenery | Stretch | Frames/s | Graphics card ms |
-|---|---|---|---|
-| Farmland and hills | `--route valley-loop` | 51.7 | 14.4 |
-| Lakeside | `--route lakeside --reverse` | 42.4 | 18.7 |
-| Mountains | `--route col-loop` | 52.4 | 14.2 |
-| Coast | `--route island-coast --km 5` | 47.5 | 16.1 |
-| Japan | `--route sakura-lake` | 42.1 | 18.9 |
-| Otherworld | `--route halo-reach --km 0.5` | 46.1 | 16.6 |
+| Scenery | Stretch | Frames/s | Card | Shadows | Trees | Ground | Grass | Sky | Water | Finishing |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Farmland and hills | `--route valley-loop` | 51.6 | 14.5 | 1.2 | 4.8 | 2.7 | 1.9 | 1.0 | 0.0 | 2.8 |
+| Lakeside | `--route lakeside --reverse` | 41.4 | 19.2 | 0.7 | 4.8 | 3.8 | 2.4 | 1.2 | 3.0 | 3.3 |
+| Mountains | `--route col-loop` | 51.9 | 14.3 | 1.0 | 4.1 | 3.2 | 2.2 | 0.9 | 0.0 | 2.8 |
+| Coast | `--route island-coast --km 5` | 46.8 | 16.4 | 0.9 | 5.2 | 3.1 | 1.8 | 1.1 | 1.4 | 2.7 |
+| Japan | `--route sakura-lake` | 41.7 | 19.0 | 0.7 | 4.8 | 4.7 | 2.2 | 0.4 | 3.3 | 2.8 |
+| Otherworld | `--route halo-reach --km 0.5` | 45.7 | 16.8 | 0.6 | 3.0 | 3.3 | 2.5 | 1.7 | 2.9 | 2.8 |
 
 ## What each graphics setting saves (MX250, 2540x1287, Valley Loop)
 
