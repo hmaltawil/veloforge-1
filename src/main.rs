@@ -4,6 +4,7 @@
 mod activity;
 mod app;
 mod awake;
+mod bench_all;
 mod builder;
 mod charts;
 mod crash;
@@ -101,6 +102,15 @@ fn run(attempt: usize) -> eframe::Result {
 
 fn main() -> eframe::Result {
     crash::install();
+    // `--bench all [seconds]`: every scenery in turn, each in a run of its own.
+    match bench_all::asked(&std::env::args().collect::<Vec<_>>()) {
+        Some(Ok(secs)) => std::process::exit(bench_all::run(secs)),
+        Some(Err(why)) => {
+            eprintln!("veloforge: {why}");
+            std::process::exit(2);
+        }
+        None => {}
+    }
     let attempt: usize = std::env::var("VELOFORGE_GL")
         .ok()
         .and_then(|v| v.parse().ok())

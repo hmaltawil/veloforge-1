@@ -42,6 +42,13 @@ benchmark on Valley Loop, printing per-part graphics card times),
 `--bench 60 --counts` (the same ride counting triangles and pixels per
 part instead: the same on any card, so it works under Xvfb too, but the
 counting slows the frames, so take times from a run without it).
+`--bench all` benches every scenery in turn (`src/bench_all.rs`; about 8
+minutes, `--bench all 20` for a quick look) on the stretch of its route
+that is heavy to draw, and prints one table beside the last run with the
+same graphics settings, window size and length. Results are kept in
+`bench-all.json` in the data folder, the full reports in `bench-all.txt`.
+To compare two branches, run it on one, then on the other. The laptop warms
+up as it goes, so compare a scenery with itself, not with the others.
 `--route <id or part of the name>` rides another route (built in, imported
 or random; e.g. `--bench 60 --route alpe --km 5`), with `--demo` or
 `--bench`; a name matching none or several routes stops with the list.
@@ -89,6 +96,21 @@ object meshes, grass worked out once per tuft and none out of view, far
 shadows every other frame, packed colour buffers, cheaper clouds, and
 haze and road detail worked out per corner or once rather than per pixel
 (at 2540x1287).
+
+### Every scenery (MX250, High, 2540x1296, Dec 24-25, 2026)
+
+Benched one at a time, by hand, before `--bench all`. Farmland and Japan are
+`main` after all six makeovers; the others are their own branches just
+before merging.
+
+| Scenery | Stretch | Frames/s | Graphics card ms |
+|---|---|---|---|
+| Farmland and hills | `--route valley-loop` | 51.7 | 14.4 |
+| Lakeside | `--route lakeside --reverse` | 42.4 | 18.7 |
+| Mountains | `--route col-loop` | 52.4 | 14.2 |
+| Coast | `--route island-coast --km 5` | 47.5 | 16.1 |
+| Japan | `--route sakura-lake` | 42.1 | 18.9 |
+| Otherworld | `--route halo-reach --km 0.5` | 46.1 | 16.6 |
 
 ## What each graphics setting saves (MX250, 2540x1287, Valley Loop)
 
