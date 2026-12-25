@@ -4,11 +4,11 @@
 //! from kilometres away, beyond the land window), from the route's seed, so
 //! they stay where they are however it is ridden.
 
-use super::landmarks;
 use super::otherlife as life;
 use super::otherworld as ow;
 use super::riviera;
 use super::terrain::{Near, RouteGeo};
+use super::{lake_houses, lakeside, landmarks};
 use std::f64::consts::TAU;
 
 /// The models, each a number: islands and spires in `SHAPES` shapes, each
@@ -35,7 +35,8 @@ pub const FILM: usize = LAND_SHARDS + 1;
 pub const FALL: usize = FILM + 1;
 pub const JELLY: usize = FALL + 1;
 /// How many of the models are Otherworld's; then come Japan's
-/// (`landmarks.rs`), all solid, and the Coast's (`coast.rs`).
+/// (`landmarks.rs`) and the lake's (`lakeside.rs`, `lake_houses.rs`), all
+/// solid, and the Coast's (`coast.rs`).
 pub const OTHERS: usize = JELLY + 1;
 /// How many of Otherworld's are solid (the rest are drawn see-through,
 /// last).
@@ -52,8 +53,23 @@ pub const LANE_GATE_FAR: usize = OTHERS + 8;
 pub const LANE_HEAD: usize = OTHERS + 9;
 pub const LANE_LAMPS: usize = OTHERS + 10;
 pub const PINE_ISLE_FAR: usize = OTHERS + 11;
+/// Where Japan's end and the Lakeside scenery's (`lakeside.rs`) begin.
+pub const LAKES: usize = OTHERS + 12;
+pub const CASTLE_ISLE: usize = LAKES;
+pub const CASTLE_ISLE_FAR: usize = LAKES + 1;
+pub const WOOD_ISLE: usize = LAKES + 2;
+pub const WOOD_ISLE_FAR: usize = LAKES + 3;
+pub const BOATHOUSE: usize = LAKES + 4;
+pub const LAKE_JETTY: usize = LAKES + 5;
+pub const ROWBOAT: usize = LAKES + 6;
+pub const SAILBOAT: usize = LAKES + 7;
+pub const SWANS: usize = LAKES + 8;
+pub const LILIES: usize = LAKES + 9;
+pub const TIMBER_GATE: usize = LAKES + 10;
+pub const STREET_LAMPS: usize = LAKES + 11;
+pub const SAILBOAT_FAR: usize = LAKES + 12;
 /// Where the Coast's begin: solid but for the last.
-pub const COASTAL: usize = OTHERS + 12;
+pub const COASTAL: usize = LAKES + 13;
 pub const LIGHTHOUSE: usize = COASTAL;
 pub const STACK: usize = LIGHTHOUSE + 1;
 pub const SEA_ARCH: usize = STACK + SHAPES;
@@ -110,6 +126,19 @@ pub fn model(k: usize) -> super::mesh::Mesh {
         LANE_HEAD => landmarks::lane_head(),
         LANE_LAMPS => landmarks::lane_lamps(),
         CASTLE => landmarks::castle(),
+        CASTLE_ISLE => lake_houses::castle_isle(true),
+        CASTLE_ISLE_FAR => lake_houses::castle_isle(false),
+        WOOD_ISLE => lakeside::wood_isle(true),
+        WOOD_ISLE_FAR => lakeside::wood_isle(false),
+        BOATHOUSE => lakeside::boathouse(),
+        LAKE_JETTY => lakeside::jetty(),
+        ROWBOAT => lakeside::rowboat(),
+        SAILBOAT => lakeside::sailboat(true),
+        SAILBOAT_FAR => lakeside::sailboat(false),
+        SWANS => lakeside::swans(),
+        LILIES => lakeside::lilies(),
+        TIMBER_GATE => lakeside::timber_gate(),
+        STREET_LAMPS => lakeside::lamps(),
         LIGHTHOUSE => riviera::lighthouse(),
         _ if k < SEA_ARCH => riviera::stack((k - STACK) as u32, true),
         SEA_ARCH => riviera::arch(true),
@@ -149,6 +178,12 @@ impl Wonder {
             Some((LANE_GATE_FAR, 55.0))
         } else if self.model == PINE_ISLE {
             Some((PINE_ISLE_FAR, 300.0))
+        } else if self.model == CASTLE_ISLE {
+            Some((CASTLE_ISLE_FAR, 1000.0))
+        } else if self.model == SAILBOAT {
+            Some((SAILBOAT_FAR, 260.0))
+        } else if self.model == WOOD_ISLE {
+            Some((WOOD_ISLE_FAR, 330.0))
         } else if (STACK..=SEA_ARCH).contains(&self.model) {
             Some((self.model + STACK_FAR - STACK, 330.0 + 4.0 * self.reach))
         } else if self.model == LILY {
@@ -171,8 +206,12 @@ impl Wonder {
             LANE_GATE | LANE_HEAD => 1400.0,
             LANE_LAMPS => 260.0,
             LANTERNS => 1100.0,
-            BOAT => 2200.0,
-            PINE_ISLE => 4500.0,
+            BOAT | SAILBOAT => 2200.0,
+            BOATHOUSE => 1600.0,
+            LAKE_JETTY | ROWBOAT => 700.0,
+            STREET_LAMPS => 500.0,
+            SWANS | LILIES => 220.0,
+            PINE_ISLE | WOOD_ISLE => 4500.0,
             JETTY => 1800.0,
             _ if (FISHER..SAIL).contains(&self.model) => 700.0,
             _ if self.model >= SAIL => 2600.0,

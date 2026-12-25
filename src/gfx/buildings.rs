@@ -325,7 +325,7 @@ impl Mesh {
     }
 
     /// A bicycle leaning on a wall, centred at `u`.
-    fn bicycle(&mut self, side: Side, u: f32, d: f32) {
+    pub(super) fn bicycle(&mut self, side: Side, u: f32, d: f32) {
         let tyre = [0.04, 0.04, 0.04];
         let frame = [0.55, 0.08, 0.06];
         let dd = d + 0.3;
@@ -393,7 +393,7 @@ impl Mesh {
     /// A white picket fence around the front garden, `len` wide and `deep`
     /// out from the front wall at `d`, with an open gate before the door at
     /// `door` and a stone path from it to the door.
-    fn front_garden(&mut self, len: f32, d: f32, deep: f32, door: f32) {
+    pub(super) fn front_garden(&mut self, len: f32, d: f32, deep: f32, door: f32) {
         let white = [0.66, 0.65, 0.6];
         let (x0, x1, z) = (-len / 2.0 - 0.6, len / 2.0 + 0.6, d + deep);
         // A picket: a thin board, both faces, between the ground and `h`.
@@ -469,7 +469,7 @@ impl Mesh {
     }
 
     /// A garden table with two chairs under a striped parasol, at (x, z).
-    fn garden_table(&mut self, x: f32, z: f32) {
+    pub(super) fn garden_table(&mut self, x: f32, z: f32) {
         let wood = [0.42, 0.28, 0.15];
         self.cuboid([x - 0.5, 0.72, z - 0.5], [x + 0.5, 0.78, z + 0.5], wood);
         for (dx, dz) in [(-0.42, -0.42), (0.36, -0.42), (-0.42, 0.36), (0.36, 0.36)] {
