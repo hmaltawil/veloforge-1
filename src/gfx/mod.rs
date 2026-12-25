@@ -3154,6 +3154,17 @@ fn mirrored_view(vp: &M4, level: f32) -> M4 {
     m
 }
 
+/// `vp` with its depth, -1 near to 1 far, made 1 near to 0 far (`DeepDepth`).
+/// (Not for the scene, which would lose what reversing gains: see
+/// `perspective_reversed`.)
+fn depth_reversed(vp: &M4) -> M4 {
+    let mut m = *vp;
+    for c in 0..4 {
+        m[c * 4 + 2] = 0.5 * (vp[c * 4 + 3] - vp[c * 4 + 2]);
+    }
+    m
+}
+
 /// Index runs of the terrain tiles that `vp` can see, merged where they
 /// follow each other: (byte offset, count).
 /// With `eye`, the tiles nearest it come first.
@@ -5923,7 +5934,11 @@ impl GlState {
                 return;
             };
             let vp = mirrored_view(&f.vp, f.water);
-            let draw_vp = mirrored_view(&f.draw_vp, f.water);
+            let draw_vp = if self.deep_depth.is_some() {
+                depth_reversed(&vp)
+            } else {
+                vp
+            };
             let cam = [f.cam[0], 2.0 * f.water - f.cam[1], f.cam[2]];
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.viewport(0, 0, w, h);
@@ -8809,6 +8824,12 @@ mod tests {
         let on = |t: f32| add(eye, scale([0.1, 0.3, -1.0], t));
         let (near, far) = (at(&m, on(30.0))[2], at(&m, on(300.0))[2]);
         assert!(-1.0 < near && near < far && far < 1.0, "{near} {far}");
+        // The same with depth kept the other way round: 1 in the water,
+        // falling towards 0.
+        let deep = depth_reversed(&m);
+        assert!(at(&deep, [3.0, 4.9, -40.0])[2] > 1.0);
+        let (near, far) = (at(&deep, on(30.0))[2], at(&deep, on(300.0))[2]);
+        assert!(1.0 > near && near > far && far > 0.0, "{near} {far}");
     }
 
     #[test]
