@@ -6,7 +6,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 
 [![Download VeloForge](https://img.shields.io/github/v/release/hmaltawil/veloforge-1?label=Download&style=for-the-badge&color=2ea043)](https://github.com/hmaltawil/veloforge-1/releases/latest)
 
-![A sweet spot workout on the Col Loop climb](docs/ride-workout.png)
+![A sweet spot workout on the Col Loop, under pale rock towers](docs/ride-workout.png)
 
 ## What it does
 
@@ -20,7 +20,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 
 **Ride**
 
-- **A 3D world**: farmland, lakes, mountains, an island coast, a hairpin climb, the Japanese countryside and Otherworld, a moon of a ringed planet that lights up as you pedal, by day, at sunset or at night, in any weather.
+- **A 3D world** in six sceneries: farmland in midsummer, an alpine lake in golden autumn, mountains under pale rock towers, a Mediterranean coast with painted villages, Japan in cherry blossom, and Otherworld, a moon of a ringed planet that lights up as you pedal. Ride them by day, at sunset or at night, in any weather.
 - **Your rider** on an aero road bike, in the kit colours you choose, climbing out of the saddle and tucking on descents.
 - **Routes**: the built-in ones, a random route whenever you like, or any `.gpx`, `.tcx` or `.fit` course. Every climb is a timed segment.
 - **Ride with someone**: a pacer or a ghost of your best ride, and draft behind them.
@@ -38,10 +38,11 @@ It also works in metric or imperial, reads heart rate, power and cadence sensors
 
 | | |
 |---|---|
-| ![Otherworld at night](docs/ride-otherworld.png)<br>Otherworld at night: the road lights up as you pedal | ![Riding by Sakura Lake in Japan](docs/ride-japan.png)<br>Cherry trees and rice fields by Sakura Lake |
-| ![Drafting behind a pacer](docs/ride-pacer.png)<br>Drafting behind a pacer | ![Racing a ghost on Lakeside Flats](docs/ride-lake.png)<br>Racing your ghost on a cloudy day |
-| ![The Island Coast at sunset](docs/ride-coast.png)<br>The Island Coast at sunset | ![A threshold workout at night](docs/ride-night.png)<br>A threshold workout at night |
-| ![Choosing a kit and bike colours](docs/kit.png)<br>Your kit and bike: a club kit or your own colours | ![The dashboard in imperial units](docs/dashboard.png)<br>The dashboard, in imperial units |
+| ![Japan in cherry blossom](docs/ride-japan.png)<br>Japan: cherry blossom, a still lake and a snow-capped volcano | ![A village on the Island Coast](docs/ride-coast.png)<br>A painted village on the Island Coast |
+| ![Lakeside in autumn](docs/ride-avenue.png)<br>Under golden lindens on Lakeside Flats | ![Riding with a pacer](docs/ride-pacer.png)<br>Farmland in midsummer, beside a pacer |
+| ![Otherworld at night](docs/ride-otherworld.png)<br>Otherworld at night: the road lights up as you pedal | ![Otherworld by day](docs/ride-otherworld-day.png)<br>Otherworld by day, with islands in the sky |
+| ![Racing a ghost on Lakeside Flats](docs/ride-lake.png)<br>Chasing your ghost along the lake | ![A threshold workout at night](docs/ride-night.png)<br>A threshold workout under lantern-lit cherry trees |
+| ![Choosing a kit and bike colours](docs/kit.png)<br>Your kit and bike: a club kit or your own colours | ![The dashboard in imperial units](docs/dashboard.png)<br>The dashboard with the workout's steps, in imperial units |
 | ![The workout builder](docs/builder.png)<br>The workout builder | ![Ride details](docs/ride-details.png)<br>Ride details: a 20-minute FTP test |
 | ![Progress](docs/progress.png)<br>Your totals, fitness and weekly hours | ![Calendar](docs/calendar.png)<br>A training plan in the calendar |
 | ![Home](docs/home.png)<br>Home: today's ride on a postcard of your route, and your week | ![History](docs/history.png)<br>History: your rides month by month |
@@ -137,6 +138,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 - Left: your power with its zone, the target, cadence and heart rate. Right: speed, distance, time, gradient and climbing.
 - Along the bottom: a map of the route and its profile, coloured by gradient. At the top: the controls you need on the bike.
+- In a workout, a list of its **steps** follows you, each with its power, time and cadence target. The **Chart** menu adds heart rate and cadence beside power; a ride's chart in History has one too.
 - Each measure keeps one colour, here and on every screen: time yellow, distance blue, speed cyan, power green, cadence mint, heart rate red, training load purple, climbing green.
 - **V** swaps the 3D view for a **dashboard** of big numbers. **C** watches from behind, close up, alongside or from above.
 - The menu next to *3D* sets the time of day (day, sunset, or night with stars, a moon and a bike light) and the weather (clear, cloudy, fog or rain).
@@ -270,6 +272,7 @@ VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/gfx/terrain.rs` | The land and road bed, where trees and objects stand, and each kind of object (`OBJECTS`: its group, size and model) |
 | `src/gfx/japanese.rs` | The Japanese countryside's models: cherry, Japanese maple, cedar, cloud-pruned black pine, thatched farmhouse, shrine gate, stone lantern, five-storey pagoda |
 | `src/gfx/otherworld.rs`, `other_shaders.rs`, `wonders.rs` | Otherworld's models (bell trees, islands, spires, rings), its own shaders (sky, land, road, waterfalls), and where its great things stand along a route |
+| `src/gfx/countryside.rs`, `village.rs`, `alpine.rs`, `riviera.rs`, `lakeside.rs`, `landmarks.rs` | The models of the farmland, the mountains, the coast, the lake and Japan |
 | `src/gfx/body.rs` | The rider: a sculpted body bent by a skeleton |
 | `src/app/hud.rs` | The glass panels over the 3D view |
 | `src/theme.rs` | Colours, typefaces (Inter, in `assets/fonts/`) and widget styling |
