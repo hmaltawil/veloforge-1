@@ -853,7 +853,7 @@ void main() {
     // Forest floor: needles, moss and leaf litter.
     vec3 floor_col = mix(vec3(0.03, 0.06, 0.018), vec3(0.075, 0.06, 0.03), n2) * (0.8 + 0.4 * n3);
     col = mix(col, floor_col, smoothstep(0.15, 0.55, v_forest));
-    if (v_forest < 0.0) {
+    if (v_forest < 0.0 && u_beach != 0) {
         // The coast's villages: worn flagstones between the houses, weeds
         // in the joints, giving way raggedly to the grass.
         float paved = smoothstep(0.32, 0.5, -v_forest + 0.45 * (n2 - 0.5));
@@ -2295,8 +2295,11 @@ void main() {
     size *= smoothstep(u_water + 0.5, u_water + 1.6, g.x);
     size *= 1.0 - smoothstep(0.45, 0.7, steep);
     size *= 1.0 - 0.6 * smoothstep(0.2, 0.7, g.z);
-    // None on a village's paving (its forest is below nought).
+#ifndef JAPAN
+    // None on the paving of the coast's villages (their forest is below
+    // nought; so is that of Japan's and the lake's avenues, which are grass).
     size *= smoothstep(-0.3, -0.1, g.z);
+#endif
     // Beside the road the ground rises to meet the tarmac.
     float y = g.x + 0.27 * (1.0 - smoothstep(4.6, 5.8, g.y)) - 0.03;
     float turn = i_seed.z + again * 6.2832;
