@@ -240,6 +240,12 @@ impl GpuWorld {
     }
 }
 
+/// Steps of `DeepDepth` to one step looked for. Two surfaces in one place come
+/// out a few steps apart, from the rounding of their corners' places, and
+/// that is what flickers with it: 32 steps, the usual four, are 0.2 mm at
+/// 100 m.
+const DEEP_LOOK: f32 = 8.0;
+
 /// Where the overlaps are counted: a picture of them, as large as the
 /// scene, with a depth buffer of its own and a count for every pixel.
 pub(super) struct Finder {
@@ -282,7 +288,12 @@ impl GlState {
             let seen = Self::target(gl, w, h, Colour::Bytes)?;
             let depth = gl.create_renderbuffer()?;
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH24_STENCIL8, w, h);
+            let format = if self.deep_depth.is_some() {
+                glow::DEPTH32F_STENCIL8
+            } else {
+                glow::DEPTH24_STENCIL8
+            };
+            gl.renderbuffer_storage(glow::RENDERBUFFER, format, w, h);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(seen.fbo));
             gl.framebuffer_renderbuffer(
                 glow::FRAMEBUFFER,
@@ -332,11 +343,10 @@ impl GlState {
             gl.viewport(0, 0, w, h);
             gl.disable(glow::BLEND);
             gl.enable(glow::DEPTH_TEST);
-            gl.depth_func(glow::LEQUAL);
+            // (Its order and far end are the scene's, as they are now.)
             gl.depth_mask(true);
             gl.stencil_mask(0xff);
             gl.clear_color(0.0, 0.0, 0.0, 0.0);
-            gl.clear_depth_f32(1.0);
             gl.clear_stencil(0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT | glow::STENCIL_BUFFER_BIT);
             gl.color_mask(false, false, false, false);
@@ -378,7 +388,16 @@ impl GlState {
     unsafe fn solids(&mut self, gl: &glow::Context, f: &FrameData, pull: f32) {
         unsafe {
             gl.enable(glow::POLYGON_OFFSET_FILL);
-            gl.polygon_offset(0.0, -pull);
+            // As the scene's `towards`.
+            let deep = self.deep_depth.is_some();
+            let towards = |slope: f32, steps: f32| {
+                if deep {
+                    gl.polygon_offset(slope, steps * super::DEEP_STEPS + pull * DEEP_LOOK);
+                } else {
+                    gl.polygon_offset(-slope, -steps - pull);
+                }
+            };
+            towards(0.0, 0.0);
             self.common(gl, "object", f);
             let p = self.programs.get_mut("object").unwrap();
             p.f1(gl, "u_obj_time", f.time);
@@ -413,7 +432,7 @@ impl GlState {
                 .map(|r| (r.vao, r.count))
             {
                 // (The road is always pulled over the land it lies on.)
-                gl.polygon_offset(-1.0, -4.0 - pull);
+                towards(1.0, 4.0);
                 self.common(gl, "road", f);
                 gl.bind_vertex_array(Some(vao));
                 gl.draw_arrays(glow::TRIANGLES, 0, count);

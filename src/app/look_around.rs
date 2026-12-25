@@ -32,7 +32,7 @@ const JUMP: f64 = 250.0;
 /// How far to either side of the middle of the road the rider may be put.
 const ASIDE: f64 = 2.8;
 /// How near the camera may be to the spot the rider is brought to: nearer,
-/// they are put as far ahead of it as `IN_VIEW`.
+/// they are put up to `IN_VIEW` ahead of it.
 const TOO_NEAR: f64 = 5.0;
 const IN_VIEW: f64 = 8.0;
 /// How far dragging turns the camera (radians a point).
@@ -245,7 +245,8 @@ impl App {
         let mut d = look.d;
         if aside.hypot(up) < TOO_NEAR {
             let facing = (look.yaw - route.at(d).heading).cos();
-            d += IN_VIEW.copysign(facing);
+            // (Looking across the road, they are in view right there.)
+            d += IN_VIEW * facing;
         }
         self.move_rider(d);
     }
