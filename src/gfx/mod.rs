@@ -2712,6 +2712,9 @@ struct GlState {
     /// tenths of a metre), and the frame count for forgetting trees no
     /// longer in view.
     tree_states: HashMap<(i64, i64), TreeState>,
+    /// The trees the lake can mirror this frame, by kind: whole, and as
+    /// cards. Empty where `mirror_pass` draws them as the view does.
+    mirror_trees: [[Vec<f32>; 2]; TREE_COUNT],
     lod_frame: u64,
     lod_clock: Option<std::time::Instant>,
     /// Grass tuft variants, each with its own share of the instances.
@@ -3139,6 +3142,42 @@ const THIN_SLACK: f32 = 0.02;
 /// object's instance and the shares faded in and out (`LOD_FS`).
 const FADE_STRIDE: usize = INSTANCE_STRIDE + 2;
 const CARD_STRIDE: usize = FADE_STRIDE;
+
+/// Trees nearer than this are whole in the lake's mirror, the rest cards (m).
+const MIRROR_WHOLE: f32 = 45.0;
+
+/// Whether the lake, its water `level` high, can show the camera something
+/// `tall` and about `wide` across standing at `foot`: whether there is water
+/// at any of the places it would be mirrored in. `ground` is the land's
+/// height, where known.
+fn lake_mirrors(
+    cam: V3,
+    level: f32,
+    foot: V3,
+    tall: f32,
+    wide: f32,
+    ground: &dyn Fn(V3) -> Option<f32>,
+) -> bool {
+    let up = cam[1] - level;
+    if up <= 0.0 {
+        return true;
+    }
+    // A point `h` over the water is mirrored this share of the way to it.
+    let share = |h: f32| up / (up + h.max(0.0));
+    let base = foot[1] - level;
+    let (from, to) = (share(base + tall), share(base));
+    let way = [foot[0] - cam[0], 0.0, foot[2] - cam[2]];
+    let d = way[0].hypot(way[2]).max(1e-3);
+    let side = [way[2] / d, 0.0, -way[0] / d];
+    let n = ((d * (to - from) / 3.0).ceil() as usize).clamp(1, 12);
+    (0..=n).any(|i| {
+        let t = from + (to - from) * i as f32 / n as f32;
+        [0.0, -1.0, 1.0].into_iter().any(|s| {
+            let q = add(add(cam, scale(way, t)), scale(side, s * wide * t));
+            ground(q).is_none_or(|y| y < level + 0.4)
+        })
+    })
+}
 
 /// Which level of detail a tree is drawn at (`FULL`, `CARD` or `THINNED`),
 /// the one it is leaving, and since when.
@@ -4472,6 +4511,9 @@ impl GlState {
         let mut far_wall: Vec<f32> = Vec::new();
         let mut card: [Vec<f32>; TREE_COUNT] = Default::default();
         let mut shadow_card: [Vec<f32>; TREE_COUNT] = Default::default();
+        // By the lake, what its mirror shows of them.
+        let lakeside = f.world == World::Lakeside && cards;
+        let mut mirrored: [[Vec<f32>; 2]; TREE_COUNT] = Default::default();
         let mut shadow_mesh: [Vec<f32>; TREE_COUNT] = Default::default();
         // Whether something of radius `r` at `p` is in view (or partly).
         let in_view = |p: V3, r: f32| {
@@ -4634,6 +4676,18 @@ impl GlState {
                 for k in [4, 5] {
                     grown[k] *= g;
                 }
+                if lakeside
+                    && st.level != THINNED
+                    && lake_mirrors(f.cam, f.water, foot, inst[5] * 1.15, inst[4], &ground)
+                {
+                    let [whole, flat] = &mut mirrored[t];
+                    if d < MIRROR_WHOLE {
+                        whole.extend_from_slice(inst);
+                    } else {
+                        flat.extend_from_slice(if st.level == CARD { &grown } else { inst });
+                        flat.extend_from_slice(&[1.0, 0.0]);
+                    }
+                }
                 let mut place = |level: u8, fin: f32, fout: f32| {
                     let solid = fin >= 1.0 && fout <= 0.0;
                     match level {
@@ -4674,6 +4728,7 @@ impl GlState {
         // Forget trees no longer in view: back in view, they start settled.
         states.retain(|_, s| s.seen == frame);
         self.tree_states = states;
+        self.mirror_trees = mirrored;
         // Nearest first, so what they hide is not worked out at all. Trees
         // go in two runs, each nearest first: those that cast a shadow into
         // the near cascade, then the rest, so that cascade draws only the
@@ -5784,6 +5839,18 @@ impl GlState {
             gl.clear_color(0.0, 0.0, 0.0, 0.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
+            // By the lake only the trees it can show, all but the nearest as
+            // cards (softened by the water, they look the same), in the
+            // buffers of those that only cast shadows: the shadows are done.
+            let chosen = f.world == World::Lakeside && self.card_tex.is_some();
+            if chosen {
+                for (t, [whole, flat]) in self.mirror_trees.iter().enumerate() {
+                    let b = &mut self.objects[TREE_SHADOWS[t]];
+                    Self::set_instances(gl, b, whole, INSTANCE_STRIDE);
+                    Self::set_instances(gl, &mut self.shadow_cards[t], flat, CARD_STRIDE);
+                }
+            }
+
             for (name, wind) in [
                 ("object", f.look.wind),
                 ("object_fade", f.look.wind),
@@ -5795,7 +5862,11 @@ impl GlState {
                 p.f1(gl, "u_wind", wind);
                 match name {
                     "object" => {
-                        self.draw_instanced(gl, &TREES);
+                        if chosen {
+                            self.draw_instanced(gl, &TREE_SHADOWS);
+                        } else {
+                            self.draw_instanced(gl, &TREES);
+                        }
                         self.draw_instanced(gl, &[OBJ_PINE_FAR, OBJ_BROAD_FAR]);
                         let p = self.programs.get_mut("object").unwrap();
                         p.f1(gl, "u_wind", 0.0);
@@ -5812,11 +5883,18 @@ impl GlState {
                             }
                         }
                     }
+                    "object_fade" if chosen => {}
                     "object_fade" => self.draw_instanced(gl, &TREE_FADES),
                     _ if self.card_tex.is_some() => {
                         p.f1(gl, "u_a2c", 1.0);
                         gl.enable(glow::SAMPLE_ALPHA_TO_COVERAGE);
+                        if chosen {
+                            std::mem::swap(&mut self.cards, &mut self.shadow_cards);
+                        }
                         self.draw_cards(gl, "card", [0.0; 3]);
+                        if chosen {
+                            std::mem::swap(&mut self.cards, &mut self.shadow_cards);
+                        }
                         gl.disable(glow::SAMPLE_ALPHA_TO_COVERAGE);
                     }
                     _ => {}
@@ -8685,6 +8763,31 @@ mod tests {
             }
         }
         (drawn, missed)
+    }
+
+    #[test]
+    fn lake_mirrors_only_what_stands_behind_water() {
+        // The camera 3 m over a lake that lies between x = 10 and x = 100.
+        let land = |q: V3| {
+            Some(if (10.0..100.0).contains(&q[0]) {
+                -4.0
+            } else {
+                1.5
+            })
+        };
+        let cam = [0.0, 3.0, 0.0];
+        let shown = |x: f32, tall: f32| lake_mirrors(cam, 0.0, [x, 1.5, 0.0], tall, 3.0, &land);
+        assert!(shown(105.0, 12.0), "a tree on the far shore");
+        assert!(!shown(-60.0, 12.0), "a tree on the land side");
+        assert!(!shown(9.0, 0.5), "a bush before the water");
+        assert!(lake_mirrors(
+            cam,
+            0.0,
+            [-60.0, 1.5, 0.0],
+            12.0,
+            3.0,
+            &|_| { None }
+        ));
     }
 
     #[test]

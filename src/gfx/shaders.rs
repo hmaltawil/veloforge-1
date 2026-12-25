@@ -744,26 +744,31 @@ void main() {
 #ifdef JAPAN
 #ifdef LAKESIDE
     // The meadow's flowers where none stand yet: a dab for each plant, and
-    // further off what they come to together, more of it the flatter you
-    // look over them.
-    // (Not in the lake's mirror, seen from under the water.)
+    // further off what they come to together. (Not in the lake's mirror, seen from under the water.)
+    vec2 fx = dFdx(w) * 2.1;
+    vec2 fy = dFdy(w) * 2.1;
     if (dcam < 220.0 && u_cam.y > u_water) {
         float fit = smoothstep(6.5, 7.5, v_dist) * smoothstep(0.7, 0.85, n.y)
             * smoothstep(1.0, 1.6, v_pos.y - u_water) * (1.0 - smoothstep(0.1, 0.4, abs(v_forest)))
             * (1.0 - smoothstep(26.0, 34.0, v_dist) * float(u_fields != 0));
         if (fit > 0.0) {
-            vec4 wild = wild_flowers(w, hash12(floor(w * 2.1) + 3.3));
-            fit *= wild.a * smoothstep(220.0, 160.0, dcam);
-            vec2 fw = fwidth(w * 2.1);
-            float px = max(fw.x, fw.y);
+            // Dabs and their colours only where a pixel is fine enough to
+            // show each whole: any finer and they glitter as you ride.
+            float px = sqrt(max(dot(fx, fx), dot(fy, fy)));
+            float each = 1.0 - smoothstep(0.12, 0.4, px);
             vec2 cell = floor(w * 2.1);
-            vec2 off = fract(w * 2.1) - 0.5
-                - (vec2(hash12(cell + 1.7), hash12(cell + 5.1)) - 0.5) * 0.5;
-            float dab = hash12(cell + 9.2) < 1.6 * fit
-                ? smoothstep(0.3, 0.16, length(off)) * (0.7 + 0.3 * hash12(cell + 2.9)) : 0.0;
-            float low = 1.0 - max(dot(normalize(u_cam - v_pos), n), 0.0);
-            float all = fit * (0.5 + 1.1 * low * low);
-            float shown = mix(dab, all, smoothstep(0.35, 1.0, px));
+            vec4 wild = wild_flowers(w, 0.5);
+            fit *= wild.a * smoothstep(220.0, 120.0, dcam);
+            float dab = 0.0;
+            if (each > 0.0) {
+                wild.rgb = mix(wild.rgb, wild_flowers(w, hash12(cell + 3.3)).rgb, each);
+                vec2 off = fract(w * 2.1) - 0.5
+                    - (vec2(hash12(cell + 1.7), hash12(cell + 5.1)) - 0.5) * 0.5;
+                dab = hash12(cell + 9.2) < 1.6 * fit
+                    ? smoothstep(0.3, 0.16, length(off)) * (0.7 + 0.3 * hash12(cell + 2.9)) : 0.0;
+            }
+            // Together no more than a tint, with the grass between them.
+            float shown = mix(fit * 0.75, dab, each);
             shown *= mix(1.0, smoothstep(12.0, 26.0, dcam), u_standing);
             col = mix(col, wild.rgb * 0.95, clamp(shown, 0.0, 0.8));
         }

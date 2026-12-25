@@ -33,10 +33,9 @@ float bed_noise(vec2 w) {
 vec4 wild_flowers(vec2 w, float own) {
     float drift = smoothstep(0.45, 0.8, vnoise_hash(w * 0.05 + 17.0));
     float kind = vnoise_hash(w * 0.08 + 53.0) + 0.3 * (own - 0.5);
-    vec3 c = kind < 0.36 ? vec3(0.27, 0.21, 0.42)
-           : kind < 0.5 ? vec3(0.56, 0.53, 0.45)
-           : kind < 0.64 ? vec3(0.6, 0.4, 0.05)
-           : vec3(0.4, 0.15, 0.27);
+    vec3 c = mix(vec3(0.27, 0.21, 0.42), vec3(0.56, 0.53, 0.45), smoothstep(0.34, 0.38, kind));
+    c = mix(c, vec3(0.6, 0.4, 0.05), smoothstep(0.48, 0.52, kind));
+    c = mix(c, vec3(0.4, 0.15, 0.27), smoothstep(0.62, 0.66, kind));
     return vec4(c, 0.02 + 0.2 * drift);
 }
 #endif
