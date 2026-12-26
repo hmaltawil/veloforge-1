@@ -3124,6 +3124,22 @@ void main() {
 #ifdef JAPAN
             foam *= 1.0 - gone;
 #endif
+#ifdef LAKESIDE
+            // None on the leg of a jetty, which is no shore: deep water on
+            // both sides of it. White there would hide where it goes in,
+            // and the jetty would seem to float.
+            if (foam > 0.0) {
+                // (Looked for twice each way: another leg may stand there.)
+                vec2 beside = vec2(min(0.3 / max(length(fx) * u_res.x, 0.001), 0.04), 0.0);
+                float left = min(behind(uv - beside).y, behind(uv - 2.0 * beside).y);
+                float right = min(behind(uv + beside).y, behind(uv + 2.0 * beside).y);
+                // (Beyond the edge of the picture: the other side tells.)
+                if (uv.x < beside.x) left = right;
+                if (uv.x > 1.0 - beside.x) right = left;
+                float sides = v_pos.y - max(left, right);
+                foam *= 1.0 - smoothstep(0.1, 0.5, sides - depth);
+            }
+#endif
         }
     }
     vec3 r = reflect(vdir, n);
