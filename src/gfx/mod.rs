@@ -3811,36 +3811,6 @@ fn haze_off() -> bool {
     std::env::var("VELOFORGE_HAZE_MAP").is_ok_and(|v| v == "off")
 }
 
-/// `VELOFORGE_BED`: how the ground under the water is drawn. `off`: all of
-/// it worked out in full, as it used to be, to compare; `show`: what is left
-/// out in pink, and no water over it.
-fn bed_drawn() -> i32 {
-    static BED: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
-    *BED.get_or_init(|| match std::env::var("VELOFORGE_BED").as_deref() {
-        Ok("off") => 0,
-        Ok("show") => 2,
-        _ => 1,
-    })
-}
-
-/// `VELOFORGE_LAKE=whole`: what a still lake mirrors drawn over the whole
-/// picture, as before `lake_box`, to compare.
-fn lake_whole() -> bool {
-    static WHOLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *WHOLE.get_or_init(|| std::env::var("VELOFORGE_LAKE").is_ok_and(|v| v == "whole"))
-}
-
-/// `VELOFORGE_MIRROR=<objects,land,mountains>`: a still lake mirrors none of
-/// those, to see what each costs; with `fine` its land is never coarser, and
-/// with `third` Lakeside's mirror is a third of the picture's size, not a
-/// quarter, to compare.
-fn mirror_without(what: &str) -> bool {
-    static WITHOUT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    WITHOUT
-        .get_or_init(|| std::env::var("VELOFORGE_MIRROR").unwrap_or_default())
-        .contains(what)
-}
-
 /// Width and height of the noise texture (texels): its pattern repeats
 /// every this many cells of the finest noise, 24 m of tarmac grain.
 const NOISE_SIZE: usize = 1024;
@@ -6211,14 +6181,10 @@ impl GlState {
             return;
         };
         // (Lakeside's ripples smear theirs, which hides that it is smaller.)
-        let share = if f.world == World::Lakeside && !mirror_without("third") {
-            4
-        } else {
-            3
-        };
+        let share = if f.world == World::Lakeside { 4 } else { 3 };
         let (w, h) = ((tw / share).max(1), (th / share).max(1));
         unsafe {
-            let steady = f.world == World::Lakeside && !mirror_without("jumpy");
+            let steady = f.world == World::Lakeside;
             let fits = |m: &Mirror| (m.w, m.h, m.steady.is_some()) == (w, h, steady);
             if !self.mirror.as_ref().is_some_and(fits) {
                 if let Some(old) = self.mirror.take() {
@@ -6245,7 +6211,7 @@ impl GlState {
                 let d = gap(0).hypot(gap(2));
                 let level = MIRROR_COARSE.iter().rposition(|&(from, _)| d > from);
                 let coarse = level
-                    .filter(|_| f.world == World::Lakeside && !mirror_without("fine"))
+                    .filter(|_| f.world == World::Lakeside)
                     .and_then(|l| self.coarse[l].get(k));
                 land.push(match coarse {
                     Some(&(first, count)) => terrain::Tile { first, count, ..*t },
@@ -6276,9 +6242,6 @@ impl GlState {
                 ("object_fade", f.look.wind),
                 ("card", f.look.wind),
             ] {
-                if mirror_without("objects") {
-                    break;
-                }
                 self.mirror_common(gl, name, f, &draw_vp, cam);
                 let p = self.programs.get_mut(name).unwrap();
                 p.f1(gl, "u_obj_time", f.time);
@@ -6327,8 +6290,7 @@ impl GlState {
             }
             // (The rest of these programs' uniforms are as the scene set
             // them, moments ago.)
-            let land_too = self.terrain.as_ref().filter(|_| !mirror_without("land"));
-            if let Some((vao, count)) = land_too.map(|t| (t.vao, t.count)) {
+            if let Some((vao, count)) = self.terrain.as_ref().map(|t| (t.vao, t.count)) {
                 self.mirror_common(gl, "terrain", f, &draw_vp, cam);
                 gl.bind_vertex_array(Some(vao));
                 Self::draw_tiles(gl, &seen, &land, count, Some(cam));
@@ -6347,10 +6309,8 @@ impl GlState {
                     Self::draw_tiles(gl, &seen, &far_land, count, Some(cam));
                 }
             }
-            if !mirror_without("mountains") {
-                self.mirror_common(gl, "mountain", f, &draw_vp, cam);
-                self.draw_mountains(gl, f, &seen, cam);
-            }
+            self.mirror_common(gl, "mountain", f, &draw_vp, cam);
+            self.draw_mountains(gl, f, &seen, cam);
             gl.disable(glow::SCISSOR_TEST);
             gl.scissor(egui_box[0], egui_box[1], egui_box[2], egui_box[3]);
 
@@ -6782,17 +6742,12 @@ impl GlState {
         }
     }
 
-    /// Draw instanced objects with the program that is bound.
-    /// The terrain tiles `vp` can see (all `count` indices without tiles).
-    /// Draw the land's tiles that `vp` can see; with `eye`, nearest first,
-    /// so that land behind a nearer hill fails the depth test before it is
-    /// worked out.
     /// The part of the picture in which a still lake is mirrored or seen
     /// through, with what it looks at beside itself; None if there is no
     /// lake in view.
     fn lake_box(&self, f: &FrameData) -> Option<[f32; 4]> {
         let whole = [0.0, 0.0, 1.0, 1.0];
-        let Some(level) = self.lake_level.filter(|_| !lake_whole()) else {
+        let Some(level) = self.lake_level else {
             return Some(whole);
         };
         // Where the distant land is not there yet, the water goes on alone.
@@ -6815,7 +6770,7 @@ impl GlState {
     /// The parts of the picture to copy for a still lake to be seen through,
     /// if not all of its `lake_box`.
     fn copy_parts(&self, f: &FrameData, part: [f32; 4]) -> Option<Vec<[f32; 4]>> {
-        let level = self.lake_level.filter(|_| !lake_whole())?;
+        let level = self.lake_level?;
         // (With nowhere to copy to but the scene itself, there is no copy.)
         let copied = self
             .targets
@@ -7037,6 +6992,7 @@ impl GlState {
         }
     }
 
+    /// Draw instanced objects with the program that is bound.
     unsafe fn draw_instanced(&self, gl: &glow::Context, which: &[usize]) {
         unsafe {
             for &i in which {
@@ -8137,7 +8093,6 @@ impl GlState {
                 p.i1(gl, "u_snowy", f.snowy as i32);
                 p.i1(gl, "u_beach", f.sea as i32);
                 p.f1(gl, "u_water", f.water);
-                p.i1(gl, "u_bed", bed_drawn());
                 p.f1(gl, "u_standing", (f.graphics.grass() > 0) as i32 as f32);
                 p.f1(gl, "u_snow", f.snow);
                 gl.bind_vertex_array(Some(vao));
@@ -8158,7 +8113,6 @@ impl GlState {
                     p.i1(gl, "u_snowy", f.snowy as i32);
                     p.i1(gl, "u_beach", f.sea as i32);
                     p.f1(gl, "u_water", f.water);
-                    p.i1(gl, "u_bed", bed_drawn());
                     p.f1(gl, "u_snow", f.snow);
                     p.f1(gl, "u_cut", (terrain::WINDOW_SIZE / 2.0) as f32 - 40.0);
                     gl.bind_vertex_array(Some(fvao));
@@ -8218,7 +8172,7 @@ impl GlState {
             let water = self
                 .water
                 .as_ref()
-                .filter(|w| w.count > 0 && bed_drawn() < 2)
+                .filter(|w| w.count > 0)
                 .map(|w| (w.vao, w.count));
             let part = if f.world.still_lake() {
                 self.lake_box(f)
