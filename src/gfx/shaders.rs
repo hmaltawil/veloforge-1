@@ -2942,7 +2942,9 @@ vec3 lake_smear(vec3 sky, vec3 r, float dist, float smear) {
     if (q.w <= 0.1) return sky;
     vec2 uv = q.xy / q.w * 0.5 + 0.5;
     float apart = smear / 2.0;
-    float lod = max(log2(apart * float(textureSize(u_mirror, 0).y)), 0.0);
+    // (Half a size softer than the looks are apart, or it flutters as you
+    // ride: the picture is small.)
+    float lod = max(log2(apart * float(textureSize(u_mirror, 0).y)), 0.0) + 0.5;
     vec4 m = vec4(0.0);
     for (int i = -2; i <= 2; i++) {
         float k = float(i) / 2.0;

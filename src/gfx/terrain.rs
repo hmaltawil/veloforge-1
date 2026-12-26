@@ -75,6 +75,27 @@ fn tiled(verts: &[f32], n: usize, cells: usize) -> (Vec<u32>, Vec<Tile>) {
     (indices, tiles)
 }
 
+/// The triangles of a window's tiles drawn coarser, from every `step`th vertex
+/// (each way) of a grid of `n` by `n`: a list for each tile, in their order.
+pub fn coarser(n: usize, step: usize) -> Vec<Vec<u32>> {
+    let mut out = Vec::new();
+    for tj in (0..n - 1).step_by(TILE_CELLS) {
+        for ti in (0..n - 1).step_by(TILE_CELLS) {
+            let mut tile = Vec::new();
+            for j in (tj..(tj + TILE_CELLS).min(n - 1)).step_by(step) {
+                for i in (ti..(ti + TILE_CELLS).min(n - 1)).step_by(step) {
+                    let (i1, j1) = ((i + step).min(n - 1), (j + step).min(n - 1));
+                    let at = |i: usize, j: usize| (j * n + i) as u32;
+                    let (a, b, c, d) = (at(i, j), at(i1, j), at(i, j1), at(i1, j1));
+                    tile.extend_from_slice(&[a, c, b, b, c, d]);
+                }
+            }
+            out.push(tile);
+        }
+    }
+    out
+}
+
 /// Some land under water: a flat box (least x and z, greatest x and z), and
 /// a depth all of it lies under at least (one of [`WET_DEPTHS`]).
 #[derive(Debug, Clone, Copy, PartialEq)]

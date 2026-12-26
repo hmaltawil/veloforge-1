@@ -3190,6 +3190,9 @@ struct GlState {
     cloud_box: V3,
     /// The terrain's tiles, to draw only those in view.
     tiles: Vec<terrain::Tile>,
+    /// The same tiles coarser, as in `MIRROR_COARSE`: where each begins in
+    /// the index list, and how many indices it has.
+    coarse: [Vec<(u32, u32)>; 2],
     /// The same for the distant land.
     far_tiles: Vec<terrain::Tile>,
     /// Where a still lake may show, on the land and on the distant land
@@ -3606,6 +3609,12 @@ const THIN_SLACK: f32 = 0.02;
 const FADE_STRIDE: usize = INSTANCE_STRIDE + 2;
 const CARD_STRIDE: usize = FADE_STRIDE;
 
+/// How far off (m) the land in a still lake's mirror is drawn from every so
+/// many of its vertices: seen so flat, its triangles are thinner than a pixel
+/// of the mirror, and each costs as much as a whole one.
+/// (Not in Japan, whose flower beds by the road are narrower than that.)
+const MIRROR_COARSE: [(f32, usize); 2] = [(200.0, 2), (500.0, 4)];
+
 /// Trees nearer than this are whole in the lake's mirror, the rest cards (m).
 const MIRROR_WHOLE: f32 = 45.0;
 /// How many frames go by before a tree is looked at again for the lake's
@@ -3767,7 +3776,9 @@ fn lake_whole() -> bool {
 }
 
 /// `VELOFORGE_MIRROR=<objects,land,mountains>`: a still lake mirrors none of
-/// those, to see what each costs.
+/// those, to see what each costs; with `fine` its land is never coarser, and
+/// with `third` Lakeside's mirror is a third of the picture's size, not a
+/// quarter, to compare.
 fn mirror_without(what: &str) -> bool {
     static WITHOUT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     WITHOUT
@@ -5518,9 +5529,22 @@ impl GlState {
             // Every window has the same triangles: send them once.
             if b.count != t.indices.len() as i32 {
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, b.ebo);
+                // After them, the same tiles coarser (`MIRROR_COARSE`).
+                let n = ((t.verts.len() / TERRAIN_STRIDE) as f64).sqrt().round() as usize;
+                let mut all = t.indices.clone();
+                self.coarse = MIRROR_COARSE.map(|(_, step)| {
+                    let tiles = terrain::coarser(n, step).into_iter();
+                    tiles
+                        .map(|tile| {
+                            let first = all.len() as u32;
+                            all.extend_from_slice(&tile);
+                            (first, tile.len() as u32)
+                        })
+                        .collect()
+                });
                 gl.buffer_data_u8_slice(
                     glow::ELEMENT_ARRAY_BUFFER,
-                    bytes_u32(&t.indices),
+                    bytes_u32(&all),
                     glow::STATIC_DRAW,
                 );
             }
@@ -6127,7 +6151,13 @@ impl GlState {
         else {
             return;
         };
-        let (w, h) = ((tw / 3).max(1), (th / 3).max(1));
+        // (Lakeside's ripples smear theirs, which hides that it is smaller.)
+        let share = if f.world == World::Lakeside && !mirror_without("third") {
+            4
+        } else {
+            3
+        };
+        let (w, h) = ((tw / share).max(1), (th / share).max(1));
         unsafe {
             if self.mirror.as_ref().is_none_or(|m| (m.w, m.h) != (w, h)) {
                 if let Some(old) = self.mirror.take() {
@@ -6148,11 +6178,21 @@ impl GlState {
             };
             // What of the land is in that part.
             let seen = cropped(&vp, part);
-            let dry = |tiles: &[terrain::Tile]| -> Vec<terrain::Tile> {
-                let up = |t: &&terrain::Tile| t.hi[1] > f.water;
-                tiles.iter().filter(up).copied().collect()
-            };
-            let (land, far_land) = (dry(&self.tiles), dry(&self.far_tiles));
+            let up = |t: &terrain::Tile| t.hi[1] > f.water;
+            let mut land = Vec::with_capacity(self.tiles.len());
+            for (k, t) in self.tiles.iter().enumerate().filter(|(_, t)| up(t)) {
+                let gap = |i: usize| (t.lo[i] - f.cam[i]).max(f.cam[i] - t.hi[i]).max(0.0);
+                let d = gap(0).hypot(gap(2));
+                let level = MIRROR_COARSE.iter().rposition(|&(from, _)| d > from);
+                let coarse = level
+                    .filter(|_| f.world == World::Lakeside && !mirror_without("fine"))
+                    .and_then(|l| self.coarse[l].get(k));
+                land.push(match coarse {
+                    Some(&(first, count)) => terrain::Tile { first, count, ..*t },
+                    None => *t,
+                });
+            }
+            let far_land: Vec<_> = self.far_tiles.iter().filter(|t| up(t)).copied().collect();
             let cam = [f.cam[0], 2.0 * f.water - f.cam[1], f.cam[2]];
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.viewport(0, 0, w, h);
@@ -9238,6 +9278,31 @@ mod tests {
         let back = look_at([0.0, 4.0, 0.0], [-10.0, 4.0, 0.0], [0.0, 1.0, 0.0]);
         let vp = mul(&perspective(1.0, 1.6, 0.5, 3000.0), &back);
         assert_eq!(water_box(&vp, 0.0, strips.iter()), None);
+    }
+
+    /// The mirror's coarser land covers the same ground, tile by tile, with a
+    /// quarter of the triangles for every doubling.
+    #[test]
+    fn coarser_land_covers_the_same_tiles() {
+        let n = terrain::WINDOW_VERTS;
+        let area = |tile: &[u32]| {
+            let at = |v: u32| ((v as usize % n) as f64, (v as usize / n) as f64);
+            tile.chunks(3)
+                .map(|t| {
+                    let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
+                    0.5 * ((b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1))
+                })
+                .sum::<f64>()
+        };
+        let fine = terrain::coarser(n, 1);
+        for (_, step) in MIRROR_COARSE {
+            let coarse = terrain::coarser(n, step);
+            assert_eq!(coarse.len(), fine.len());
+            for (c, f) in coarse.iter().zip(&fine) {
+                assert_eq!(c.len() * step * step, f.len());
+                assert!((area(c) - area(f)).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]
