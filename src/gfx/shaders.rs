@@ -1697,6 +1697,7 @@ in vec2 v_lod;
 #endif
 out vec4 frag;
 #ifndef OTHERWORLD
+uniform float u_pixel;   // how many of the screen's pixels one here is wide
 // How much of a pattern to show whose parts are `size` metres across, when
 // a pixel covers `px` metres: it gives way to its average before it could
 // shimmer (where it darkens its surface, to one as dark, so a house does not
@@ -1710,12 +1711,14 @@ vec3 house_stuff(vec2 t, vec3 col, vec3 view, float far, inout vec3 n) {
     vec3 along = abs(n.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x));
     vec3 up = cross(n, along);
     // What a pixel covers along the surface and up it: about a thousandth of
-    // how far off it is, and more the way the surface leans from you.
+    // how far off it is, and more the way the surface leans from you (and
+    // more again in a lake's mirror, whose picture is smaller: finer than
+    // its pixels, the stones would flicker as you ride).
     float facing = max(dot(view, n), 0.04);
     float lean = 1.0 / (facing * facing) - 1.0;
     vec2 g = vec2(dot(view, along), dot(view, up));
     g *= g / max(g.x * g.x + g.y * g.y, 1e-4);
-    vec2 pp = far * 0.001 * sqrt(1.0 + g * lean);
+    vec2 pp = far * 0.001 * u_pixel * sqrt(1.0 + g * lean);
     float px = max(pp.x, pp.y);
     float broad = vnoise(t * 0.55 + 7.3) * 0.6 + vnoise(t * 1.7) * 0.4;
     if (v_mat < 0.14) {
@@ -2852,6 +2855,63 @@ void main() {
 }
 "#;
 
+/// Depth as the shaders' `u_inv_vp` has it, 1 the furthest, however it is kept
+/// (`DeepDepth`).
+pub const DEPTH: &str = r#"
+#ifdef DEEP_DEPTH
+#define DEPTH_OF(d) (1.0 - (d))
+#else
+#define DEPTH_OF(d) (d)
+#endif
+"#;
+
+/// Steadies the lake's mirror (`Mirror::steady`). In so small a picture the
+/// windows and battlements of a castle fall between its pixels, now one, now
+/// another, and it would flicker as you ride. So each picture is mixed into
+/// those before it, moved to where what they show is by now.
+pub const STEADY_FS: &str = r#"
+in vec2 v_uv;
+uniform sampler2D u_now;
+uniform sampler2D u_depth;
+uniform sampler2D u_before;
+uniform mat4 u_inv_vp;     // of the mirrored view
+uniform mat4 u_before_vp;  // the frame before's
+uniform vec3 u_eye;        // the camera, mirrored
+uniform vec4 u_kept;       // the part of the picture before that was drawn
+uniform float u_share;     // of the new picture
+out vec4 frag;
+
+void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy);
+    ivec2 last = textureSize(u_now, 0) - 1;
+    vec4 now = texelFetch(u_now, at, 0);
+    frag = now;
+    if (u_share >= 1.0) return;
+    vec4 lo = now;
+    vec4 hi = now;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            ivec2 p = clamp(at + ivec2(x, y), ivec2(0), last);
+            vec4 c = texelFetch(u_now, p, 0);
+            lo = min(lo, c);
+            hi = max(hi, c);
+        }
+    }
+    // Where what is here was, a frame ago. (Nothing but sky: far off along
+    // the line from the camera through the water.)
+    float z = DEPTH_OF(texelFetch(u_depth, at, 0).r);
+    vec4 p = u_inv_vp * vec4(v_uv * 2.0 - 1.0, z < 1.0 ? z * 2.0 - 1.0 : -1.0, 1.0);
+    vec3 place = p.xyz / p.w;
+    if (z >= 1.0) place = u_eye + normalize(place - u_eye) * 3000.0;
+    vec4 q = u_before_vp * vec4(place, 1.0);
+    vec2 uv = q.xy / max(q.w, 0.001) * 0.5 + 0.5;
+    if (q.w <= 0.1 || any(lessThan(uv, u_kept.xy)) || any(greaterThan(uv, u_kept.zw))) return;
+    // Nothing that is no longer here, or it would leave a trail.
+    vec4 before = clamp(textureLod(u_before, uv, 0.0), lo, hi);
+    frag = mix(before, now, u_share);
+}
+"#;
+
 pub const WATER_FS: &str = r#"
 uniform sampler2D u_scene;
 uniform sampler2D u_depth;
@@ -2863,14 +2923,6 @@ uniform mat4 u_mirror_vp;
 uniform vec3 u_cloud_lit;
 in vec3 v_pos;
 out vec4 frag;
-
-// Depth as `u_inv_vp` and `u_mirror_vp` have it, 1 the furthest, however it
-// is kept (`DeepDepth`).
-#ifdef DEEP_DEPTH
-#define DEPTH_OF(d) (1.0 - (d))
-#else
-#define DEPTH_OF(d) (d)
-#endif
 
 vec3 behind(vec2 uv) {
     float z = DEPTH_OF(texture(u_depth, uv).r);

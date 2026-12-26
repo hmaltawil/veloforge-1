@@ -1550,6 +1550,7 @@ impl GpuWorld {
         self.rings = 0.0;
         self.crank = 0.0;
         if let Ok(mut g) = self.gl.lock() {
+            g.same_each_time = true;
             g.tree_states.clear();
             g.road_g0 = None;
             g.ground_min = None;
@@ -2762,7 +2763,8 @@ impl Made {
     }
 }
 
-/// The picture the lake mirrors: a third of the view's size each way.
+/// The picture the lake mirrors: a third of the view's size each way (a
+/// quarter in Lakeside).
 /// Drawn with four samples to a pixel (`fbo`, then made one into `flat`)
 /// and with smaller copies, so the edges and the small things in it keep
 /// still as you ride.
@@ -2772,7 +2774,58 @@ struct Mirror {
     fbo: glow::Framebuffer,
     flat: glow::Framebuffer,
     tex: glow::Texture,
+    /// Lakeside's, which is smaller still, is kept steady from frame to
+    /// frame as well.
+    steady: Option<Steady>,
     made: Made,
+}
+
+/// The mirror's pictures mixed over the last few frames (`STEADY_FS`).
+struct Steady {
+    /// The depth of the one just drawn.
+    depth: glow::Texture,
+    /// This frame's and the last one's, in turn.
+    mixed: [Target; 2],
+    now: usize,
+    before: Option<MirrorView>,
+}
+
+/// How the mirror was seen a frame ago.
+struct MirrorView {
+    vp: M4,
+    origin: (f64, f64),
+    cam: V3,
+    /// The part of it that was drawn.
+    part: [f32; 4],
+}
+
+impl Mirror {
+    /// What the water reads.
+    fn shown(&self) -> glow::Texture {
+        (self.steady.as_ref()).map_or(self.tex, |s| s.mixed[s.now].tex)
+    }
+}
+
+/// How much of each frame's mirror goes into the steadied one: the last ten
+/// or so show in it.
+const MIRROR_SHARE: f32 = 0.18;
+
+/// Through which a point as it lies now was seen a frame ago, or None after
+/// a jump: the last frame then tells nothing.
+fn seen_before(b: &MirrorView, cam: V3, origin: (f64, f64)) -> Option<M4> {
+    let by = [
+        (origin.0 - b.origin.0) as f32,
+        0.0,
+        (origin.1 - b.origin.1) as f32,
+    ];
+    let gone: V3 = std::array::from_fn(|i| cam[i] + by[i] - b.cam[i]);
+    (len(gone) < 5.0).then(|| {
+        let mut m = b.vp;
+        for row in 0..4 {
+            m[12 + row] += b.vp[row] * by[0] + b.vp[8 + row] * by[2];
+        }
+        m
+    })
 }
 
 struct ShadowMaps {
@@ -3170,6 +3223,8 @@ struct GlState {
     /// What stands round Japan's lake, seen from under its water (see
     /// `mirror_pass`).
     mirror: Option<Mirror>,
+    /// Draw nothing that depends on the frames before (`--pictures`).
+    same_each_time: bool,
     haze_map_failed: bool,
     /// The final colour pass's tonemap and grade worked out ahead
     /// (`grade_lut_pass`): the 3D texture, and the look it holds.
@@ -4133,6 +4188,9 @@ fn programs(world: World) -> Vec<Source> {
         &[],
     );
     add("haze_map", &[SCREEN_VS], &[NOISE, LIGHT, HAZE_MAP_FS], &[]);
+    if world == World::Lakeside {
+        add("steady", &[SCREEN_VS], &[DEPTH, STEADY_FS], &[]);
+    }
     add("touch", &[SCREEN_VS], &[TOUCH_FS], &[]);
     for (name, haze, far) in [
         ("terrain", [hn, hl, hv].concat(), hf),
@@ -4232,7 +4290,7 @@ fn programs(world: World) -> Vec<Source> {
     add(
         "water",
         &[WATER_VS],
-        &[its, nt, NOISE, LIGHT, shine, WATER_FS],
+        &[its, nt, NOISE, LIGHT, shine, DEPTH, WATER_FS],
         &["a_pos"],
     );
     add(
@@ -6071,6 +6129,7 @@ impl GlState {
                 ("u_fog_falloff", l.fog_falloff),
                 ("u_glow", l.glow),
                 ("u_mirroring", 0.0),
+                ("u_pixel", 1.0),
                 ("u_clouds", l.clouds),
                 ("u_stars", l.stars),
                 ("u_wet", l.wet),
@@ -6159,14 +6218,15 @@ impl GlState {
         };
         let (w, h) = ((tw / share).max(1), (th / share).max(1));
         unsafe {
-            if self.mirror.as_ref().is_none_or(|m| (m.w, m.h) != (w, h)) {
+            let steady = f.world == World::Lakeside && !mirror_without("jumpy");
+            let fits = |m: &Mirror| (m.w, m.h, m.steady.is_some()) == (w, h, steady);
+            if !self.mirror.as_ref().is_some_and(fits) {
                 if let Some(old) = self.mirror.take() {
                     old.made.delete(gl);
                 }
-                self.mirror = Self::make_mirror(gl, w, h, self.depth_format().0).ok();
+                self.mirror = Self::make_mirror(gl, w, h, self.depth_format(), steady).ok();
             }
-            let Some((fbo, flat, tex)) = self.mirror.as_ref().map(|m| (m.fbo, m.flat, m.tex))
-            else {
+            let Some((fbo, flat)) = self.mirror.as_ref().map(|m| (m.fbo, m.flat)) else {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
                 return;
             };
@@ -6305,15 +6365,83 @@ impl GlState {
                 0,
                 w,
                 h,
-                glow::COLOR_BUFFER_BIT,
+                if self.mirror.as_ref().is_some_and(|m| m.steady.is_some()) {
+                    glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT
+                } else {
+                    glow::COLOR_BUFFER_BIT
+                },
                 glow::NEAREST,
             );
+            self.steady_mirror(gl, f, &vp, cam, part);
+            let tex = self.mirror.as_ref().map(Mirror::shown);
             gl.active_texture(glow::TEXTURE0 + UNIT_MIRROR);
-            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.bind_texture(glow::TEXTURE_2D, tex);
             gl.generate_mipmap(glow::TEXTURE_2D);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
             gl.viewport(0, 0, tw, th);
+        }
+    }
+
+    /// Mix the mirror just drawn, seen from `cam` through `vp` (its `part`),
+    /// into those of the frames before (`STEADY_FS`).
+    unsafe fn steady_mirror(
+        &mut self,
+        gl: &glow::Context,
+        f: &FrameData,
+        vp: &M4,
+        cam: V3,
+        part: [f32; 4],
+    ) {
+        let still = self.same_each_time;
+        let Some(m) = &mut self.mirror else { return };
+        let Some(s) = &mut m.steady else { return };
+        let before = s.before.replace(MirrorView {
+            vp: *vp,
+            origin: f.origin,
+            cam,
+            part,
+        });
+        let back = before.and_then(|b| Some((seen_before(&b, cam, f.origin)?, b.part)));
+        let inverse = invert(vp);
+        let last = s.mixed[s.now].tex;
+        s.now = 1 - s.now;
+        let p = self.programs.get_mut("steady").unwrap();
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(s.mixed[s.now].fbo));
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            gl.use_program(Some(p.id));
+            for (unit, name, tex) in [
+                (0, "u_now", m.tex),
+                (1, "u_depth", s.depth),
+                (UNIT_MIRROR, "u_before", last),
+            ] {
+                p.i1(gl, name, unit as i32);
+                gl.active_texture(glow::TEXTURE0 + unit);
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            }
+            let share = match (&back, &inverse) {
+                (Some((back, kept)), Some(inverse)) if !still => {
+                    p.m4(gl, "u_before_vp", back);
+                    p.m4(gl, "u_inv_vp", inverse);
+                    p.v3(gl, "u_eye", cam);
+                    p.v4(gl, "u_kept", *kept);
+                    MIRROR_SHARE
+                }
+                _ => 1.0,
+            };
+            p.f1(gl, "u_share", share);
+            gl.disable(glow::DEPTH_TEST);
+            gl.enable(glow::SCISSOR_TEST);
+            let mut egui_box = [0; 4];
+            gl.get_parameter_i32_slice(glow::SCISSOR_BOX, &mut egui_box);
+            let [x, y, w, h] = pixels_of(part, m.w, m.h);
+            gl.scissor(x, y, w, h);
+            gl.bind_vertex_array(self.sky_vao);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.scissor(egui_box[0], egui_box[1], egui_box[2], egui_box[3]);
+            gl.enable(glow::DEPTH_TEST);
         }
     }
 
@@ -6380,6 +6508,9 @@ impl GlState {
             p.v3(gl, "u_cam", cam);
             p.v3(gl, "u_eye", cam);
             p.f1(gl, "u_mirroring", 1.0);
+            if let Some((t, m)) = self.targets.as_ref().zip(self.mirror.as_ref()) {
+                p.f1(gl, "u_pixel", t.h as f32 / m.h as f32);
+            }
         }
     }
 
@@ -6387,63 +6518,111 @@ impl GlState {
         gl: &glow::Context,
         w: i32,
         h: i32,
-        depth: u32,
+        depth: (u32, u32),
+        steady: bool,
     ) -> Result<Mirror, String> {
+        let mut made = Made::default();
+        let drawn = unsafe { Self::mirror_parts(gl, w, h, depth, steady, &mut made) };
+        match drawn {
+            Ok((fbo, flat, steady)) => Ok(Mirror {
+                w,
+                h,
+                fbo,
+                flat: flat.fbo,
+                tex: flat.tex,
+                steady,
+                made,
+            }),
+            Err(e) => {
+                unsafe { made.delete(gl) };
+                Err(e)
+            }
+        }
+    }
+
+    /// The parts of a `Mirror`, each kept in `made` too: what it is drawn
+    /// into, that made one sample a pixel, and what steadies it.
+    unsafe fn mirror_parts(
+        gl: &glow::Context,
+        w: i32,
+        h: i32,
+        (depth, number): (u32, u32),
+        steady: bool,
+        made: &mut Made,
+    ) -> Result<(glow::Framebuffer, Target, Option<Steady>), String> {
         unsafe {
-            let samples = gl.get_parameter_i32(glow::MAX_SAMPLES).clamp(1, 4);
-            let t = Self::target(gl, w, h, Colour::Half)?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(t.tex));
-            gl.generate_mipmap(glow::TEXTURE_2D);
-            gl.tex_parameter_i32(
-                glow::TEXTURE_2D,
-                glow::TEXTURE_MIN_FILTER,
-                glow::LINEAR_MIPMAP_LINEAR as i32,
-            );
-            gl.bind_texture(glow::TEXTURE_2D, None);
-            let mut made = Made {
-                fbos: vec![t.fbo],
-                textures: vec![t.tex],
-                renderbuffers: Vec::new(),
-            };
-            let drawn = (|made: &mut Made| {
-                let fbo = gl.create_framebuffer()?;
-                made.fbos.push(fbo);
-                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-                for (format, part) in [
-                    (Colour::Half.texture().0, glow::COLOR_ATTACHMENT0),
-                    (depth, glow::DEPTH_ATTACHMENT),
-                ] {
-                    let b = gl.create_renderbuffer()?;
-                    made.renderbuffers.push(b);
-                    gl.bind_renderbuffer(glow::RENDERBUFFER, Some(b));
-                    gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, format, w, h);
-                    gl.framebuffer_renderbuffer(
-                        glow::FRAMEBUFFER,
-                        part,
-                        glow::RENDERBUFFER,
-                        Some(b),
+            let mut picture = |smaller_copies: bool| {
+                let t = Self::target(gl, w, h, Colour::Half)?;
+                made.fbos.push(t.fbo);
+                made.textures.push(t.tex);
+                if smaller_copies {
+                    gl.bind_texture(glow::TEXTURE_2D, Some(t.tex));
+                    gl.generate_mipmap(glow::TEXTURE_2D);
+                    gl.tex_parameter_i32(
+                        glow::TEXTURE_2D,
+                        glow::TEXTURE_MIN_FILTER,
+                        glow::LINEAR_MIPMAP_LINEAR as i32,
                     );
+                    gl.bind_texture(glow::TEXTURE_2D, None);
                 }
-                gl.bind_renderbuffer(glow::RENDERBUFFER, None);
-                if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
-                    return Err("the lake's mirror".to_string());
-                }
-                Ok(fbo)
-            })(&mut made);
-            match drawn {
-                Ok(fbo) => Ok(Mirror {
+                Ok::<_, String>(t)
+            };
+            let flat = picture(!steady)?;
+            let steady = if steady {
+                let mixed = [picture(true)?, picture(true)?];
+                let far = Self::texture(
+                    gl,
                     w,
                     h,
-                    fbo,
-                    flat: t.fbo,
-                    tex: t.tex,
-                    made,
-                }),
-                Err(e) => {
-                    made.delete(gl);
-                    Err(e)
-                }
+                    depth,
+                    glow::DEPTH_COMPONENT,
+                    number,
+                    glow::NEAREST,
+                )?;
+                made.textures.push(far);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(flat.fbo));
+                gl.framebuffer_texture_2d(
+                    glow::FRAMEBUFFER,
+                    glow::DEPTH_ATTACHMENT,
+                    glow::TEXTURE_2D,
+                    Some(far),
+                    0,
+                );
+                Self::whole("the lake's steady mirror", gl)?;
+                Some(Steady {
+                    depth: far,
+                    mixed,
+                    now: 0,
+                    before: None,
+                })
+            } else {
+                None
+            };
+            let samples = gl.get_parameter_i32(glow::MAX_SAMPLES).clamp(1, 4);
+            let fbo = gl.create_framebuffer()?;
+            made.fbos.push(fbo);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            for (format, part) in [
+                (Colour::Half.texture().0, glow::COLOR_ATTACHMENT0),
+                (depth, glow::DEPTH_ATTACHMENT),
+            ] {
+                let b = gl.create_renderbuffer()?;
+                made.renderbuffers.push(b);
+                gl.bind_renderbuffer(glow::RENDERBUFFER, Some(b));
+                gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, format, w, h);
+                gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, part, glow::RENDERBUFFER, Some(b));
             }
+            gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+            Self::whole("the lake's mirror", gl)?;
+            Ok((fbo, flat, steady))
+        }
+    }
+
+    /// Whether the framebuffer bound can be drawn into.
+    unsafe fn whole(what: &str, gl: &glow::Context) -> Result<(), String> {
+        match unsafe { gl.check_framebuffer_status(glow::FRAMEBUFFER) } {
+            glow::FRAMEBUFFER_COMPLETE => Ok(()),
+            _ => Err(what.to_string()),
         }
     }
 
@@ -8102,7 +8281,7 @@ impl GlState {
                     p.f1(gl, "u_mirrored", if mirror.is_some() { 1.0 } else { 0.0 });
                     p.i1(gl, "u_mirror", UNIT_MIRROR as i32);
                     gl.active_texture(glow::TEXTURE0 + UNIT_MIRROR);
-                    gl.bind_texture(glow::TEXTURE_2D, mirror.map(|m| m.tex));
+                    gl.bind_texture(glow::TEXTURE_2D, mirror.map(Mirror::shown));
                     gl.active_texture(glow::TEXTURE0);
                 }
                 gl.bind_vertex_array(Some(vao));
@@ -9670,6 +9849,59 @@ mod tests {
         }
     }
 
+    /// The lake's mirror is steadied by finding where a point was a frame ago
+    /// from its depth: to well within a pixel, far from the middle of the
+    /// land, and also where the land's origin has moved. Not after a jump.
+    #[test]
+    fn the_mirror_finds_where_a_point_was_a_frame_ago() {
+        let level = 120.0;
+        let view = |cam: V3, fwd: V3| {
+            let to = [cam[0] + fwd[0], cam[1] + fwd[1], cam[2] + fwd[2]];
+            let vp = mul(
+                &perspective(1.0, 16.0 / 9.0, 0.25, 30_000.0),
+                &look_at(cam, to, [0.0, 1.0, 0.0]),
+            );
+            mirrored_view(&vp, level)
+        };
+        let under = |c: V3| [c[0], 2.0 * level - c[1], c[2]];
+        let on = |vp: &M4, p: V3| {
+            let q = transform(vp, [p[0], p[1], p[2], 1.0]);
+            [q[0] / q[3], q[1] / q[3], q[2] / q[3]]
+        };
+        let (was, is) = ([1500.0, 123.5, -900.0], [1500.15, 123.52, -900.15]);
+        // (Since then the origin has moved 512 m east.)
+        let moved = [is[0] - 512.0, is[1], is[2]];
+        let before = MirrorView {
+            vp: view(was, [0.7, -0.05, -0.7]),
+            origin: (4000.0, 0.0),
+            cam: under(was),
+            part: [0.0, 0.0, 1.0, 1.0],
+        };
+        let vp = view(moved, [0.71, -0.05, -0.69]);
+        let back = seen_before(&before, under(moved), (4512.0, 0.0)).unwrap();
+        let inverse = invert(&vp).unwrap();
+        for (out, up) in [(30.0, 2.0), (400.0, 1.0), (400.0, 25.0), (3000.0, 60.0)] {
+            let p = [moved[0] + 0.7 * out, level + up, moved[2] - 0.7 * out];
+            let [x, y, z] = on(&vp, p);
+            let r = transform(&inverse, [x, y, z, 1.0]);
+            let got = on(&back, [r[0] / r[3], r[1] / r[3], r[2] / r[3]]);
+            let want = on(&before.vp, [p[0] + 512.0, p[1], p[2]]);
+            for i in 0..2 {
+                // (A pixel of the mirror is about 0.003 wide here.)
+                assert!(
+                    (got[i] - want[i]).abs() < 0.0003,
+                    "{out} m: {got:?} {want:?}"
+                );
+            }
+        }
+        assert!(seen_before(
+            &before,
+            under([moved[0] + 9.0, moved[1], moved[2]]),
+            (4512.0, 0.0)
+        )
+        .is_none());
+    }
+
     /// A scenery only builds the programs that are really its own.
     #[test]
     fn sceneries_share_the_programs_they_can() {
@@ -9692,7 +9924,11 @@ mod tests {
                 "petals"
             ]
         );
-        assert_eq!(own(World::Japan), own(World::Lakeside));
+        // (And what steadies Lakeside's mirror.)
+        assert_eq!(
+            [vec!["steady"], own(World::Japan)].concat(),
+            own(World::Lakeside)
+        );
         assert_eq!(
             own(World::Otherworld),
             [
