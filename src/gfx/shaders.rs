@@ -696,6 +696,9 @@ uniform int u_beach;
 uniform float u_water;   // water level, or a large negative number
 uniform float u_snow;    // snow line (alpine)
 uniform float u_wet;
+// How the ground under the water is drawn: 0 all of it in full, 1 only what
+// can be seen, 2 the rest in pink (`bed_drawn`).
+uniform int u_bed;
 in vec3 v_pos;
 in vec3 v_nrm;
 in float v_dist;
@@ -713,6 +716,23 @@ void main() {
     // window's land its early depth test.)
     if (max(abs(v_pos.x), abs(v_pos.z)) < u_cut) discard;
 #endif
+    // Ground so far under the water that none of it shows (`WATER_FS` does
+    // not read it there: `murk`): most of a lake's bed, seen along the
+    // surface. Not worked out.
+    float under = u_water - v_pos.y;
+    if (u_bed > 0 && under > 0.0 && u_cam.y > u_water) {
+        vec3 way = v_pos - u_cam;
+        float through = u_beach != 0
+            ? under * 0.17 / sqrt(1.0 - (1.0 - way.y * way.y / dot(way, way)) * 0.565)
+            : length(way) * under / (u_cam.y - v_pos.y) * 0.35;
+        if (through > 9.8) {
+            // (About its colour, for the pixels at the edge of what stands
+            // before it.)
+            vec3 mud = vec3(0.1, 0.12, 0.08) * (u_sun_col * max(u_sun.y, 0.0) * 1.45 + u_sky_top);
+            frag = u_bed > 1 ? vec4(64.0, 0.0, 64.0, 1.0) : out_col(apply_fog(mud, v_pos));
+            return;
+        }
+    }
     vec3 n = normalize(v_nrm);
     vec2 w = world_xz(v_pos);
     float dcam = length(v_pos - u_cam);
