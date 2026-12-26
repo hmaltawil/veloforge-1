@@ -75,36 +75,50 @@ fn tiled(verts: &[f32], n: usize, cells: usize) -> (Vec<u32>, Vec<Tile>) {
     (indices, tiles)
 }
 
+/// Some land under water: a flat box (least x and z, greatest x and z), and
+/// a depth all of it lies under at least (one of [`WET_DEPTHS`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wet {
+    pub area: [f32; 4],
+    pub under: f32,
+}
+/// The depths `wet_strips` tells apart (m).
+const WET_DEPTHS: [f32; 5] = [0.0, 0.5, 1.5, 4.0, 10.0];
+
 /// Where a grid of land (`n` by `n` vertices, as drawn) lies below `level`:
-/// rows of its cells as flat boxes (least x and z, greatest x and z), each as
-/// long as the water in it goes on. Leaves out the cells within `inner` of
-/// the middle (east and north).
-pub fn wet_strips(verts: &[f32], level: f32, inner: f32) -> Vec<[f32; 4]> {
+/// rows of its cells, each as long as the water in it goes on about as deep.
+/// Leaves out the cells within `inner` of the middle (east and north).
+pub fn wet_strips(verts: &[f32], level: f32, inner: f32) -> Vec<Wet> {
     let n = ((verts.len() / TERRAIN_STRIDE) as f64).sqrt().round() as usize;
     let at = |i: usize, j: usize| &verts[(j * n + i) * TERRAIN_STRIDE..][..3];
-    let wet = |i: usize, j: usize| {
+    let under = |i: usize, j: usize| {
         let corners = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| at(i + a, j + b));
-        corners.iter().any(|p| p[1] < level)
-            && corners.iter().any(|p| p[0].abs().max(p[2].abs()) > inner)
+        let top = corners.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        let wet = corners.iter().any(|p| p[1] < level)
+            && corners.iter().any(|p| p[0].abs().max(p[2].abs()) > inner);
+        wet.then(|| {
+            let deep = WET_DEPTHS.iter().rev().find(|&&d| top <= level - d);
+            *deep.unwrap_or(&0.0)
+        })
     };
     let mut out = Vec::new();
     for j in 0..n.saturating_sub(1) {
         let mut i = 0;
         while i < n - 1 {
-            let from = i;
-            while i < n - 1 && wet(i, j) {
+            let (from, here) = (i, under(i, j));
+            while i < n - 1 && under(i, j) == here {
                 i += 1;
             }
-            if i > from {
+            if let Some(under) = here {
                 let (a, b) = (at(from, j), at(i, j + 1));
-                out.push([
+                let area = [
                     a[0].min(b[0]),
                     a[2].min(b[2]),
                     a[0].max(b[0]),
                     a[2].max(b[2]),
-                ]);
+                ];
+                out.push(Wet { area, under });
             }
-            i += 1;
         }
     }
     out

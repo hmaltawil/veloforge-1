@@ -2921,6 +2921,7 @@ vec3 mirrored(vec3 sky, vec3 r, float dist) {
 #ifdef JAPAN
 uniform sampler2D u_mirror;   // the shores upside down (`mirror_pass`)
 uniform float u_mirrored;     // 1 when there is such a picture
+uniform float u_clear_to;     // no further off is the bed seen, or foam
 // The lake's mirror along the reflected ray `r`: on flat water the same
 // point of the picture as this one, and with a ripple a little beside it.
 vec3 lake_mirror(vec3 sky, vec3 r, float dist) {
@@ -3037,6 +3038,11 @@ void main() {
             through = exp(-thick * vec3(0.42, 0.075, 0.055));
             body *= mix(vec3(3.0, 7.5, 3.6), vec3(1.0), 1.0 - exp(-thick * 0.085));
         }
+#ifdef JAPAN
+        // (What lies there is not copied, further off: `lake_shallows`.)
+        float gone = smoothstep(0.7, 1.0, dist / u_clear_to);
+        murk = mix(murk, 1.0, gone);
+#endif
         if (murk < 0.9999) {
             vec3 seen = texture(u_scene, ruv).rgb;
             vec3 shallow = seen * through;
@@ -3061,6 +3067,9 @@ void main() {
                 foam = max(surf * (0.55 + 0.45 * lace), wash);
             }
             foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
+#ifdef JAPAN
+            foam *= 1.0 - gone;
+#endif
         }
     }
     vec3 r = reflect(vdir, n);

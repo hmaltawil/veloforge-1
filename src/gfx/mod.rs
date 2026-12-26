@@ -2847,11 +2847,11 @@ fn water_rows(inv_vp: &M4, cam: V3, level: Option<f32>, h: i32) -> i32 {
 fn water_box<'a>(
     vp: &M4,
     level: f32,
-    strips: impl Iterator<Item = &'a [f32; 4]>,
+    strips: impl Iterator<Item = &'a terrain::Wet>,
 ) -> Option<[f32; 4]> {
     let mut found: Option<[f32; 4]> = None;
     let (mut from, mut to) = (Vec::with_capacity(12), Vec::with_capacity(12));
-    for s in strips {
+    for s in strips.map(|w| w.area) {
         from.clear();
         for (x, z) in [(s[0], s[1]), (s[2], s[1]), (s[2], s[3]), (s[0], s[3])] {
             from.push(transform(vp, [x, level, z, 1.0]));
@@ -2892,6 +2892,46 @@ fn water_box<'a>(
 /// what it mirrors and what lies beneath it: its ripples turn the view a
 /// little, and its reflections are smeared (`WATER_FS`).
 const LAKE_REACH: f32 = 0.09;
+
+/// How far off (m) a still lake's bed is seen through its water, and its
+/// foam, from `up` above it: further, they are thinner than a pixel.
+fn see_through(up: f32) -> f32 {
+    (250.0 * up.max(0.0).sqrt()).max(300.0)
+}
+
+/// In how many upright bands of the picture the scene is copied for a still
+/// lake, each only as high as it needs (`lake_shallows`).
+const COPY_BANDS: usize = 10;
+
+/// The parts of the picture (as `water_box` gives them) in which something
+/// may show through the water in `strips`, its surface `level` high, seen
+/// from `cam`. `WATER_FS` reads nothing beyond them: it takes the light as
+/// swallowed after 26 m of water.
+fn lake_shallows(vp: &M4, cam: V3, level: f32, strips: &[terrain::Wet]) -> Vec<[f32; 4]> {
+    let up = cam[1] - level;
+    let reach = see_through(up);
+    let near: Vec<terrain::Wet> = strips
+        .iter()
+        .filter(|w| {
+            let gap = |lo: f32, hi: f32, at: f32| (lo - at).max(at - hi).max(0.0);
+            let d = gap(w.area[0], w.area[2], cam[0]).hypot(gap(w.area[1], w.area[3], cam[2]));
+            d < reach && w.under * d < 27.0 * (up + w.under)
+        })
+        .copied()
+        .collect();
+    let n = COPY_BANDS as f32;
+    // (The ripples bend the view by less than this.)
+    let beside = 0.015;
+    (0..COPY_BANDS)
+        .filter_map(|k| {
+            let (from, to) = (k as f32 / n, (k + 1) as f32 / n);
+            let wide = [from - beside, 0.0, to + beside, 1.0];
+            let b = water_box(&cropped(vp, wide), level, near.iter())?;
+            let (lo, hi) = ((b[1] - beside).max(0.0), (b[3] + beside).min(1.0));
+            Some([from, lo, to, hi])
+        })
+        .collect()
+}
 
 /// `vp` seeing only the part `b` of its picture (as `water_box` gives it).
 fn cropped(vp: &M4, b: [f32; 4]) -> M4 {
@@ -3154,7 +3194,7 @@ struct GlState {
     far_tiles: Vec<terrain::Tile>,
     /// Where a still lake may show, on the land and on the distant land
     /// (`terrain::wet_strips`).
-    wet: [Vec<[f32; 4]>; 2],
+    wet: [Vec<terrain::Wet>; 2],
     /// How high the lake there is, or None (by the sea, too).
     lake_level: Option<f32>,
     /// Timing the passes on the GPU (for `--bench`).
@@ -3724,6 +3764,15 @@ fn bed_drawn() -> i32 {
 fn lake_whole() -> bool {
     static WHOLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *WHOLE.get_or_init(|| std::env::var("VELOFORGE_LAKE").is_ok_and(|v| v == "whole"))
+}
+
+/// `VELOFORGE_MIRROR=<objects,land,mountains>`: a still lake mirrors none of
+/// those, to see what each costs.
+fn mirror_without(what: &str) -> bool {
+    static WITHOUT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    WITHOUT
+        .get_or_init(|| std::env::var("VELOFORGE_MIRROR").unwrap_or_default())
+        .contains(what)
 }
 
 /// Width and height of the noise texture (texels): its pattern repeats
@@ -6099,6 +6148,11 @@ impl GlState {
             };
             // What of the land is in that part.
             let seen = cropped(&vp, part);
+            let dry = |tiles: &[terrain::Tile]| -> Vec<terrain::Tile> {
+                let up = |t: &&terrain::Tile| t.hi[1] > f.water;
+                tiles.iter().filter(up).copied().collect()
+            };
+            let (land, far_land) = (dry(&self.tiles), dry(&self.far_tiles));
             let cam = [f.cam[0], 2.0 * f.water - f.cam[1], f.cam[2]];
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.viewport(0, 0, w, h);
@@ -6122,6 +6176,9 @@ impl GlState {
                 ("object_fade", f.look.wind),
                 ("card", f.look.wind),
             ] {
+                if mirror_without("objects") {
+                    break;
+                }
                 self.mirror_common(gl, name, f, &draw_vp, cam);
                 let p = self.programs.get_mut(name).unwrap();
                 p.f1(gl, "u_obj_time", f.time);
@@ -6170,10 +6227,11 @@ impl GlState {
             }
             // (The rest of these programs' uniforms are as the scene set
             // them, moments ago.)
-            if let Some((vao, count)) = self.terrain.as_ref().map(|t| (t.vao, t.count)) {
+            let land_too = self.terrain.as_ref().filter(|_| !mirror_without("land"));
+            if let Some((vao, count)) = land_too.map(|t| (t.vao, t.count)) {
                 self.mirror_common(gl, "terrain", f, &draw_vp, cam);
                 gl.bind_vertex_array(Some(vao));
-                Self::draw_tiles(gl, &seen, &self.tiles, count, Some(cam));
+                Self::draw_tiles(gl, &seen, &land, count, Some(cam));
                 let far_here = self
                     .far_data
                     .as_ref()
@@ -6186,11 +6244,13 @@ impl GlState {
                 {
                     self.mirror_common(gl, "terrain_far", f, &draw_vp, cam);
                     gl.bind_vertex_array(Some(vao));
-                    Self::draw_tiles(gl, &seen, &self.far_tiles, count, Some(cam));
+                    Self::draw_tiles(gl, &seen, &far_land, count, Some(cam));
                 }
             }
-            self.mirror_common(gl, "mountain", f, &draw_vp, cam);
-            self.draw_mountains(gl, f, &seen, cam);
+            if !mirror_without("mountains") {
+                self.mirror_common(gl, "mountain", f, &draw_vp, cam);
+                self.draw_mountains(gl, f, &seen, cam);
+            }
             gl.disable(glow::SCISSOR_TEST);
             gl.scissor(egui_box[0], egui_box[1], egui_box[2], egui_box[3]);
 
@@ -6531,6 +6591,41 @@ impl GlState {
             (b[2] + LAKE_REACH).min(1.0),
             (b[3] + LAKE_REACH).min(1.0),
         ])
+    }
+
+    /// The parts of the picture to copy for a still lake to be seen through,
+    /// if not all of its `lake_box`.
+    fn copy_parts(&self, f: &FrameData, part: [f32; 4]) -> Option<Vec<[f32; 4]>> {
+        let level = self.lake_level.filter(|_| !lake_whole())?;
+        // (With nowhere to copy to but the scene itself, there is no copy.)
+        let copied = self
+            .targets
+            .as_ref()
+            .is_some_and(|t| t.scene_fbo != t.resolve_fbo);
+        if !copied || f.cam[1] <= level || part == [0.0, 0.0, 1.0, 1.0] {
+            return None;
+        }
+        // The land's shallows, and the water round what stands in the lake
+        // (its islands, jetties and boats, which drift a little).
+        let mut wet = self.wet[0].clone();
+        if let Some(d) = &self.far_data {
+            let afloat = |w: &&wonders::Wonder| (w.at[1] as f32 - level).abs() < 2.5;
+            wet.extend(d.wonders.iter().filter(afloat).map(|w| {
+                let r = w.reach + 10.0;
+                let x = (w.at[0] - f.origin.0) as f32;
+                let z = -(w.at[2] - f.origin.1) as f32;
+                terrain::Wet {
+                    area: [x - r, z - r, x + r, z + r],
+                    under: 0.0,
+                }
+            }));
+        }
+        let mut parts = lake_shallows(&f.vp, f.cam, level, &wet);
+        for b in &mut parts {
+            (b[1], b[3]) = (b[1].max(part[1]), b[3].min(part[3]));
+        }
+        parts.retain(|b| b[0] < part[2] && b[2] > part[0] && b[1] < b[3]);
+        Some(parts)
     }
 
     /// Draw those of the land's `tiles` that `vp` can see (with `eye`, the
@@ -7316,15 +7411,15 @@ impl GlState {
     }
 
     /// The scene so far, colour and depth, as textures the water can read
-    /// while it is drawn into the scene: only `part` of it (from x, y to x, y; see
-    /// `water_rows` and `lake_box`), the rest left as it was.
+    /// while it is drawn into the scene: only `parts` of it (from x, y to x, y; see
+    /// `water_rows` and `lake_box`), the rest left as it was, or with
+    /// `clear` as if nothing stood there.
     unsafe fn scene_for_water(
         gl: &glow::Context,
         t: &Targets,
-        part: [i32; 4],
+        parts: &[[i32; 4]],
+        clear: bool,
     ) -> (glow::Texture, glow::Texture) {
-        let [x0, y0, x1, y1] = part;
-        let y1 = y1.clamp(y0, t.h);
         unsafe {
             let (fbo, color, depth) = match &t.water_copy {
                 Some(c) => (c.fbo, c.color, c.depth),
@@ -7333,18 +7428,24 @@ impl GlState {
             };
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.scene_fbo));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(fbo));
-            gl.blit_framebuffer(
-                x0,
-                y0,
-                x1,
-                y1,
-                x0,
-                y0,
-                x1,
-                y1,
-                glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT,
-                glow::NEAREST,
-            );
+            if clear {
+                gl.clear(glow::DEPTH_BUFFER_BIT);
+            }
+            for &[x0, y0, x1, y1] in parts {
+                let y1 = y1.clamp(y0, t.h);
+                gl.blit_framebuffer(
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT,
+                    glow::NEAREST,
+                );
+            }
             (color, depth)
         }
     }
@@ -7910,6 +8011,11 @@ impl GlState {
                     self.mirror_pass(gl, f, part);
                 }
                 self.time_stage(gl, STAGE_WATER_COPY);
+                let shallows = if f.world.still_lake() {
+                    self.copy_parts(f, part)
+                } else {
+                    None
+                };
                 if let Some(t) = &self.targets {
                     let rows = if f.world == World::Otherworld {
                         // All of it: what stands over the lake is mirrored.
@@ -7917,9 +8023,17 @@ impl GlState {
                     } else {
                         water_rows(&f.inv_vp, f.cam, self.water_level, t.h)
                     };
-                    let [x, y, w, h] = pixels_of(part, t.w, t.h);
-                    let part = [x, y, x + w, (y + h).min(rows)];
-                    let (color, depth) = Self::scene_for_water(gl, t, part);
+                    let pixels = |b: [f32; 4]| {
+                        let [x, y, w, h] = pixels_of(b, t.w, t.h);
+                        [x, y, x + w, (y + h).min(rows)]
+                    };
+                    let (color, depth) = match &shallows {
+                        Some(parts) => {
+                            let parts: Vec<_> = parts.iter().map(|&b| pixels(b)).collect();
+                            Self::scene_for_water(gl, t, &parts, true)
+                        }
+                        None => Self::scene_for_water(gl, t, &[pixels(part)], false),
+                    };
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.scene_fbo));
                     gl.active_texture(glow::TEXTURE0 + 1);
                     gl.bind_texture(glow::TEXTURE_2D, Some(depth));
@@ -7939,6 +8053,11 @@ impl GlState {
                 p.f1(gl, "u_sea", if f.sea { 1.0 } else { 0.0 });
                 p.m4(gl, "u_mirror_vp", &f.vp);
                 if f.world.still_lake() {
+                    let clear_to = match shallows {
+                        Some(_) => see_through(f.cam[1] - f.water),
+                        None => 1.0e6,
+                    };
+                    p.f1(gl, "u_clear_to", clear_to);
                     let mirror = self.mirror.as_ref().filter(|_| seen.is_some());
                     p.f1(gl, "u_mirrored", if mirror.is_some() { 1.0 } else { 0.0 });
                     p.i1(gl, "u_mirror", UNIT_MIRROR as i32);
@@ -9063,14 +9182,22 @@ mod tests {
             }
         }
         let strips = terrain::wet_strips(&verts, 0.0, 0.0);
-        assert_eq!(strips.len(), n - 1, "a strip a row");
-        assert!(strips.iter().all(|s| s[0] == 20.0 && s[2] == 320.0));
+        assert_eq!(
+            strips.len(),
+            2 * (n - 1),
+            "the shore, then deeper, in each row"
+        );
+        assert!(strips
+            .iter()
+            .all(|s| s.area[2] == 320.0 || s.area[0] == 20.0));
         // Only what lies outside the middle.
         let ring = terrain::wet_strips(&verts, 0.0, 200.0);
-        assert!(ring
-            .iter()
-            .all(|s| s[2] > 200.0 || s[1] < -200.0 || s[3] > 200.0));
-        assert!(ring.iter().any(|s| s[0] == 200.0));
+        let beyond = |s: &terrain::Wet| {
+            let a = s.area;
+            a[2] > 200.0 || a[1] < -200.0 || a[3] > 200.0
+        };
+        assert!(ring.iter().all(beyond));
+        assert!(ring.iter().any(|s| s.area[0] == 200.0));
 
         let view = look_at([0.0, 4.0, 0.0], [0.0, 3.0, -10.0], [0.0, 1.0, 0.0]);
         let vp = mul(&perspective(1.0, 1.6, 0.5, 3000.0), &view);
@@ -9091,6 +9218,22 @@ mod tests {
                 assert!((c[0] / c[3] - want).abs() < 1e-3);
             }
         }
+        // What the water is seen through: the shore close by, in the bands
+        // on its side only, and nothing far off or in the deep.
+        let cam = [0.0, 4.0, 0.0];
+        let shore = lake_shallows(&vp, cam, 0.0, &strips);
+        assert!(!shore.is_empty() && shore.len() < COPY_BANDS);
+        assert!(shore.iter().all(|s| s[0] >= 0.5 && s[1] < s[3]));
+        let deep = [terrain::Wet {
+            area: [60.0, -100.0, 300.0, 100.0],
+            under: 10.0,
+        }];
+        assert!(lake_shallows(&vp, cam, 0.0, &deep).is_empty());
+        let far = [terrain::Wet {
+            area: [-300.0, -900.0, 300.0, -800.0],
+            under: 0.0,
+        }];
+        assert!(lake_shallows(&vp, cam, 0.0, &far).is_empty());
         // Looking away from it, there is none.
         let back = look_at([0.0, 4.0, 0.0], [-10.0, 4.0, 0.0], [0.0, 1.0, 0.0]);
         let vp = mul(&perspective(1.0, 1.6, 0.5, 3000.0), &back);
