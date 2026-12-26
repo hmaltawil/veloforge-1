@@ -26,6 +26,8 @@ const GROVE: f64 = 24.0;
 pub const TERRAIN_STRIDE: usize = 8;
 /// Cells per side of a terrain tile.
 const TILE_CELLS: usize = 32;
+/// The same for the distant land, whose cells are far larger.
+const FAR_TILE_CELLS: usize = 16;
 
 /// A run of the terrain's index list and the box around its triangles.
 #[derive(Debug, Clone, Copy)]
@@ -34,6 +36,113 @@ pub struct Tile {
     pub count: u32,
     pub lo: [f32; 3],
     pub hi: [f32; 3],
+}
+
+/// The triangles of a grid of `n` by `n` vertices, in square tiles of
+/// `cells` cells a side, each a run of the index list with its bounding box,
+/// so tiles out of view can be skipped when drawing.
+fn tiled(verts: &[f32], n: usize, cells: usize) -> (Vec<u32>, Vec<Tile>) {
+    let mut indices = Vec::with_capacity((n - 1) * (n - 1) * 6);
+    let mut tiles = Vec::new();
+    for tj in (0..n - 1).step_by(cells) {
+        for ti in (0..n - 1).step_by(cells) {
+            let first = indices.len() as u32;
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for j in tj..(tj + cells).min(n - 1) {
+                for i in ti..(ti + cells).min(n - 1) {
+                    let a = (j * n + i) as u32;
+                    let b = a + 1;
+                    let c = a + n as u32;
+                    let d = c + 1;
+                    indices.extend_from_slice(&[a, c, b, b, c, d]);
+                    for v in [a, b, c, d] {
+                        let p = &verts[v as usize * TERRAIN_STRIDE..][..3];
+                        for k in 0..3 {
+                            lo[k] = lo[k].min(p[k]);
+                            hi[k] = hi[k].max(p[k]);
+                        }
+                    }
+                }
+            }
+            tiles.push(Tile {
+                first,
+                count: indices.len() as u32 - first,
+                lo,
+                hi,
+            });
+        }
+    }
+    (indices, tiles)
+}
+
+/// The triangles of a window's tiles drawn coarser, from every `step`th vertex
+/// (each way) of a grid of `n` by `n`: a list for each tile, in their order.
+pub fn coarser(n: usize, step: usize) -> Vec<Vec<u32>> {
+    let mut out = Vec::new();
+    for tj in (0..n - 1).step_by(TILE_CELLS) {
+        for ti in (0..n - 1).step_by(TILE_CELLS) {
+            let mut tile = Vec::new();
+            for j in (tj..(tj + TILE_CELLS).min(n - 1)).step_by(step) {
+                for i in (ti..(ti + TILE_CELLS).min(n - 1)).step_by(step) {
+                    let (i1, j1) = ((i + step).min(n - 1), (j + step).min(n - 1));
+                    let at = |i: usize, j: usize| (j * n + i) as u32;
+                    let (a, b, c, d) = (at(i, j), at(i1, j), at(i, j1), at(i1, j1));
+                    tile.extend_from_slice(&[a, c, b, b, c, d]);
+                }
+            }
+            out.push(tile);
+        }
+    }
+    out
+}
+
+/// Some land under water: a flat box (least x and z, greatest x and z), and
+/// a depth all of it lies under at least (one of [`WET_DEPTHS`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wet {
+    pub area: [f32; 4],
+    pub under: f32,
+}
+/// The depths `wet_strips` tells apart (m).
+const WET_DEPTHS: [f32; 5] = [0.0, 0.5, 1.5, 4.0, 10.0];
+
+/// Where a grid of land (`n` by `n` vertices, as drawn) lies below `level`:
+/// rows of its cells, each as long as the water in it goes on about as deep.
+/// Leaves out the cells within `inner` of the middle (east and north).
+pub fn wet_strips(verts: &[f32], level: f32, inner: f32) -> Vec<Wet> {
+    let n = ((verts.len() / TERRAIN_STRIDE) as f64).sqrt().round() as usize;
+    let at = |i: usize, j: usize| &verts[(j * n + i) * TERRAIN_STRIDE..][..3];
+    let under = |i: usize, j: usize| {
+        let corners = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| at(i + a, j + b));
+        let top = corners.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        let wet = corners.iter().any(|p| p[1] < level)
+            && corners.iter().any(|p| p[0].abs().max(p[2].abs()) > inner);
+        wet.then(|| {
+            let deep = WET_DEPTHS.iter().rev().find(|&&d| top <= level - d);
+            *deep.unwrap_or(&0.0)
+        })
+    };
+    let mut out = Vec::new();
+    for j in 0..n.saturating_sub(1) {
+        let mut i = 0;
+        while i < n - 1 {
+            let (from, here) = (i, under(i, j));
+            while i < n - 1 && under(i, j) == here {
+                i += 1;
+            }
+            if let Some(under) = here {
+                let (a, b) = (at(from, j), at(i, j + 1));
+                let area = [
+                    a[0].min(b[0]),
+                    a[2].min(b[2]),
+                    a[0].max(b[0]),
+                    a[2].max(b[2]),
+                ];
+                out.push(Wet { area, under });
+            }
+        }
+    }
+    out
 }
 
 impl From<(u32, u32, [f32; 3], [f32; 3])> for Tile {
@@ -1528,14 +1637,7 @@ impl RouteGeo {
                 ]);
             }
         }
-        let mut indices = Vec::with_capacity((n - 1) * (n - 1) * 6);
-        for j in 0..n - 1 {
-            for i in 0..n - 1 {
-                let a = (j * n + i) as u32;
-                let (b, c) = (a + 1, a + n as u32);
-                indices.extend_from_slice(&[a, c, b, b, c, c + 1]);
-            }
-        }
+        let (indices, tiles) = tiled(&verts, n, FAR_TILE_CELLS);
         let (mountains, lattice) = if self.mountains.kind == mountains::Kind::Alpine {
             let cells = n - 1;
             let reach = mountains::lattice_reach(cell);
@@ -1563,6 +1665,7 @@ impl RouteGeo {
             oz,
             verts,
             indices,
+            tiles,
             mountains,
             lattice,
             wonders: self.wonders.clone(),
@@ -1781,41 +1884,7 @@ impl RouteGeo {
             }
             row
         });
-        // Triangles in square tiles, each a run of the index list with its
-        // bounding box, so tiles out of view can be skipped when drawing.
-        let mut indices = Vec::with_capacity((n - 1) * (n - 1) * 6);
-        let mut tiles = Vec::new();
-        for tj in (0..n - 1).step_by(TILE_CELLS) {
-            for ti in (0..n - 1).step_by(TILE_CELLS) {
-                let first = indices.len() as u32;
-                let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-                for j in tj..(tj + TILE_CELLS).min(n - 1) {
-                    for i in ti..(ti + TILE_CELLS).min(n - 1) {
-                        let a = (j * n + i) as u32;
-                        let b = a + 1;
-                        let c = a + n as u32;
-                        let d = c + 1;
-                        indices.extend_from_slice(&[a, c, b, b, c, d]);
-                        for v in [a, d] {
-                            let p = &verts[v as usize * TERRAIN_STRIDE..][..3];
-                            for k in 0..3 {
-                                lo[k] = lo[k].min(p[k]);
-                                hi[k] = hi[k].max(p[k]);
-                            }
-                        }
-                    }
-                }
-                // Room for heights between the corners sampled.
-                lo[1] -= 2.0;
-                hi[1] += 2.0;
-                tiles.push(Tile {
-                    first,
-                    count: indices.len() as u32 - first,
-                    lo,
-                    hi,
-                });
-            }
-        }
+        let (indices, tiles) = tiled(&verts, n, TILE_CELLS);
         // The height of the ground as drawn (triangles between the grid's
         // points), for standing things on it: between the points, on steep
         // ground, it can be a metre or more from the land's own height.
@@ -4484,6 +4553,8 @@ pub struct FarData {
     pub oz: f64,
     pub verts: Vec<f32>,
     pub indices: Vec<u32>,
+    /// Square tiles of the index list, to skip those out of view.
+    pub tiles: Vec<Tile>,
     /// The mountains beyond its edge (`mountains::build`), from the same
     /// centre.
     pub mountains: Vec<f32>,

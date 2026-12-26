@@ -192,6 +192,13 @@ pub(super) struct BenchRow {
     checkpoint: Option<f32>,
 }
 
+/// The water's three stages together.
+fn water_sum(stages: &[f32; crate::gfx::STAGES]) -> f32 {
+    stages[crate::gfx::STAGE_WATER..crate::gfx::STAGE_FINISHING]
+        .iter()
+        .sum()
+}
+
 impl Bench {
     /// Seconds to let the world build and the rider settle before measuring.
     const WARM_UP: f64 = 10.0;
@@ -279,7 +286,7 @@ impl Bench {
                 ground: st[2],
                 grass: st[3],
                 sky: st[crate::gfx::STAGE_SKY],
-                water: st[crate::gfx::STAGE_WATER],
+                water: water_sum(&st),
                 finishing: st[crate::gfx::STAGE_FINISHING..].iter().sum(),
             }),
         }
@@ -323,6 +330,7 @@ impl Bench {
                 "Graphics card time per frame: {all:.1} ms (shadows {:.1}, scene {scene:.1}, finishing {:.1})\n\
                  The scene: trees and objects {:.1}, ground and road {:.1}, grass {:.1}, sky {:.1}, water {:.1}, \
                  the rest {:.1}\n\
+                 The water: what the lake mirrors {:.1}, the copy seen through it {:.1}, its surface {:.1}\n\
                  Finishing: resolving the smoothed scene {:.1}, glow and glass blur {:.1}, light shafts {:.1}, \
                  combining onto the screen {:.1}\n\
                  Graphics card busy: {:.0}% at 30 fps, {:.0}% at 60 fps\n",
@@ -332,8 +340,11 @@ impl Bench {
                 st[2],
                 st[3],
                 st[crate::gfx::STAGE_SKY],
-                st[crate::gfx::STAGE_WATER],
+                water_sum(&st),
                 st[4],
+                st[crate::gfx::STAGE_WATER],
+                st[crate::gfx::STAGE_WATER + 1],
+                st[crate::gfx::STAGE_WATER + 2],
                 fin[0],
                 fin[1],
                 fin[2],
@@ -385,6 +396,16 @@ impl Bench {
                 split[fin + 2],
                 split[fin + 3],
             );
+            for (what, unit, v) in &rows {
+                let w = &v[crate::gfx::STAGE_WATER..];
+                out += &format!(
+                    "The water, {} ({unit}): what the lake mirrors {:.2}, the copy {:.2}, its surface {:.2}\n",
+                    what.to_lowercase(),
+                    w[0],
+                    w[1],
+                    w[2],
+                );
+            }
             for (what, unit, v) in rows {
                 out += &format!(
                     "{what} ({unit}): {:.1} (shadows {:.1}, trees and objects {:.1}, \
@@ -396,7 +417,9 @@ impl Bench {
                     v[2],
                     v[3],
                     v[crate::gfx::STAGE_SKY],
-                    v[crate::gfx::STAGE_WATER],
+                    v[crate::gfx::STAGE_WATER..crate::gfx::STAGE_FINISHING]
+                        .iter()
+                        .sum::<f64>(),
                     v[4],
                     v[crate::gfx::STAGE_FINISHING..].iter().sum::<f64>(),
                 );

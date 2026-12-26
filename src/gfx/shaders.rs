@@ -713,6 +713,23 @@ void main() {
     // window's land its early depth test.)
     if (max(abs(v_pos.x), abs(v_pos.z)) < u_cut) discard;
 #endif
+    // Ground so far under the water that none of it shows (`WATER_FS` does
+    // not read it there: `murk`): most of a lake's bed, seen along the
+    // surface. Not worked out.
+    float under = u_water - v_pos.y;
+    if (under > 0.0 && u_cam.y > u_water) {
+        vec3 way = v_pos - u_cam;
+        float through = u_beach != 0
+            ? under * 0.17 / sqrt(1.0 - (1.0 - way.y * way.y / dot(way, way)) * 0.565)
+            : length(way) * under / (u_cam.y - v_pos.y) * 0.35;
+        if (through > 9.8) {
+            // (About its colour, for the pixels at the edge of what stands
+            // before it.)
+            vec3 mud = vec3(0.1, 0.12, 0.08) * (u_sun_col * max(u_sun.y, 0.0) * 1.45 + u_sky_top);
+            frag = out_col(apply_fog(mud, v_pos));
+            return;
+        }
+    }
     vec3 n = normalize(v_nrm);
     vec2 w = world_xz(v_pos);
     float dcam = length(v_pos - u_cam);
@@ -1677,6 +1694,7 @@ in vec2 v_lod;
 #endif
 out vec4 frag;
 #ifndef OTHERWORLD
+uniform float u_pixel;   // how many of the screen's pixels one here is wide
 // How much of a pattern to show whose parts are `size` metres across, when
 // a pixel covers `px` metres: it gives way to its average before it could
 // shimmer (where it darkens its surface, to one as dark, so a house does not
@@ -1690,12 +1708,14 @@ vec3 house_stuff(vec2 t, vec3 col, vec3 view, float far, inout vec3 n) {
     vec3 along = abs(n.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : normalize(vec3(n.z, 0.0, -n.x));
     vec3 up = cross(n, along);
     // What a pixel covers along the surface and up it: about a thousandth of
-    // how far off it is, and more the way the surface leans from you.
+    // how far off it is, and more the way the surface leans from you (and
+    // more again in a lake's mirror, whose picture is smaller: finer than
+    // its pixels, the stones would flicker as you ride).
     float facing = max(dot(view, n), 0.04);
     float lean = 1.0 / (facing * facing) - 1.0;
     vec2 g = vec2(dot(view, along), dot(view, up));
     g *= g / max(g.x * g.x + g.y * g.y, 1e-4);
-    vec2 pp = far * 0.001 * sqrt(1.0 + g * lean);
+    vec2 pp = far * 0.001 * u_pixel * sqrt(1.0 + g * lean);
     float px = max(pp.x, pp.y);
     float broad = vnoise(t * 0.55 + 7.3) * 0.6 + vnoise(t * 1.7) * 0.4;
     if (v_mat < 0.14) {
@@ -2832,6 +2852,63 @@ void main() {
 }
 "#;
 
+/// Depth as the shaders' `u_inv_vp` has it, 1 the furthest, however it is kept
+/// (`DeepDepth`).
+pub const DEPTH: &str = r#"
+#ifdef DEEP_DEPTH
+#define DEPTH_OF(d) (1.0 - (d))
+#else
+#define DEPTH_OF(d) (d)
+#endif
+"#;
+
+/// Steadies the lake's mirror (`Mirror::steady`). In so small a picture the
+/// windows and battlements of a castle fall between its pixels, now one, now
+/// another, and it would flicker as you ride. So each picture is mixed into
+/// those before it, moved to where what they show is by now.
+pub const STEADY_FS: &str = r#"
+in vec2 v_uv;
+uniform sampler2D u_now;
+uniform sampler2D u_depth;
+uniform sampler2D u_before;
+uniform mat4 u_inv_vp;     // of the mirrored view
+uniform mat4 u_before_vp;  // the frame before's
+uniform vec3 u_eye;        // the camera, mirrored
+uniform vec4 u_kept;       // the part of the picture before that was drawn
+uniform float u_share;     // of the new picture
+out vec4 frag;
+
+void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy);
+    ivec2 last = textureSize(u_now, 0) - 1;
+    vec4 now = texelFetch(u_now, at, 0);
+    frag = now;
+    if (u_share >= 1.0) return;
+    vec4 lo = now;
+    vec4 hi = now;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            ivec2 p = clamp(at + ivec2(x, y), ivec2(0), last);
+            vec4 c = texelFetch(u_now, p, 0);
+            lo = min(lo, c);
+            hi = max(hi, c);
+        }
+    }
+    // Where what is here was, a frame ago. (Nothing but sky: far off along
+    // the line from the camera through the water.)
+    float z = DEPTH_OF(texelFetch(u_depth, at, 0).r);
+    vec4 p = u_inv_vp * vec4(v_uv * 2.0 - 1.0, z < 1.0 ? z * 2.0 - 1.0 : -1.0, 1.0);
+    vec3 place = p.xyz / p.w;
+    if (z >= 1.0) place = u_eye + normalize(place - u_eye) * 3000.0;
+    vec4 q = u_before_vp * vec4(place, 1.0);
+    vec2 uv = q.xy / max(q.w, 0.001) * 0.5 + 0.5;
+    if (q.w <= 0.1 || any(lessThan(uv, u_kept.xy)) || any(greaterThan(uv, u_kept.zw))) return;
+    // Nothing that is no longer here, or it would leave a trail.
+    vec4 before = clamp(textureLod(u_before, uv, 0.0), lo, hi);
+    frag = mix(before, now, u_share);
+}
+"#;
+
 pub const WATER_FS: &str = r#"
 uniform sampler2D u_scene;
 uniform sampler2D u_depth;
@@ -2843,14 +2920,6 @@ uniform mat4 u_mirror_vp;
 uniform vec3 u_cloud_lit;
 in vec3 v_pos;
 out vec4 frag;
-
-// Depth as `u_inv_vp` and `u_mirror_vp` have it, 1 the furthest, however it
-// is kept (`DeepDepth`).
-#ifdef DEEP_DEPTH
-#define DEPTH_OF(d) (1.0 - (d))
-#else
-#define DEPTH_OF(d) (d)
-#endif
 
 vec3 behind(vec2 uv) {
     float z = DEPTH_OF(texture(u_depth, uv).r);
@@ -2901,6 +2970,7 @@ vec3 mirrored(vec3 sky, vec3 r, float dist) {
 #ifdef JAPAN
 uniform sampler2D u_mirror;   // the shores upside down (`mirror_pass`)
 uniform float u_mirrored;     // 1 when there is such a picture
+uniform float u_clear_to;     // no further off is the bed seen, or foam
 // The lake's mirror along the reflected ray `r`: on flat water the same
 // point of the picture as this one, and with a ripple a little beside it.
 vec3 lake_mirror(vec3 sky, vec3 r, float dist) {
@@ -2921,7 +2991,9 @@ vec3 lake_smear(vec3 sky, vec3 r, float dist, float smear) {
     if (q.w <= 0.1) return sky;
     vec2 uv = q.xy / q.w * 0.5 + 0.5;
     float apart = smear / 2.0;
-    float lod = max(log2(apart * float(textureSize(u_mirror, 0).y)), 0.0);
+    // (Half a size softer than the looks are apart, or it flutters as you
+    // ride: the picture is small.)
+    float lod = max(log2(apart * float(textureSize(u_mirror, 0).y)), 0.0) + 0.5;
     vec4 m = vec4(0.0);
     for (int i = -2; i <= 2; i++) {
         float k = float(i) / 2.0;
@@ -3017,6 +3089,11 @@ void main() {
             through = exp(-thick * vec3(0.42, 0.075, 0.055));
             body *= mix(vec3(3.0, 7.5, 3.6), vec3(1.0), 1.0 - exp(-thick * 0.085));
         }
+#ifdef JAPAN
+        // (What lies there is not copied, further off: `lake_shallows`.)
+        float gone = smoothstep(0.7, 1.0, dist / u_clear_to);
+        murk = mix(murk, 1.0, gone);
+#endif
         if (murk < 0.9999) {
             vec3 seen = texture(u_scene, ruv).rgb;
             vec3 shallow = seen * through;
@@ -3041,6 +3118,25 @@ void main() {
                 foam = max(surf * (0.55 + 0.45 * lace), wash);
             }
             foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
+#ifdef JAPAN
+            foam *= 1.0 - gone;
+#endif
+#ifdef LAKESIDE
+            // None on the leg of a jetty, which is no shore: deep water on
+            // both sides of it. White there would hide where it goes in,
+            // and the jetty would seem to float.
+            if (foam > 0.0) {
+                // (Looked for twice each way: another leg may stand there.)
+                vec2 beside = vec2(min(0.3 / max(length(fx) * u_res.x, 0.001), 0.04), 0.0);
+                float left = min(behind(uv - beside).y, behind(uv - 2.0 * beside).y);
+                float right = min(behind(uv + beside).y, behind(uv + 2.0 * beside).y);
+                // (Beyond the edge of the picture: the other side tells.)
+                if (uv.x < beside.x) left = right;
+                if (uv.x > 1.0 - beside.x) right = left;
+                float sides = v_pos.y - max(left, right);
+                foam *= 1.0 - smoothstep(0.1, 0.5, sides - depth);
+            }
+#endif
         }
     }
     vec3 r = reflect(vdir, n);
